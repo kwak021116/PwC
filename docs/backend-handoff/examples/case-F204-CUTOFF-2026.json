@@ -1,0 +1,154 @@
+{
+  "run_id": "run-example-001",
+  "case_id": "F204-CUTOFF-2026",
+  "case_version": 1,
+  "customer_code": "F204",
+  "customer_name": "C Global Ltd.",
+  "issue": "해외 매출 기간귀속",
+  "transaction_amount_krw": 1260000000,
+  "adjustment_amount_krw": null,
+  "risk": "Not Assessed",
+  "evidence": "Insufficient",
+  "status": "Pending",
+  "human_decision": "Awaiting",
+  "processing_state": "WaitingHuman",
+  "linked_transaction_count": 1,
+  "evidence_summary": [
+    {
+      "label": "INV",
+      "file_id": "file-006",
+      "present": true
+    },
+    {
+      "label": "PL",
+      "file_id": "file-007",
+      "present": true
+    },
+    {
+      "label": "B/L",
+      "file_id": "file-005",
+      "present": true
+    },
+    {
+      "label": "공급계약서",
+      "file_id": null,
+      "present": false
+    }
+  ],
+  "action": "공급계약서 등 추가자료 요청",
+  "allowed_actions": [
+    "Reject",
+    "AddEvidence",
+    "CreateRequest"
+  ],
+  "selection_reason": "신규 해외 고객 · 매출 인식일과 선적일 불일치",
+  "review_opinion": "Invoice, Packing List와 Bill of Lading으로 거래금액과 선적일을 확인했습니다. 공급계약서와 인수·검수·통제 이전 조건이 없어 매출 인식의 적절성을 판단할 수 없습니다. 귀속연도에 대한 결론을 보류하고 추가자료를 요청합니다.",
+  "missing_items": [
+    "공급계약서",
+    "고객 인수조건",
+    "검수조건",
+    "통제 이전 조건"
+  ],
+  "transactions": [
+    {
+      "transaction_id": "AR-261228-041",
+      "ledger_type": "sales",
+      "date": "2026-12-28",
+      "customer_code": "F204",
+      "customer_name": "C Global Ltd.",
+      "account": null,
+      "item": "Industrial Control Unit",
+      "amount_krw": 1260000000,
+      "shipment_date": "2026-12-30",
+      "source": {
+        "file_id": "file-001",
+        "sheet": "매출원장",
+        "row": 98
+      }
+    }
+  ],
+  "evidence_links": [
+    {
+      "file_id": "file-006",
+      "name": "CGlobal_CommercialInvoice.pdf",
+      "kind": "PDF",
+      "content_url": "/api/v1/files/file-006/content",
+      "page_count": 1,
+      "references": [
+        {
+          "page_number": 1,
+          "section": null,
+          "quote": "COMMERCIAL INVOICE\nInvoice No. CG-INV-20261228-01\nInvoice Date 2026-12-28\nSeller A Tech Co., Ltd.\nBuyer C Global Ltd., Singapore\nProduct Industrial Control Unit\nQuantity 1,800 EA",
+          "summary": "p.1 · 2026-12-28 / 1,800 EA / KRW 1,260,000,000"
+        }
+      ],
+      "link_reason": "거래처·기간·품목·수량·금액과 관련 자료 대조. 실제 분석 결과로 교체할 예시입니다."
+    },
+    {
+      "file_id": "file-007",
+      "name": "CGlobal_PackingList.pdf",
+      "kind": "PDF",
+      "content_url": "/api/v1/files/file-007/content",
+      "page_count": 1,
+      "references": [
+        {
+          "page_number": 1,
+          "section": null,
+          "quote": "PACKING LIST\nPacking List No. CG-PL-20261230-01\nPacking Date 2026-12-30\nShipper A Tech Co., Ltd.\nConsignee C Global Ltd., Singapore\nProduct Industrial Control Unit\nQuantity 1,800 EA",
+          "summary": "p.1 · 1,800 EA / 36 pallets"
+        }
+      ],
+      "link_reason": "거래처·기간·품목·수량·금액과 관련 자료 대조. 실제 분석 결과로 교체할 예시입니다."
+    },
+    {
+      "file_id": "file-005",
+      "name": "CGlobal_BillOfLading.pdf",
+      "kind": "PDF",
+      "content_url": "/api/v1/files/file-005/content",
+      "page_count": 1,
+      "references": [
+        {
+          "page_number": 1,
+          "section": null,
+          "quote": "BILL OF LADING\nB/L No. KRSIN-261230-7781\nShipper A Tech Co., Ltd.\nConsignee C Global Ltd.\nPort of Loading Busan, Korea\nPort of Discharge Singapore\nOn Board Date 2026-12-30",
+          "summary": "p.1 · 선적 2026-12-30 / 도착 예정 2027-01-05"
+        }
+      ],
+      "link_reason": "거래처·기간·품목·수량·금액과 관련 자료 대조. 실제 분석 결과로 교체할 예시입니다."
+    }
+  ],
+  "calculation": {
+    "status": "Skipped",
+    "method": "evidence_gate",
+    "inputs": {},
+    "formula": null,
+    "result": null,
+    "result_unit": null,
+    "source_transaction_ids": [
+      "AR-261228-041"
+    ],
+    "source_file_ids": [
+      "file-006",
+      "file-007",
+      "file-005"
+    ]
+  },
+  "timeline": [],
+  "human_review": null,
+  "version_history": [
+    {
+      "case_version": 1,
+      "reason": "초기 실행",
+      "created_at": "2027-01-07T10:00:00+09:00",
+      "human_decision": "Awaiting"
+    }
+  ],
+  "control_checks": [
+    {
+      "code": "EVIDENCE_GATE",
+      "label": "핵심자료 충분성",
+      "passed": false,
+      "message": "핵심자료 부족으로 귀속판정 보류"
+    }
+  ]
+}

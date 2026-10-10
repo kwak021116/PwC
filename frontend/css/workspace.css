@@ -1,0 +1,329 @@
+/* Separate sidebar branding from navigation. */
+.sidebar .brand {
+  margin-bottom: 0;
+  padding-bottom: 25px;
+  border-bottom: 1px solid var(--line);
+  width: 100%;
+  min-height: 58px;
+}
+.sidebar nav {
+  margin-top: 22px;
+}
+@media (max-width: 720px) {
+  .sidebar .brand {
+    padding-bottom: 16px;
+    min-height: auto;
+  }
+  .sidebar nav {
+    margin-top: 13px;
+  }
+}
+
+.review-context {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  min-width: 0;
+}
+.review-context strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: #4a4e58;
+}
+.review-context > span {
+  font-size: 11px;
+  color: var(--muted);
+  padding-left: 18px;
+  border-left: 1px solid var(--line);
+  white-space: nowrap;
+}
+@media (min-width: 721px) {
+  .sidebar {
+    padding-top: 0;
+  }
+  .sidebar .brand {
+    height: 69px;
+    min-height: 69px;
+    flex-shrink: 0;
+    padding: 0 22px;
+    margin: 0 -22px;
+    width: calc(100% + 44px);
+    align-items: center;
+  }
+}
+@media (min-width: 721px) and (max-width: 1100px) {
+  .sidebar .brand {
+    padding: 0 15px;
+    margin: 0 -15px;
+    width: calc(100% + 30px);
+  }
+}
+@media (max-width: 720px) {
+  .review-context {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+  }
+  .review-context strong {
+    font-size: 11px;
+  }
+  .review-context > span {
+    font-size: 9px;
+    padding: 0;
+    border: 0;
+  }
+}
+
+/* Keep sidebar separator inset while matching the header baseline. */
+@media (min-width: 721px) {
+  .sidebar .brand {
+    margin: 0;
+    width: 100%;
+    padding: 0;
+    height: 69px;
+    min-height: 69px;
+  }
+}
+.version-selector {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 14px;
+}
+.version-selector label {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--muted);
+}
+.version-selector select {
+  max-width: 300px;
+}
+.calculation-inputs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px 12px;
+  font-size: 11px;
+}
+.calculation-inputs dt {
+  color: var(--muted);
+}
+.calculation-inputs dd {
+  margin: 0;
+  text-align: right;
+}
+.table-bottom button {
+  padding: 4px 9px;
+  font-size: 11px;
+}
+.review-context > span {
+  flex-shrink: 0;
+}
+
+@media (max-width: 720px) {
+  .version-selector {
+    flex-wrap: wrap;
+  }
+  .case-panel table {
+    min-width: 1100px;
+  }
+  .review-context strong {
+    max-width: 210px;
+  }
+}
+.registration-panel {
+  padding: 32px;
+}
+.registration-panel h2 {
+  font-size: 24px;
+  margin: 12px 0;
+}
+.registration-panel > p {
+  color: #737780;
+  line-height: 1.7;
+}
+.registration-panel .upload-zone {
+  margin: 26px 0 18px;
+  padding: 38px 24px;
+  border: 1px dashed #c8cbd0;
+  border-radius: 8px;
+  background: #fafafa;
+  text-align: center;
+}
+.registration-panel .upload-zone .actions {
+  justify-content: center;
+  margin-top: 20px;
+}
+.registration-panel .upload-zone.dragging {
+  border-color: #e85c21;
+  background: #fff4ed;
+}
+.upload-symbol {
+  display: block;
+  color: #e85c21;
+  font-size: 32px;
+  margin-bottom: 12px;
+}
+.staged-row,
+.registered-files > div {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 0;
+  border-bottom: 1px solid #eceef0;
+}
+.staged-row > span {
+  flex: 1;
+  min-width: 0;
+}
+.staged-row strong,
+.staged-row small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.staged-row small,
+.registered-files small {
+  color: #858a93;
+  font-size: 12px;
+  margin-top: 5px;
+}
+.registered-files strong {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.registered-files > div > span {
+  font-size: 11px;
+  color: #e85c21;
+  min-width: 40px;
+}
+.registration-panel .source {
+  margin: 18px 0 8px;
+}
+@media (max-width: 600px) {
+  .registration-panel {
+    padding: 22px 16px;
+  }
+  .registration-panel h2 {
+    font-size: 20px;
+  }
+  .registration-panel .upload-zone {
+    padding: 26px 12px;
+  }
+  .registration-panel .input-status {
+    align-items: flex-start;
+    gap: 15px;
+    flex-direction: column;
+  }
+  .registered-files > div {
+    flex-wrap: wrap;
+  }
+  .registered-files small {
+    width: 100%;
+    margin-left: 56px;
+  }
+}
+
+.workflow-results-button {
+  font-size: 13px;
+  font-weight: 600;
+  padding: 8px 14px;
+}
+
+/* Keep the workflow dimensions identical during execution and after completion. */
+@media (min-width: 721px) {
+  main {
+    min-height: 100dvh;
+  }
+}
+@media (min-width: 721px) and (min-height: 560px) {
+  main.workflow-upload {
+    height: 100dvh;
+    min-height: 0;
+    padding-top: 20px;
+    padding-bottom: 20px;
+    display: flex;
+    flex-direction: column;
+  }
+  .workflow-upload .page-heading {
+    flex-shrink: 0;
+    margin-bottom: 16px;
+  }
+  .workflow-upload .workflow-panel {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    padding-top: 16px;
+    padding-bottom: 16px;
+    margin-bottom: 0;
+  }
+  .workflow-upload .workflow-panel .panel-heading {
+    margin-bottom: 8px;
+    flex-shrink: 0;
+  }
+  .workflow-upload .progress-track {
+    margin: 8px 0 12px;
+    flex-shrink: 0;
+  }
+  .workflow-upload .step {
+    flex: 1;
+    min-height: 28px;
+    padding: 4px;
+  }
+  .workflow-upload .workflow-panel > .actions {
+    flex-shrink: 0;
+  }
+}
+
+.review-value {
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.review-value.high {
+  color: var(--red);
+}
+.review-value.medium,
+.review-value.insufficient {
+  color: var(--amber);
+}
+.review-value.low {
+  color: var(--green);
+}
+.review-value.sufficient {
+  color: #526786;
+}
+.review-value.notassessed {
+  color: var(--muted);
+}
+
+.review-value.review,
+.review-value.rejected {
+  color: var(--red);
+}
+.review-value.pending {
+  color: var(--amber);
+}
+.review-value.closed,
+.review-value.approved {
+  color: var(--green);
+}
+.review-value.awaiting,
+.review-value.notrequired {
+  color: var(--muted);
+}
+.review-value.reprocessing {
+  color: #476cb0;
+}
+
+.case-panel td > .case-pending-button {
+  color: var(--amber);
+}
+.case-panel td > .case-report-button {
+  color: var(--ink);
+}
+
+.case-panel .equal-case-columns td > .link-button {
+  padding-left: 6px;
+  padding-right: 6px;
+}

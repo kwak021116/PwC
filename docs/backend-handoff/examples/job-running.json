@@ -1,0 +1,10 @@
+{
+  "job_id": "job-example-001",
+  "run_id": "run-example-001",
+  "case_id": "F204-CUTOFF-2026",
+  "status": "Running",
+  "resume_stage": "Evidence",
+  "previous_case_version": 1,
+  "result_case_version": null,
+  "error": null
+}

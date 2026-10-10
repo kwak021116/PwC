@@ -1,0 +1,278 @@
+.review-dashboard.has-review-results > .page-heading,
+#main.completed-case-list > .page-heading {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 24px;
+  margin-bottom: 28px;
+}
+.financial-summary-title {
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1.4;
+  margin-bottom: 22px;
+  letter-spacing: -0.7px;
+}
+@media (max-width: 720px) {
+  .financial-summary-title {
+    font-size: 21px;
+  }
+}
+
+/* Monthly sales amounts, available on hover and keyboard focus. */
+.bar {
+  position: relative;
+  min-height: 2px;
+  cursor: default;
+}
+.chart-col .sales-tooltip {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  height: auto;
+  margin: 0;
+  padding: 7px 10px;
+  background: var(--ink);
+  color: white;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  z-index: 5;
+}
+.bar:hover .sales-tooltip,
+.bar:focus .sales-tooltip {
+  opacity: 1;
+  visibility: visible;
+}
+.chart-col:first-child .sales-tooltip {
+  left: 0;
+  transform: none;
+}
+.chart-col:last-child .sales-tooltip {
+  left: auto;
+  right: 0;
+  transform: none;
+}
+
+.review-dashboard .kpi-grid {
+  background: white;
+}
+.review-dashboard .kpi {
+  background: white;
+  border-right: 1px solid var(--line);
+  border-bottom: 0;
+}
+.review-dashboard .kpi:nth-child(4n) {
+  border-right: 0;
+}
+.review-dashboard .kpi:nth-child(n + 5) {
+  border-top: 1px solid var(--line);
+}
+.review-dashboard .kpi-grid::after {
+  content: "";
+  background: white;
+  border-top: 1px solid var(--line);
+}
+@media (max-width: 720px) {
+  .review-dashboard .kpi:nth-child(2n) {
+    border-right: 0;
+  }
+  .review-dashboard .kpi:nth-child(n + 3) {
+    border-top: 1px solid var(--line);
+  }
+}
+
+.workflow-status {
+  display: inline-block;
+  min-width: 80px;
+  text-align: right;
+  color: var(--green);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progress-fill {
+    transition: none;
+  }
+}
+
+/* Loading covers the current page instead of replacing it with an empty-entry screen. */
+.shell {
+  position: relative;
+  min-height: 100dvh;
+}
+.page-loader {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: grid;
+  place-items: center;
+  background: var(--bg);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    opacity 180ms ease,
+    visibility 0s linear 180ms;
+}
+.page-loader.active {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition: opacity 180ms ease;
+}
+.loading-spinner {
+  width: 32px;
+  height: 32px;
+  border: 3px solid #e7e8eb;
+  border-top-color: var(--orange);
+  border-radius: 50%;
+  animation: loading-spin 800ms linear infinite;
+}
+@keyframes loading-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .page-loader {
+    transition: none;
+  }
+  .loading-spinner {
+    animation: none;
+  }
+}
+
+/* Keep a modest bottom inset without restoring the trailing divider. */
+#main {
+  padding-bottom: 18px;
+}
+#main > :last-child {
+  margin-bottom: 0;
+}
+#main > .panel:not(.empty):last-child,
+#main > .review-dashboard > .panel:not(.empty):last-child {
+  border-bottom: 0;
+  margin-bottom: 0;
+  padding-bottom: 0;
+}
+#main > .panel:last-child > .log-entry:last-child,
+#main > .panel:last-child .registered-files > div:last-child {
+  border-bottom: 0;
+}
+.case-detail > .case-actions:last-child {
+  padding-bottom: 12px;
+  margin-bottom: 0;
+}
+@media (max-width: 720px) {
+  #main {
+    padding-bottom: 18px;
+  }
+}
+
+.brand-logo {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  height: 52px;
+  object-fit: contain;
+}
+
+@media (min-width: 721px) and (max-width: 1100px) {
+  .sidebar nav a {
+    padding-left: 8px;
+    padding-right: 8px;
+    gap: 8px;
+  }
+}
+
+@media (min-width: 721px) {
+  .sidebar nav a {
+    padding-left: 6px;
+    padding-right: 6px;
+    gap: 7px;
+    font-size: 12px;
+  }
+  .sidebar nav a > span {
+    width: 16px;
+    font-size: 17px;
+    flex-shrink: 0;
+  }
+}
+
+.sidebar .brand {
+  position: relative;
+  border-bottom: 0;
+}
+.sidebar .brand::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -5px;
+  height: 1px;
+  background: var(--line);
+}
+
+/* Share grid rows so calculation and control headings start at the same height. */
+@media (min-width: 801px) {
+  .case-summary-grid {
+    row-gap: 0;
+  }
+  .case-summary-grid > div,
+  .case-summary-grid > aside {
+    display: contents;
+  }
+  .case-summary-grid > div > .detail-section {
+    grid-column: 1;
+  }
+  .case-summary-grid > aside > .detail-section {
+    grid-column: 2;
+  }
+  .case-summary-grid > div > .detail-section:first-child,
+  .case-summary-grid > aside > .detail-section:first-child {
+    grid-row: 1;
+  }
+  .case-summary-grid > div > .detail-section:nth-child(2),
+  .case-summary-grid > aside > .detail-section:nth-child(2) {
+    grid-row: 2;
+    align-self: start;
+  }
+  .case-summary-grid .detail-section-title {
+    min-height: 24px;
+  }
+}
+
+:root {
+  --ui-font: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+}
+body,
+button,
+input,
+select,
+option,
+textarea {
+  font-family: var(--ui-font);
+}
+select,
+option {
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: -0.3px;
+}
+#case-search {
+  width: 190px;
+  max-width: 100%;
+  margin-left: auto;
+  padding: 8px 10px;
+  text-align: left;
+}
+#case-search::placeholder {
+  text-align: left;
+}
+.case-panel .toolbar {
+  padding-right: 0;
+}

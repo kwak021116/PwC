@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#e85c21" />
+    <title>A테크 결산검토 · 삼일PwC</title>
+    <link rel="stylesheet" href="styles.css" />
+    <script defer src="config.js"></script>
+    <script defer src="mock-data.js"></script>
+    <script defer src="mock-api.js"></script>
+    <script defer src="api.js"></script>
+    <script defer src="js/core/state.js"></script>
+    <script defer src="js/core/ui.js"></script>
+    <script defer src="js/pages/upload.js"></script>
+    <script defer src="js/pages/dashboard.js"></script>
+    <script defer src="js/pages/cases.js"></script>
+    <script defer src="js/pages/case-detail.js"></script>
+    <script defer src="js/pages/documents.js"></script>
+    <script defer src="js/pages/requests.js"></script>
+    <script defer src="js/pages/activity.js"></script>
+    <script defer src="js/core/data.js"></script>
+    <script defer src="js/core/actions.js"></script>
+    <script defer src="js/core/render.js"></script>
+    <script defer src="app.js"></script>
+  </head>
+  <body>
+    <aside class="sidebar">
+      <a class="brand" href="#upload" aria-label="삼일PwC 결산검토 업로드">
+        <img
+          class="brand-logo"
+          src="assets/images/samil-pwc-logo.png"
+          alt="삼일PwC"
+          width="360"
+          height="180"
+        />
+      </a>
+      <nav aria-label="주 메뉴">
+        <a href="#upload" data-nav="upload"><span>↑</span>결산검토 업로드</a>
+        <a href="#cases" data-nav="cases"><span>☷</span>결산검토 목록 <b id="case-count">0</b></a>
+        <a href="#dashboard" data-nav="dashboard"><span>▦</span>검토 대시보드</a>
+        <a href="#documents" data-nav="documents"><span>▤</span>원장 · 증빙자료</a>
+        <a href="#requests" data-nav="requests"
+          ><span>↗</span>추가자료 요청 <b id="request-count">0</b></a
+        >
+        <a href="#activity" data-nav="activity"><span>◷</span>실행 · 검토 이력</a>
+      </nav>
+      <div class="sidebar-bottom">
+        <button class="text-button" id="reset-demo">↺ 데모 초기화</button>
+        <div class="profile">
+          <span class="avatar">검</span>
+          <div><strong>담당 회계사</strong><small>결산검토 담당자</small></div>
+        </div>
+      </div>
+    </aside>
+    <div class="shell">
+      <div
+        id="page-loader"
+        class="page-loader active"
+        role="status"
+        aria-label="자료를 불러오는 중"
+        aria-hidden="false"
+      >
+        <span class="loading-spinner" aria-hidden="true"></span>
+      </div>
+      <main id="main" tabindex="-1" aria-busy="true"></main>
+    </div>
+    <dialog id="modal" aria-labelledby="modal-title"></dialog>
+    <div id="toast" role="status" aria-live="polite"></div>
+    <input hidden type="file" id="folder-input" webkitdirectory multiple />
+    <input hidden type="file" id="initial-file-input" accept=".pdf,.xlsx" multiple />
+    <input hidden type="file" id="evidence-input" accept=".pdf,.xlsx" multiple />
+  </body>
+</html>

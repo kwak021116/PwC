@@ -1,0 +1,18 @@
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+node_modules/
+
+# Shared separately by the team; keep local copies out of Git.
+*.pdf
+*.xlsx
+*.xls
+*.zip
+screenshots/
+archive/
+
+# Local environment settings
+.env
+.env.*
+!.env.example

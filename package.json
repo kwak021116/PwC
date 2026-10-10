@@ -1,0 +1,12 @@
+{
+  "name": "atech-closing-review",
+  "private": true,
+  "scripts": {
+    "format": "prettier --write \"frontend/**/*.{js,cjs,css,html}\"",
+    "format:check": "prettier --check \"frontend/**/*.{js,cjs,css,html}\"",
+    "test:frontend": "node frontend/tests/api.test.cjs && node frontend/tests/ui-loading.test.cjs && node frontend/tests/app-modules.test.cjs"
+  },
+  "devDependencies": {
+    "prettier": "3.6.2"
+  }
+}

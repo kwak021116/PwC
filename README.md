@@ -33,6 +33,14 @@ py -m venv .venv
 
 다시 실행할 때는 마지막 `uvicorn` 명령만 입력합니다. 종료는 `Ctrl+C`, 포트 변경은 명령의 `8080`을 수정하면 됩니다. HTML·CSS·JS 수정 후에는 브라우저를 새로고침하세요.
 
+## 동료가 가진 원본 자료 넣기
+
+원본 Excel·PDF, 설계 PDF, 전달 ZIP과 개발 스크린샷은 Git에 올리지 않습니다. 목업 코드와 화면 로고는 포함합니다.
+
+공유받은 A테크 자료 중 **Excel 3개와 PDF 10개를 `frontend/assets/` 바로 아래에 복사**하세요. 하위 폴더에 넣지 말고 원래 파일명을 유지합니다. 파일명·경로 기준은 `frontend/mock-data.js`의 `content_url`입니다. 설계 참고 PDF가 필요하면 별도로 공유받은 파일을 확인하세요.
+
+원본 파일을 넣지 않아도 화면과 예시 Case는 실행됩니다. 다만 원본 PDF 보기와 Excel 다운로드에는 해당 파일이 필요합니다. 로컬에 복사한 자료는 `.gitignore`로 제외됩니다.
+
 ## 화면을 확인하는 순서
 
 1. 최초 진입은 자료가 없는 **결산검토 업로드** 화면입니다.
@@ -78,7 +86,7 @@ PwC/
 │   ├── api.js              # 프론트 공통 API 계층
 │   ├── mock-api.js          # 목업 동작
 │   ├── mock-data.js         # 예시 데이터
-│   ├── assets/             # 예시 Excel·PDF, images/ 로고
+│   ├── assets/             # images/ 로고 + 로컬에 복사할 Excel·PDF
 │   └── tests/              # 프론트 테스트
 ├── backend/
 │   ├── main.py             # FastAPI 앱과 정적 파일 제공
@@ -87,8 +95,8 @@ PwC/
 │   ├── schemas/            # 요청·응답 스키마 구현 위치
 │   └── tests/
 ├── docs/backend-handoff/   # 팀 API 협의안과 응답 예시
-├── screenshots/            # 개발 캡처: png/, jpg/
-├── archive/                # 현재 화면에서 사용하지 않는 이전 코드
+├── screenshots/            # 로컬 개발 캡처 (Git 제외)
+├── archive/                # 로컬 이전 코드 (Git 제외)
 ├── requirements.txt        # 서버 실행 의존성
 ├── requirements-dev.txt    # 서버 테스트 의존성
 └── package.json            # 프론트 테스트·포맷 명령
@@ -139,4 +147,4 @@ npm run format:check
 
 Windows에서는 `.venv/bin/python`을 `.\.venv\Scripts\python.exe`로 바꾸세요. 테스트는 목업/API 계약, 로딩·필터 전환, 분할 파일 연결, 정적 파일 제공과 미구현 API 응답을 확인합니다. 실제 AI 분석 정확도를 검증하는 테스트는 아닙니다.
 
-`docs/Atech_backend_handoff_v0.1.zip`은 이전 전달 시점의 스냅샷입니다. 최신 코드는 이 저장소의 `frontend/`를 기준으로 사용하세요.
+별도로 전달된 `Atech_backend_handoff_v0.1.zip`은 이전 시점의 스냅샷입니다. 최신 코드는 이 저장소의 `frontend/`를 기준으로 사용하세요.

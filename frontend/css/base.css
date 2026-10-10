@@ -1,0 +1,102 @@
+:root {
+  --orange: #d94d16;
+  --orange-light: #fff3eb;
+  --ink: #202228;
+  --muted: #737780;
+  --line: #e8e8ec;
+  --bg: #f6f7f9;
+  --green: #28765a;
+  --red: #b43d3b;
+  --amber: #9d6c1d;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: var(--bg);
+  font:
+    14px/1.6 -apple-system,
+    BlinkMacSystemFont,
+    "Apple SD Gothic Neo",
+    "Noto Sans KR",
+    sans-serif;
+  color: var(--ink);
+  letter-spacing: -0.3px;
+}
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+button,
+a,
+input,
+select,
+textarea {
+  outline-offset: 4px;
+}
+button {
+  cursor: pointer;
+  border: 1px solid #dfe0e5;
+  border-radius: 7px;
+  background: white;
+  color: var(--ink);
+  padding: 9px 15px;
+  font-size: 13px;
+  font-weight: 600;
+  transition: 0.15s;
+}
+button:hover {
+  background: #f1f2f5;
+}
+button:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+button.primary {
+  background: var(--orange);
+  color: white;
+  border-color: var(--orange);
+}
+button.primary:hover {
+  background: #bd4010;
+}
+button.danger {
+  color: var(--red);
+  border-color: #ebcbca;
+}
+button.text-button {
+  border: 0;
+  background: transparent;
+  padding: 4px 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+a {
+  color: inherit;
+  text-decoration: none;
+}
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+h1 {
+  font-size: 29px;
+  letter-spacing: -1.1px;
+  line-height: 1.4;
+}
+h2 {
+  font-size: 17px;
+  letter-spacing: -0.5px;
+}
+h3 {
+  font-size: 14px;
+}
+small,
+.muted {
+  color: var(--muted);
+}

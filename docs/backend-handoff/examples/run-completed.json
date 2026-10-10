@@ -1,0 +1,86 @@
+{
+  "run_id": "run-example-001",
+  "dataset_id": "dataset-example-001",
+  "manifest_id": "manifest-example-001",
+  "status": "Completed",
+  "started_at": "2027-01-07T10:00:00+09:00",
+  "finished_at": "2027-01-07T10:01:00+09:00",
+  "steps": [
+    {
+      "key": "Validation",
+      "label": "입력 검증",
+      "role": "Code",
+      "status": "Completed",
+      "message": "목업 예시 · 실제 백엔드 메시지로 교체",
+      "attempt": 1
+    },
+    {
+      "key": "Normalization",
+      "label": "자료 정규화",
+      "role": "Code",
+      "status": "Completed",
+      "message": "목업 예시 · 실제 백엔드 메시지로 교체",
+      "attempt": 1
+    },
+    {
+      "key": "Screening",
+      "label": "Screening Agent",
+      "role": "AI",
+      "status": "Completed",
+      "message": "목업 예시 · 실제 백엔드 메시지로 교체",
+      "attempt": 1
+    },
+    {
+      "key": "Evidence",
+      "label": "Evidence Review Agent",
+      "role": "AI",
+      "status": "Completed",
+      "message": "목업 예시 · 실제 백엔드 메시지로 교체",
+      "attempt": 1
+    },
+    {
+      "key": "Calculation",
+      "label": "Code 계산",
+      "role": "Code",
+      "status": "Completed",
+      "message": "목업 예시 · 실제 백엔드 메시지로 교체",
+      "attempt": 1
+    },
+    {
+      "key": "Accounting",
+      "label": "Accounting Review Agent",
+      "role": "AI",
+      "status": "Completed",
+      "message": "목업 예시 · 실제 백엔드 메시지로 교체",
+      "attempt": 1
+    },
+    {
+      "key": "Control",
+      "label": "Control Review Agent",
+      "role": "AI",
+      "status": "Completed",
+      "message": "목업 예시 · 실제 백엔드 메시지로 교체",
+      "attempt": 1
+    },
+    {
+      "key": "Finalization",
+      "label": "결과 검증 · 상태 확정",
+      "role": "Workflow",
+      "status": "Completed",
+      "message": "목업 예시 · 실제 백엔드 메시지로 교체",
+      "attempt": 1
+    }
+  ],
+  "counts": {
+    "total_transactions": 150,
+    "selected_transactions": 17,
+    "not_selected_transactions": 133,
+    "case_count": 4,
+    "review": 2,
+    "pending": 1,
+    "closed": 1,
+    "failed_cases": 0
+  },
+  "error": null,
+  "retryable": false
+}

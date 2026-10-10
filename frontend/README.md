@@ -31,6 +31,8 @@
 | 반응형·테마 | `responsive.css`, `theme.css` |
 | 업무 화면·Case 상세·후속 보정 | `workspace.css`, `case-detail.css`, `refinements.css` |
 
+원본 Excel·PDF는 Git에서 제외합니다. 동료가 가진 자료를 `assets/` 바로 아래에 원래 이름으로 복사하면 원본 보기·다운로드가 연결됩니다. 로고는 저장소에 포함합니다.
+
 ## 코드 연결 방식
 
 스크립트는 `index.html`의 `defer` 순서대로 로드됩니다. 각 파일은 `window.ATECH_APP`을 통해 공통 기능을 공유합니다. 서버 응답은 `App.state`, 화면·실행 관련 상태는 `App.ui`에 있습니다. 화면 함수는 `js/pages/`, 공통 작업은 `js/core/`에서 수정합니다.

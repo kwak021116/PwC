@@ -1,0 +1,11 @@
+{
+  "error": {
+    "code": "INVALID_STATE",
+    "message": "자료가 부족한 Pending 의견은 승인할 수 없습니다.",
+    "details": {
+      "status": "Pending"
+    },
+    "retryable": false
+  },
+  "trace_id": "trace-example-002"
+}

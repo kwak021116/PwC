@@ -1,0 +1,134 @@
+dialog {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  width: 560px;
+  max-width: calc(100vw - 30px);
+  padding: 27px;
+  box-shadow: 0 30px 90px #0002;
+  color: var(--ink);
+}
+dialog::backdrop {
+  background: #18202a66;
+  backdrop-filter: blur(3px);
+}
+dialog h2 {
+  font-size: 20px;
+}
+dialog .description {
+  font-size: 12px;
+  color: var(--muted);
+  margin: 8px 0 19px;
+}
+dialog .modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 9px;
+  margin-top: 23px;
+}
+.modal-close {
+  position: absolute;
+  right: 18px;
+  top: 17px;
+  border: 0;
+  padding: 3px 8px;
+  background: transparent;
+  color: #9195a0;
+}
+.kv {
+  display: grid;
+  grid-template-columns: 110px 1fr;
+  gap: 10px;
+  font-size: 12px;
+  background: #f8f9fb;
+  padding: 17px;
+  border-radius: 7px;
+}
+.kv dt {
+  color: var(--muted);
+}
+.kv dd {
+  margin: 0;
+}
+.modal-files {
+  max-height: 240px;
+  overflow: auto;
+  font-size: 11px;
+  margin-top: 12px;
+}
+.modal-files > div {
+  padding: 7px 0;
+  border-bottom: 1px solid var(--line);
+}
+.upload-zone {
+  border: 1px dashed #d2d5dd;
+  padding: 26px 15px;
+  text-align: center;
+  border-radius: 8px;
+  background: #fafbfc;
+  cursor: pointer;
+  margin: 17px 0;
+}
+.upload-zone p {
+  font-size: 12px;
+  color: var(--muted);
+  margin: 6px 0;
+}
+pre.export-preview {
+  max-height: 280px;
+  overflow: auto;
+  font-size: 11px;
+  background: #f7f8fa;
+  padding: 17px;
+  border-radius: 6px;
+  white-space: pre-wrap;
+}
+.field-error {
+  color: var(--red);
+  font-size: 11px;
+  margin-top: 7px;
+}
+#toast {
+  position: fixed;
+  bottom: 26px;
+  left: calc(50% + 100px);
+  transform: translateX(-50%);
+  background: #252831;
+  color: white;
+  padding: 11px 22px;
+  border-radius: 8px;
+  font-size: 12px;
+  z-index: 50;
+  box-shadow: 0 4px 22px #0002;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s;
+}
+#toast.show {
+  opacity: 1;
+}
+footer {
+  padding: 18px 38px;
+  border-top: 1px solid var(--line);
+  font-size: 10px;
+  color: #989ca5;
+  display: flex;
+  justify-content: space-between;
+}
+.radio-row {
+  display: flex;
+  gap: 12px;
+  margin-top: 15px;
+}
+.radio-row label {
+  margin: 0;
+  display: flex;
+  gap: 7px;
+}
+.file-list {
+  font-size: 11px;
+  color: var(--muted);
+}
+.version-link {
+  font-size: 10px;
+  color: var(--orange);
+}
