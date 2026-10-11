@@ -1,6 +1,6 @@
 # 프론트엔드 개발 안내
 
-실행 방법과 목업 범위는 [프로젝트 README](../README.md)에 있습니다. 화면 실행에 npm 설치나 빌드는 필요하지 않습니다. 기본 설정은 `config.js`의 `mode: "mock"`입니다.
+실행 방법은 [프로젝트 README](../README.md)에 있습니다. 화면 실행에 npm 설치나 빌드는 필요하지 않습니다. 실제 백엔드의 `/api/v1`을 사용하며 목업 모드는 제공하지 않습니다.
 
 ## 어디를 수정하나요?
 
@@ -19,8 +19,8 @@
 | 자료·요청·이력 | `js/pages/documents.js`, `requests.js`, `activity.js` |
 | API 주소·모드·인증 옵션 | `config.js` |
 | 서버 요청과 오류 처리 | `api.js` |
-| 목업 처리·예시 데이터 | `mock-api.js`, `mock-data.js` |
-| 로고·원본 예시자료 | `assets/images/`, `assets/` |
+| 자동 테스트용 데이터·HTTP 응답 | `tests/fixtures/` |
+| 로고 | `assets/images/` |
 
 `styles.css`는 실제 스타일 파일을 순서대로 불러옵니다.
 
@@ -31,7 +31,7 @@
 | 반응형·테마 | `responsive.css`, `theme.css` |
 | 업무 화면·Case 상세·후속 보정 | `workspace.css`, `case-detail.css`, `refinements.css` |
 
-원본 Excel·PDF는 Git에서 제외합니다. 동료가 가진 자료를 `assets/` 바로 아래에 원래 이름으로 복사하면 원본 보기·다운로드가 연결됩니다. 로고는 저장소에 포함합니다.
+원본 Excel·PDF는 업로드 API로 등록하고 서버가 반환한 URL로 조회합니다. 원본은 `outputs/ui/files/`에 보존하며 Git에서 제외합니다. 로고만 `assets/images/`에 포함합니다.
 
 ## 코드 연결 방식
 
@@ -39,7 +39,7 @@
 
 새 파일을 만들면 `index.html`에 스크립트를 추가하세요. 공통 상태는 화면 함수보다 먼저, 이벤트 진입 파일 `app.js`는 마지막에 로드해야 합니다. CSS import 순서는 뒤쪽 규칙의 우선순위에 영향을 줍니다. 모듈 분할 과정에서 기존 적용 순서를 유지했으므로 순서 변경 시 관련 화면을 확인하세요.
 
-목업과 live는 같은 `api.js` 인터페이스를 사용합니다. 화면에서 `mock-data.js`를 직접 읽는 방식으로 기능을 추가하지 말고 API 계층을 통해 연결하세요. DTO·상태값을 바꿀 때는 [팀 API 협의안](../docs/backend-handoff/02-API-협의초안.md)과 백엔드 구현도 함께 맞춰야 합니다.
+화면은 `api.js`의 HTTP 요청으로 데이터를 조회합니다. `tests/fixtures/`는 자동 테스트에만 사용하며 브라우저에서 로드하거나 서버에서 제공하지 않습니다. DTO·상태값을 바꿀 때는 실행 서버의 `/docs`와 백엔드 구현을 함께 확인하세요.
 
 ## 주요 화면 동작
 
@@ -64,8 +64,8 @@ npm run format:check
 
 | 테스트 | 범위 |
 | --- | --- |
-| `tests/api.test.cjs` | 목업·live 요청 계약, 오류·버전·업무 상태 |
+| `tests/api.test.cjs` | HTTP 요청 계약, 오류·버전·업무 상태 |
 | `tests/ui-loading.test.cjs` | 느린 요청·연속 필터·업로드 중 화면 유지 |
 | `tests/app-modules.test.cjs` | 스크립트 연결, 최초/완료 화면과 상세 탭 |
 
-실제 서버·인증·분석 엔진 연동은 아직 검증하지 않았습니다.
+실제 분석 엔진은 루트 백엔드에 연결되어 있습니다. 자동 테스트는 외부 LLM 호출 없이 테스트 응답으로 화면 흐름을 검증합니다.

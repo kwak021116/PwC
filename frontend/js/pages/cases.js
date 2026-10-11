@@ -74,13 +74,18 @@
                       >
                     </td>
                     <td>
-                      <span class="review-value ${App.esc(c.risk.toLowerCase().replace(/\s/g, ""))}"
+                      <span
+                        class="review-value ${App.esc(
+                          (c.risk || "Not Assessed").toLowerCase().replace(/\s/g, ""),
+                        )}"
                         >${App.esc(App.statusLabels[c.risk] || c.risk)}</span
                       >
                     </td>
                     <td>
                       <span
-                        class="review-value ${App.esc(c.evidence.toLowerCase().replace(/\s/g, ""))}"
+                        class="review-value ${App.esc(
+                          (c.evidence || "Insufficient").toLowerCase().replace(/\s/g, ""),
+                        )}"
                         >${App.esc(App.statusLabels[c.evidence] || c.evidence)}</span
                       >
                     </td>
@@ -111,11 +116,7 @@
               )
               .join("") ||
             /* HTML */ `<tr>
-              <td colspan="7" class="empty">
-                ${App.config.mode === "mock" && !App.state.filter && !App.state.search
-                  ? "목업은 업로드 파일을 분석하지 않습니다. A테크 예시자료로 검토 결과를 체험할 수 있습니다."
-                  : "조건에 맞는 검토 목록이 없습니다."}
-              </td>
+              <td colspan="7" class="empty">조건에 맞는 검토 목록이 없습니다.</td>
             </tr>`}
           </tbody>
         </table>

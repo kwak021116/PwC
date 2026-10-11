@@ -2,6 +2,86 @@
 (() => {
   "use strict";
   const App = window.ATECH_APP;
+  App.controlSummary = function controlSummary(checks = []) {
+    const groups = [
+      {
+        label: "자료·계약 조건",
+        codes: /^(EVIDENCE_|BASIS_|REQUIRED_BASIS_|STAGE3_|MAINTENANCE_SCOPE)/,
+      },
+      { label: "계산 결과", codes: /^(CALC_|MAINTENANCE_LIMIT)/ },
+      {
+        label: "검토 상태·후속조치",
+        codes: /^(CASE_ID_|STAGE2_|CLOSED_|REVIEW_QUESTION_|STATUS_|HUMAN_|ACTION_|VERIFIED_)/,
+      },
+      {
+        label: "검토의견·판단 근거",
+        codes: /^AI_/,
+      },
+    ];
+    const checkLabels = {
+      EVIDENCE_SOURCE: "원문 인용",
+      EVIDENCE_CONDITION_LINKS: "계약 조건의 근거",
+      EVIDENCE_RATE_VALUE: "계약 비율",
+      EVIDENCE_GATE: "필수 자료 확보",
+      BASIS_REFERENCES_EXIST: "검토의견의 근거자료",
+      REQUIRED_BASIS_TYPES_CITED: "필수 증빙·계산 인용",
+      STAGE3_REQUIRED_EVIDENCE_POLICY: "필수 증빙 충족 여부",
+      MAINTENANCE_SCOPE_MATCH: "계약 작업범위·완료보고서",
+      CALC_BUNDLE: "계산 실행 상태",
+      CALC_EVIDENCE_LINKS: "계산에 사용한 근거",
+      CALC_RESULT: "계산값 재검산",
+      CALC_BASE_SCOPE: "계약상 계산 기준",
+      MAINTENANCE_LIMIT_CONDITION: "유지보수 합계·계약 한도",
+      CASE_ID_MATCH: "검토 대상 일치",
+      STAGE2_FINDING_ASSESSMENTS: "경고별 검토 근거",
+      CLOSED_FINDINGS_RESOLVED: "종결 전 경고 해소",
+      REVIEW_QUESTION_DOCUMENTED: "회계사 검토 쟁점",
+      STATUS_EVIDENCE_RISK_CONSISTENCY: "위험도·자료·검토 상태",
+      HUMAN_DECISION_GATE: "회계사 판단 절차",
+      ACTION_STATUS_CONSISTENCY: "검토 상태·후속조치 일치",
+      VERIFIED_EXPOSURE_RISK: "조정 대상 금액·위험도",
+      AI_ACCOUNTING_REASONING: "회계 논리",
+      AI_DISPOSITION_SUPPORTED: "위험도·검토 상태",
+      AI_FINDING_RESOLUTION_SUPPORTED: "경고 해소 근거",
+      AI_NORMAL_TRANSACTION: "정상거래 판단 근거",
+      AI_OPINION_GROUNDED: "검토의견의 근거",
+      AI_REVIEWED_REFERENCES_VALID: "검토한 자료의 유효성",
+    };
+    for (const check of checks) {
+      let group = groups.find((item) => item.codes?.test(check.code || ""));
+      if (!group) {
+        const label = check.label || "검증 항목";
+        group = groups.find((item) => !item.codes && item.label === label);
+        if (!group) {
+          group = { label };
+          groups.push(group);
+        }
+      }
+      (group.checks ||= []).push(check);
+    }
+    return groups
+      .filter((group) => group.checks?.length)
+      .map((group) => {
+        const failed = group.checks.filter((check) => check.passed === false);
+        const unconfirmed = group.checks.filter(
+          (check) => check.passed !== true && check.passed !== false,
+        );
+        const attention = [...failed, ...unconfirmed];
+        return {
+          label: group.label,
+          passed: failed.length ? false : unconfirmed.length ? null : true,
+          message: attention.length
+            ? [...new Set(attention.map((check) => check.message || check.label))].join(" · ")
+            : [
+                ...new Set(
+                  group.checks.map(
+                    (check) => checkLabels[(check.code || "").split(":")[0]] || check.label,
+                  ),
+                ),
+              ].join(" · ") + " 확인 완료",
+        };
+      });
+  };
   App.calculationResult = function calculationResult(x) {
     if (!x || x.status === "Skipped" || x.result === null) return "미산정";
     return x.result_unit === "KRW"
@@ -17,6 +97,10 @@
     const x = c.calculation;
     if (!x) return "";
     const labels = {
+      base_amount: "계산 대상 합계",
+      threshold_amount: "적용 기준 금액",
+      threshold_inclusive: "기준 금액 포함 여부",
+      condition_met: "조건 충족 여부",
       annual_sales_krw: "연간 거래 합계",
       threshold_krw: "적용 기준 금액",
       rate: "적용률",
@@ -54,7 +138,11 @@
                         ? Number(v) * 100 + "%"
                         : typeof v === "number"
                           ? App.money(v)
-                          : App.esc(v)}
+                          : typeof v === "boolean"
+                            ? v
+                              ? "예"
+                              : "아니요"
+                            : App.esc(v)}
                     </dd>
                   </div>`,
               )
@@ -111,7 +199,7 @@
         </section>
         <section class="detail-section">
           <div class="detail-section-title"><h2>검증 결과</h2></div>
-          ${c.control_checks
+          ${App.controlSummary(c.control_checks)
             .map(
               (x) =>
                 /* HTML */ `<div class="detail-check">

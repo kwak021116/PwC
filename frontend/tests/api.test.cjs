@@ -24,16 +24,18 @@ const ctx = {
   console,
 };
 vm.createContext(ctx);
-for (const file of ["config.js", "mock-data.js"])
+for (const file of ["config.js", "tests/fixtures/mock-data.js"])
   vm.runInContext(fs.readFileSync(path.join(base, file), "utf8"), ctx);
 ctx.window.ATECH_CONFIG = {
   ...ctx.window.ATECH_CONFIG,
+  mode: "live",
   mockLatencyMs: 0,
   mockRunDurationMs: 30,
   mockJobDurationMs: 30,
 };
-for (const file of ["mock-api.js", "api.js"])
+for (const file of ["tests/fixtures/mock-api.js", "api.js"])
   vm.runInContext(fs.readFileSync(path.join(base, file), "utf8"), ctx);
+require("./fixtures/fetch-adapter.cjs")(ctx);
 const api = ctx.window.ATECH_API,
   mock = ctx.window.ATECH_MOCK_API,
   wait = (ms) => new Promise((r) => setTimeout(r, ms)),
@@ -205,7 +207,7 @@ const api = ctx.window.ATECH_API,
   await api.getRun(nextRun.run_id);
   assert.equal((await api.getCase(nextRun.run_id, b.case_id)).case_version, 1);
   assert.equal((await api.getCase(nextRun.run_id, b.case_id)).human_decision, "Awaiting");
-  vm.runInContext(fs.readFileSync(path.join(base, "mock-api.js"), "utf8"), ctx);
+  vm.runInContext(fs.readFileSync(path.join(base, "tests/fixtures/mock-api.js"), "utf8"), ctx);
   assert.equal(
     (await ctx.window.ATECH_MOCK_API.request(`/runs/${run.run_id}/cases/${b.case_id}`))
       .case_version,

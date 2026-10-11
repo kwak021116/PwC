@@ -251,18 +251,6 @@
     });
   });
 
-  window.addEventListener("storage", (e) => {
-    if (
-      App.config.mode === "mock" &&
-      e.key === window.ATECH_MOCK_API.storageKey &&
-      !App.state.busy &&
-      !App.query("#modal").open
-    )
-      App.loadPage({
-        background: true,
-      });
-  });
-
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden)
       App.loadPage({

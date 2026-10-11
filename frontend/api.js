@@ -33,13 +33,6 @@
     }
   }
   async function request(path, options = {}) {
-    if (cfg.mode === "mock") {
-      try {
-        return await window.ATECH_MOCK_API.request(path, options);
-      } catch (e) {
-        throw e instanceof ApiError ? e : new ApiError(e.status || 500, e.payload);
-      }
-    }
     if (cfg.mode !== "live")
       throw new ApiError(0, {
         error: { code: "CONFIG_ERROR", message: "API 실행 모드를 확인하세요." },

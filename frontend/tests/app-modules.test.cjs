@@ -76,10 +76,16 @@ for (const script of scripts) {
   if (script === "config.js") {
     context.window.ATECH_CONFIG = {
       ...context.window.ATECH_CONFIG,
+      mode: "live",
       mockLatencyMs: 0,
       mockRunDurationMs: 0,
+      mockJobDurationMs: 0,
       pollIntervalMs: 10,
     };
+    for (const fixture of ["mock-data.js", "mock-api.js"]) {
+      vm.runInContext(fs.readFileSync(path.join(__dirname, "fixtures", fixture), "utf8"), context);
+    }
+    require("./fixtures/fetch-adapter.cjs")(context);
   }
 }
 const App = context.window.ATECH_APP;
@@ -96,7 +102,11 @@ const App = context.window.ATECH_APP;
     assert.match(nodes.get("#main").innerHTML, /완료된 검토 결과가 없습니다/);
   }
   context.location.hash = "#upload";
-  await App.action("sample");
+  App.state.datasetId = "dataset-example-001";
+  await App.mutation(async () => {
+    App.state.dataset = await App.api.getDataset(App.state.datasetId);
+    await App.createUploadedRun();
+  });
   assert.equal(App.state.error, null);
   assert.equal(App.state.run.status, "Completed");
   assert.equal(App.state.run.counts.case_count, 4);

@@ -27,7 +27,7 @@
 
   App.date = (v) => (v ? App.esc(v.slice(0, 10).replaceAll("-", ".")) : "—");
 
-  App.preferencesKey = `atech.ui.v3:${App.config.mode}:${App.config.apiBaseUrl}`;
+  App.preferencesKey = `atech.ui.v4:live:${App.config.apiBaseUrl}`;
 
   App.preferences = {};
 
@@ -139,6 +139,7 @@
     Sufficient: "충분",
     Insufficient: "부족",
     Review: "검토 필요",
+    Failed: "검토 실패",
     Pending: "판단 보류",
     Closed: "검토 완료",
     Awaiting: "대기",

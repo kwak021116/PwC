@@ -1,152 +1,102 @@
 # A테크 결산검토 지원 시스템
 
-A테크의 결산자료를 바탕으로 검토 대상 거래와 근거자료를 확인하고, 회계사의 검토 결정을 기록하는 수업용 프로토타입입니다. 삼일PwC 스타일의 프론트엔드와 백엔드 연결용 API 계층이 준비되어 있습니다.
+삼일PwC 회계사의 결산검토를 지원하는 수업용 프로토타입입니다. FastAPI 서버에 HTML·CSS·JavaScript SPA를 연결하고, CrewAI 기반 분석으로 원장과 계약서·증빙을 검토합니다. 화면용 목업 모드는 제거했고 실제 API만 사용합니다.
 
-**기존 `frontend/` 화면과 `backend.main` FastAPI는 목업 모드입니다.** 통합 분석 파이프라인은 별도 실행 경로로 추가되어 있으며 위 안내 문서를 참고하세요.
+## 설치 및 실행
 
-> **통합 파이프라인 안내:** 이 저장소에는 1~6단계 통합 코드도 추가되어 있습니다. 실행과 상세 구조는 [README-INTEGRATED.md](README-INTEGRATED.md)와 [INTEGRATION.md](INTEGRATION.md)를 참고하세요. 기존 `frontend/` + `backend.main` 프로토타입의 실행 절차는 아래 설명을 따릅니다.
+프로젝트 루트에서 **Python 3.12**로 실행하세요. 웹 화면 실행에는 Node.js 설치나 프론트 빌드가 필요하지 않습니다.
 
-## 처음 실행하기
-
-Python 3.10 이상이 필요합니다. 화면 실행에는 Node.js나 프론트 빌드가 필요하지 않습니다.
+macOS / Linux:
 
 ```sh
-git clone https://github.com/kwak021116/PwC.git
-cd PwC
-```
-
-### macOS / Linux
-
-```sh
-python3 -m venv .venv
+python3.12 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
+cp .env.example .env
+# .env에 실제 OPENAI_API_KEY 입력
 .venv/bin/python -m uvicorn backend.main:app --host 127.0.0.1 --port 8080 --reload
 ```
 
-### Windows PowerShell
+Windows PowerShell:
 
 ```powershell
-py -m venv .venv
+py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+Copy-Item .env.example .env
+# .env에 실제 OPENAI_API_KEY 입력
 .\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8080 --reload
 ```
 
-브라우저에서 [http://localhost:8080](http://localhost:8080)을 엽니다. 서버 상태는 [/health](http://localhost:8080/health), 구현된 API 문서는 [/docs](http://localhost:8080/docs)에서 확인합니다. 현재 `/docs`에는 업무 분석 API가 구현되어 있지 않습니다.
+이미 설치했다면 마지막 서버 명령만 실행하세요. 종료는 `Ctrl+C`입니다. 기존 `.env`가 있으면 덮어쓰지 마세요.
 
-다시 실행할 때는 마지막 `uvicorn` 명령만 입력합니다. 종료는 `Ctrl+C`, 포트 변경은 명령의 `8080`을 수정하면 됩니다. HTML·CSS·JS 수정 후에는 브라우저를 새로고침하세요.
+- 화면: [http://localhost:8080](http://localhost:8080)
+- 실제 HTTP API 명세: [http://localhost:8080/docs](http://localhost:8080/docs)
 
-## 동료가 가진 원본 자료 넣기
+`.env.example`의 `OPENAI_MODEL` 기본값은 `gpt-4.1-mini`입니다. `CREWAI_DISABLE_TELEMETRY=true`, `CREWAI_TRACING_ENABLED=false`, `OTEL_SDK_DISABLED=true`는 외부 통계·추적 기능을 끄는 옵션이며 로컬 검토 결과·토큰 집계는 유지됩니다. 분석 워커에는 추적 비활성화 설정이 별도로 적용됩니다. API 키는 서버에서만 사용하고 Git에 올리지 않습니다. 실제 분석은 LLM API 비용이 발생합니다.
 
-원본 Excel·PDF, 설계 PDF, 전달 ZIP과 개발 스크린샷은 Git에 올리지 않습니다. 목업 코드와 화면 로고는 포함합니다.
+## 자료 준비와 사용 순서
 
-공유받은 A테크 자료 중 **Excel 3개와 PDF 10개를 `frontend/assets/` 바로 아래에 복사**하세요. 하위 폴더에 넣지 말고 원래 파일명을 유지합니다. 파일명·경로 기준은 `frontend/mock-data.js`의 `content_url`입니다. 설계 참고 PDF가 필요하면 별도로 공유받은 파일을 확인하세요.
+원본 결산자료는 팀원이 이미 보유하므로 저장소에 포함하지 않습니다. 웹 사용 시 자료를 별도 폴더에 보관한 상태로 파일·폴더 선택을 통해 업로드하면 됩니다.
 
-원본 파일을 넣지 않아도 화면과 예시 Case는 실행됩니다. 다만 원본 PDF 보기와 Excel 다운로드에는 해당 파일이 필요합니다. 로컬에 복사한 자료는 `.gitignore`로 제외됩니다.
+1. **결산검토 업로드**에서 PDF·Excel 파일 또는 자료 폴더를 선택합니다.
+2. 자료 등록 후 검토가 자동으로 시작됩니다. 필수 Excel 3개는 아래 이름을 유지하세요.
+   - `2026_매출원장.xlsx`
+   - `2026_비용원장.xlsx`
+   - `A테크_2026_재무요약.xlsx`
+3. 정규화 → 후보 선정 → 계약·증빙 검토 → 계산 → 회계 검토 → 통제 검증 순서로 진행 상태를 확인합니다.
+4. 완료 후 **결산검토 목록으로 이동하기** 버튼으로 결과를 엽니다.
+5. 목록·대시보드·원장 거래·근거자료·검토 결정·추가자료 요청을 확인합니다.
 
-## 화면을 확인하는 순서
+현재 결산일 설정은 **2026.12.31**입니다. 자료 폴더의 `_강사용`, `ground_truth`, 숨김 파일은 접수에서 제외합니다. 재무정보와 월별 매출은 업로드한 재무요약 Excel 기준입니다.
 
-1. 최초 진입은 자료가 없는 **결산검토 업로드** 화면입니다.
-2. **A테크 예시자료로 체험**을 눌러 예시자료의 검토 흐름을 실행합니다.
-3. 업로드 화면에서 진행 상태를 확인합니다. 완료되어도 자동으로 다른 페이지로 이동하지 않습니다.
-4. **결산검토 목록으로 이동하기**를 눌러 4개 Case와 상세 검토 화면을 확인합니다.
-5. 사이드바에서 대시보드, 자료, 추가자료 요청과 이력을 확인합니다.
+완료된 자료는 업로드 대기 목록에서 제외되고 새 실행에 재사용되지 않습니다. 새 업로드는 별도 자료 묶음으로 등록합니다. 이전 결과와 원본은 서버에 남지만, 현재 화면에서 이전 자료 묶음을 선택해 다시 여는 기능은 아직 제공하지 않습니다.
 
-목업 상태는 브라우저 `localStorage`에 저장되어 새로고침 후 복원됩니다. 처음부터 다시 확인하려면 해당 주소의 사이트 저장 데이터를 삭제하세요. 포트가 다르면 저장 상태도 별개입니다.
+## 분석 및 검토 원칙
 
-| 화면 | 역할 |
+CrewAI의 주요 역할은 후보 가지치기, 증빙 검토, 회계 검토 초안, 통제 검증입니다. 비표준 원장 열 이름은 조건부 열 매핑 Agent가 처리하고, 정규화·산술 계산·구조 검증은 Python 코드가 수행합니다. 각 단계의 구조화된 결과를 Python 파이프라인이 다음 단계로 전달합니다.
+
+Case 수·계산값·판단은 실제 분석 결과를 사용합니다. 자료 부족은 판단 보류로, 기술적 처리 오류는 검토 실패로 구분합니다. 검토의견 승인은 회계사 결정을 기록하며 전표를 반영하지 않습니다. 반려·자료 추가는 새 버전 재검토로 연결되고 실패하면 이전 결과를 유지합니다. 추가자료 요청은 초안·외부 발송 사실만 기록하며 이메일·메시지를 발송하지 않습니다.
+
+## 폴더 구조
+
+| 경로 | 역할 |
 | --- | --- |
-| 결산검토 업로드 | 파일·폴더 등록과 검토 실행 진행 상태 |
-| 결산검토 목록 | 완료된 실행의 Case 조회, 검색, 상태 필터와 상세 검토 |
-| 검토 대시보드 | 완료된 실행의 재무정보, 월별 매출과 검토 현황 |
-| 원장/증빙자료 | 등록 자료와 원본 예시파일 확인 |
-| 추가자료 요청 | 요청 초안 저장과 외부 발송 사실 기록 |
-| 실행·검토 이력 | 실행 및 검토 작업 기록 |
+| `frontend/js/core/`, `frontend/js/pages/` | 상태·API 조회·업무 작업·화면 렌더링 |
+| `frontend/css/`, `frontend/assets/images/` | 스타일과 로고 |
+| `frontend/api.js`, `frontend/config.js` | 실제 HTTP 요청과 연결 설정 |
+| `backend/main.py` | 프론트와 API를 제공하는 서버 진입점 |
+| `backend/routers/`, `backend/services/` | API·저장·실행 관리·결과 변환·재검토 |
+| `backend/workers/` | 전체 분석·개별 Case 재검토 프로세스 |
+| `backend/src/atech_review/` | 정규화·후보 선정·증빙·계산 |
+| `backend/src/changhoon_review/` | 회계 검토·통제 검증·결정 저장 |
+| `backend/config/` | 분석 규칙·Agent·Task·프롬프트 설정 |
+| `backend/tests/`, `frontend/tests/` | 자동 테스트; 프론트 fixture는 테스트에만 사용 |
+| `tools/evaluation/` | 평가·결과 추적·입력 변형 도구 |
+| `scripts/` | 로컬 실행 스크립트 |
 
-분석 전에는 목록·대시보드·자료·요청 화면에 결과가 없다는 안내를 표시합니다. Case 상세는 검토 요약 / 원장 거래 / 근거자료 / 검토 기록으로 나뉩니다. 근거자료 탭에서는 원장을 제외하고 계약서 등 증빙을 표시합니다.
+`docs/`, 원본자료 `data/`, 강사용 자료, 실행 스냅샷, 스크린샷, 결과물, DB, `.env`, `.venv`, `node_modules`는 Git에서 제외합니다. 로컬 파일은 삭제하지 않습니다. 웹 API 문서는 서버의 `/docs`에서 확인할 수 있습니다.
 
-## 목업 데이터의 범위
+## 결과 저장과 재시작
 
-- 제공된 A테크 자료의 매출 100건, 비용 50건과 Excel 3개·PDF 10개를 사용합니다.
-- 예시 실행에서는 4개 Case에 거래 17건이 연결되고, 미선정 거래는 133건입니다.
-- 대시보드의 재무 수치와 월별 매출은 **재무요약 Excel** 기준입니다. 원장을 합산한 분석 결과와 구분해야 합니다. 2025년 월별 매출도 재무요약에 있는 값이며, 2025년 매출원장을 사용한 것이 아닙니다.
-- 직접 선택한 파일은 목업에서 **파일 정보만 접수**합니다. 원본 저장이나 내용 분석은 하지 않으며, 완료 후 Case는 0건입니다. 예시 Case를 임의 업로드 결과로 채우지 않습니다.
-- 승인·반려·재평가와 요청 기록은 화면 흐름을 확인하는 목업입니다. 검토의견 승인 자체가 Case의 검토 완료를 뜻하지 않습니다.
-- 이메일·메시지를 실제로 발송하지 않습니다. 내보내기 버튼은 현재 UI에 없습니다.
+- `outputs/ui/review.sqlite3`: 자료 묶음·실행·화면 결과·요청·검토 이력
+- `outputs/ui/files/`: 업로드 원본
+- `outputs/ui/runs/`: 실행별 입력 사본·분석 결과·로그·`token_usage.json`
+- `outputs/ui/jobs/`: 개별 Case 재검토 자료와 결과
+- `outputs/agent_reviews.sqlite3`: 회계 검토 결과와 회계사 결정
 
-## 폴더 구조와 수정 위치
+화면 새로고침이나 웹 서버 재시작 후에도 저장된 결과를 조회합니다. 분석 워커는 별도 프로세스로 실행하며 진행 파일을 통해 상태를 복원합니다. 워커가 중단되면 실패·재시도를 표시합니다. 초기화는 브라우저의 선택 상태를 비우며 서버 결과는 보존합니다.
 
-```text
-PwC/
-├── frontend/
-│   ├── index.html          # 화면 골격과 스크립트 로딩
-│   ├── app.js              # 이벤트 연결과 최초 실행
-│   ├── js/core/            # 공통 상태·조회·업무 작업·렌더링
-│   ├── js/pages/           # 화면별 렌더링
-│   ├── styles.css          # CSS import 순서
-│   ├── css/                # 실제 스타일
-│   ├── config.js           # mock/live와 API 주소 설정
-│   ├── api.js              # 프론트 공통 API 계층
-│   ├── mock-api.js          # 목업 동작
-│   ├── mock-data.js         # 예시 데이터
-│   ├── assets/             # images/ 로고 + 로컬에 복사할 Excel·PDF
-│   └── tests/              # 프론트 테스트
-├── backend/
-│   ├── main.py             # FastAPI 앱과 정적 파일 제공
-│   ├── routers/            # 업무 API를 구현할 위치
-│   ├── services/           # 분석·업무 처리 구현 위치
-│   ├── schemas/            # 요청·응답 스키마 구현 위치
-│   └── tests/
-├── docs/backend-handoff/   # 팀 API 협의안과 응답 예시
-├── screenshots/            # 로컬 개발 캡처 (Git 제외)
-├── archive/                # 로컬 이전 코드 (Git 제외)
-├── requirements.txt        # 서버 실행 의존성
-├── requirements-dev.txt    # 서버 테스트 의존성
-└── package.json            # 프론트 테스트·포맷 명령
-```
-
-화면 수정은 `frontend/js/pages/`, 공통 처리 수정은 `frontend/js/core/`, 스타일 수정은 `frontend/css/`에서 시작하세요. `app.js`와 `styles.css`는 진입 파일입니다. 목업 두 파일은 분할하지 않았습니다.
-
-프론트는 HTML·CSS·JavaScript 기반 SPA이며 별도 번들러를 사용하지 않습니다. 사이드바와 필터 전환은 현재 화면에서 처리합니다. 스크립트와 CSS의 로딩 순서는 유지해야 합니다. 자세한 수정 위치는 [프론트 README](frontend/README.md)를 참고하세요.
-
-## 백엔드 팀이 확인할 내용
-
-먼저 [화면·업무규칙](docs/backend-handoff/01-화면과-업무규칙.md), [API 협의안](docs/backend-handoff/02-API-협의초안.md), [응답 예시](docs/backend-handoff/examples/)를 확인하세요. 팀은 이 계약을 기준으로 개발하기로 합의했습니다. 예시의 금액과 결론은 분석 코드에 하드코딩할 값이 아닙니다.
-
-백엔드는 파일 저장·분석, Case 선정, 금액 계산, 검토 상태 및 권한 검증을 담당합니다. 프론트는 응답 데이터와 `allowed_actions`를 기준으로 화면과 버튼을 표시합니다. 실행 상태는 polling으로 조회하며 검토 작업에는 Case 버전을 전달합니다.
-
-### 같은 FastAPI 앱에 연결
-
-1. `backend/routers/`, `services/`, `schemas/`에 업무 코드를 구현합니다.
-2. `backend/main.py`의 **미구현 API fallback보다 위**에 `/api/v1` 업무 라우터를 등록합니다.
-3. `frontend/config.js`에서 `mode: "live"`로 변경합니다. `apiBaseUrl: "/api/v1"`은 유지합니다.
-
-현재 미구현 `/api/v1/*` 경로는 `501 BACKEND_NOT_CONNECTED`를 반환합니다. 실제 API가 준비되기 전에 live로 바꾸면 업무 화면을 사용할 수 없습니다.
-
-### 별도 서버에 연결
-
-`frontend/config.js`에서 `mode`를 `live`, `apiBaseUrl`을 동료 서버 주소(예: `http://localhost:8000/api/v1`)로 설정합니다. 백엔드 프레임워크는 FastAPI일 필요가 없습니다. 다른 출처라면 서버의 CORS와 인증 정책을 맞추고, 필요 시 `credentials`나 `api.js` 요청 헤더를 조정합니다.
-
-`datasetId`는 기본 `null`이며 신규 자료 등록 시 생성·복원하는 흐름입니다. 고정 데이터셋을 사용할 경우 실제 서버 ID를 설정합니다. live 모드에서 오류가 발생해도 목업으로 자동 전환하지 않습니다. 실제 서버와의 연동 검증은 백엔드 구현 후 진행합니다. [백엔드 README](backend/README.md)에 연결 위치를 정리했습니다.
-
-## 개발용 검증
-
-아래 명령은 프로젝트 루트에서 실행합니다. 프론트 검증에는 Node.js 20 이상이 필요합니다.
+## 개발 및 테스트
 
 ```sh
+.venv/bin/python -m pip install -r requirements-dev.txt
+CREWAI_STORAGE_DIR="$PWD/outputs/test-crew" OTEL_SDK_DISABLED=true CREWAI_TRACING_ENABLED=false .venv/bin/python -m pytest -q
 npm ci
 npm run test:frontend
 npm run format:check
 ```
 
-코드를 자동 정리할 때는 `npm run format`을 사용합니다.
+자동 테스트는 외부 LLM을 호출하지 않습니다. 코드 정리에는 `npm run format`을 사용합니다.
 
-서버 테스트(macOS / Linux):
+원본자료가 필요한 분석·일부 HTTP 통합 테스트는 자료가 없으면 건너뜁니다. 전체 검증이 필요하면 팀이 공유한 합성자료 13개를 `data/raw/`에 복사하고, 로컬 재현 스냅샷을 `snapshots/stage12/raw/run1/`부터 `run3/`까지 준비하세요. 스냅샷이 없는 새 환경에서는 `.venv/bin/python -m atech_review.handoff --make-snapshots 3`로 생성할 수 있으며, 이 명령은 실제 LLM을 호출합니다. 평가 도구를 쓰려면 팀이 가진 강사용 정답을 `_강사용/Ground_Truth.json`에 별도로 준비하세요.
 
-```sh
-.venv/bin/python -m pip install -r requirements-dev.txt
-.venv/bin/python -m unittest discover -s backend/tests -v
-```
-
-Windows에서는 `.venv/bin/python`을 `.\.venv\Scripts\python.exe`로 바꾸세요. 테스트는 목업/API 계약, 로딩·필터 전환, 분할 파일 연결, 정적 파일 제공과 미구현 API 응답을 확인합니다. 실제 AI 분석 정확도를 검증하는 테스트는 아닙니다.
-
-별도로 전달된 `Atech_backend_handoff_v0.1.zip`은 이전 시점의 스냅샷입니다. 최신 코드는 이 저장소의 `frontend/`를 기준으로 사용하세요.
+인증·다중 사용자·운영 배포는 현재 로컬 프로토타입 범위에 포함되지 않습니다.

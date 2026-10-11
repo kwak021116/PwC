@@ -102,6 +102,28 @@
             total: 0,
           };
       if (token !== App.ui.epoch) return;
+      if (r.name === "requests") {
+        const targets = new Map();
+        await Promise.all(
+          req.items.map(async (request) => {
+            const key = `${request.run_id}:${request.case_id}:${request.case_version}`;
+            if (!targets.has(key)) {
+              targets.set(
+                key,
+                App.api.getCase(request.run_id, request.case_id, request.case_version),
+              );
+            }
+            try {
+              const target = await targets.get(key);
+              request.customer_name = target.customer_name;
+              request.issue = target.issue;
+            } catch {
+              // Keep the saved request usable if its target can no longer be retrieved.
+            }
+          }),
+        );
+        if (token !== App.ui.epoch) return;
+      }
       App.state.requests = req.items;
       App.state.requestTotal = req.total;
     }

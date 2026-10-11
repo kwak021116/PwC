@@ -30,7 +30,7 @@
       );
     App.query("#case-count").textContent = App.state.run?.counts?.case_count ?? 0;
     App.query("#request-count").textContent = App.state.requestTotal;
-    App.query("#reset-demo").hidden = App.config.mode !== "mock";
+    App.query("#reset-demo").hidden = false;
     const loader = App.query("#page-loader");
     loader.classList.toggle("active", App.state.loading);
     loader.setAttribute("aria-hidden", String(!App.state.loading));

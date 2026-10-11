@@ -26,11 +26,7 @@
               .map(
                 (f) =>
                   /* HTML */ `<div class="document-card">
-                    <div class="doc-icon">
-                      ${App.esc(f.kind)}${f.parse_status && f.parse_status !== "Completed"
-                        ? " · " + App.badge(f.parse_status)
-                        : ""}
-                    </div>
+                    <div class="doc-icon">${App.esc(f.kind)}</div>
                     <strong>${App.esc(f.name)}</strong
                     ><small>${f.page_count ? f.page_count + "페이지" : App.esc(f.category)}</small
                     >${App.fileUrl(f.content_url)

@@ -327,3 +327,20 @@
   padding-left: 6px;
   padding-right: 6px;
 }
+.request-table th:first-child {
+  width: 22%;
+}
+.request-table th:last-child {
+  width: 1%;
+}
+.request-table .actions {
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+  gap: 7px;
+}
+.request-table .actions button {
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-size: 11px;
+  padding: 7px 10px;
+}

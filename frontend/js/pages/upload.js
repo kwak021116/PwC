@@ -2,8 +2,14 @@
 (() => {
   "use strict";
   const App = window.ATECH_APP;
+  App.pendingUploadFiles = function pendingUploadFiles() {
+    return (
+      App.state.dataset?.pending_files ||
+      (App.state.run?.status === "Completed" ? [] : App.state.dataset?.files || [])
+    );
+  };
   App.registrationPanel = function registrationPanel() {
-    const count = App.state.dataset?.files?.length || 0;
+    const count = App.pendingUploadFiles().length;
     return /* HTML */ `<section class="panel registration-panel">
       <div
         id="initial-upload-zone"
@@ -34,20 +40,18 @@
             </button>`
           : ""}
       </div>
-      ${App.config.mode === "mock"
-        ? '<p class="source">목업 모드에서는 파일 접수 흐름만 확인할 수 있습니다. 파일 내용 분석과 실제 검토는 백엔드 연결 후 제공됩니다.</p><button class="text-button" data-action="sample">A테크 예시자료로 체험</button>'
-        : ""}
     </section>`;
   };
 
   App.registeredFiles = function registeredFiles() {
+    const files = App.pendingUploadFiles();
     return /* HTML */ `<section class="panel">
       <div class="panel-heading">
-        <h2>등록 자료 ${App.state.dataset.files.length}개</h2>
+        <h2>등록 자료 ${files.length}개</h2>
         <a href="#documents" class="original-link">자료 확인 →</a>
       </div>
       <div class="registered-files">
-        ${App.state.dataset.files
+        ${files
           .map(
             (f) =>
               /* HTML */ `<div>
@@ -75,9 +79,7 @@
           안내합니다.
         </p>
         <div id="staged-files" class="file-list"></div>
-        <button data-action="pick-more">파일 더 선택</button>${App.config.mode === "mock"
-          ? '<p class="source">목업은 파일 내용과 원본을 서버에 저장하지 않습니다.</p>'
-          : ""}`,
+        <button data-action="pick-more">파일 더 선택</button>`,
       '<button class="primary" data-action="register-files">자료 등록</button>',
       {
         initialUpload: true,
@@ -121,7 +123,7 @@
     if (button) button.textContent = "등록 중…";
     App.state.uploadReport = null;
     const success = await App.mutation(async () => {
-      if (!App.state.datasetId) {
+      if (!App.state.datasetId || App.state.run?.status === "Completed") {
         const d = await App.api.createDataset({
           client_name: App.config.clientName,
           closing_date: App.config.closingDate,
@@ -197,9 +199,7 @@
         : showProgress
           ? App.progress()
           : App.registrationPanel() +
-            (App.state.dataset?.files?.length && App.state.run?.status !== "Completed"
-              ? App.registeredFiles()
-              : ""))
+            (App.pendingUploadFiles().length ? App.registeredFiles() : ""))
     );
   };
 

@@ -96,11 +96,7 @@
 
   App.fileUrl = function fileUrl(url) {
     if (!url) return "";
-    return App.config.mode === "mock"
-      ? /^(assets\/)/.test(url)
-        ? url
-        : ""
-      : App.api.absoluteUrl(url) || "";
+    return App.api.absoluteUrl(url) || "";
   };
 
   App.summaryCounts = function summaryCounts(run = App.state.run) {

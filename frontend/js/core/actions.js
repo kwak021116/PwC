@@ -92,18 +92,6 @@
       location.hash = "cases";
       return;
     }
-    if (name === "sample") {
-      App.state.datasetId = "dataset-example-001";
-      App.state.runId = null;
-      App.ui.uploadRunId = null;
-      App.state.jobs = [];
-      App.remember();
-      await App.mutation(async () => {
-        App.state.dataset = await App.api.getDataset(App.state.datasetId);
-        await App.createUploadedRun();
-      });
-      return;
-    }
     if (name === "manifest") {
       App.state.manifest = null;
       await App.mutation(async () => {
@@ -127,10 +115,7 @@
             <dd>${App.esc(App.state.manifest.rule_version)}</dd>
             <dt>모델</dt>
             <dd>${App.esc(App.state.manifest.model)}</dd>
-          </dl>
-          ${App.config.mode === "mock"
-            ? '<p class="source">목업 모드 · 문서/AI 분석은 시나리오로 재현합니다.</p>'
-            : ""}`,
+          </dl> `,
         '<button class="primary" data-action="start">실행 시작</button>',
         {
           manifestId: App.state.manifest.manifest_id,
@@ -161,16 +146,6 @@
       await App.mutation(async () => {
         App.state.run = await App.api.retryRun(App.state.runId, App.api.newKey());
       });
-      return;
-    }
-    if (name === "simulate-run-failure") {
-      window.ATECH_MOCK_API.simulateRunFailure(App.state.runId);
-      await App.loadPage();
-      return;
-    }
-    if (name === "simulate-job-failure") {
-      window.ATECH_MOCK_API.simulateJobFailure(App.state.job.job_id);
-      App.toast("재평가 실패 상황을 설정했습니다.");
       return;
     }
     if (name === "approve") {
@@ -317,10 +292,7 @@ ${App.esc(App.state.detail.action)}에 필요한 근거 확인</textarea
             <p>등록 후 서버의 재평가 완료를 확인합니다.</p>
             <button data-action="pick-evidence">파일 선택</button>
           </div>
-          <div id="staged-files" class="file-list"></div>
-          ${App.config.mode === "mock"
-            ? '<div class="notice info">목업은 파일 내용을 분석하지 않아 기존 판정을 유지합니다.</div>'
-            : ""}`,
+          <div id="staged-files" class="file-list"></div> `,
         '<button class="primary" data-action="save-upload">등록 후 재평가</button>',
         App.currentContext(),
       );
@@ -394,15 +366,14 @@ ${App.esc(App.state.detail.action)}에 필요한 근거 확인</textarea
     }
     if (name === "reset") {
       App.modal(
-        "목업 데이터 초기화",
-        '<p class="description">목업 실행·결정·요청 이력을 초기화합니다.</p>',
+        "새 결산검토 시작",
+        '<p class="description">새 자료를 등록할 수 있도록 최초 화면으로 돌아갑니다. 서버에 저장한 검토 결과는 보존됩니다.</p>',
         '<button class="danger" data-action="confirm-reset">초기화</button>',
       );
       return;
     }
     if (name === "confirm-reset") {
       App.stopPoll();
-      window.ATECH_MOCK_API.reset();
       App.ui.uploadRunId = null;
       App.ui.dashboardRun = null;
       App.state.runId = null;
