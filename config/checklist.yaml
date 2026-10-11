@@ -1,0 +1,44 @@
+# To-Be 2-2 사실 점검 (Code 계산). 모집단 행마다 해당하는 사실을 모두 기록한다.
+# 특정 거래처·금액·날짜를 떠올리게 하는 내용은 두지 않는다. tolerance는 check 문장의 {tolerance}에도 들어간다.
+#
+# prunable: false — 원장으로 설명할 수 없는 사실 (비교할 평소 없음, 기간 귀속, 거래처 전체 패턴의 이상).
+#                   해당하면 AI에게 보내지 않고 바로 3단계로 넘긴다 (재현율 보장).
+# prunable: true  — 한 거래처 안의 개별 거래 차이. 행의 다른 사실(수량·품목·적요)로 설명될 수 있어
+#                   AI가 '확실히 정상'이면 가지치기할 수 있다. 사실 점검에 아무것도 해당하지 않는 행도 AI가 본다.
+# priority: 넘어간 Case의 검토 우선순위 (AI가 남긴 행 중 사실 점검 해당이 없으면 Low).
+
+items:
+  - code: A1
+    name: 비교할 평소 없음
+    fact: history
+    prunable: false
+    priority: High
+    check: 거래한 달이 1개월뿐이라 평소 거래와 비교할 수 없다.
+  - code: A2
+    name: 기간 귀속
+    fact: ship
+    prunable: false
+    priority: High
+    check: 출고일이 결산일 이후이거나, 출고 간격이 같은 거래처 다른 거래에 없던 값이다.
+  - code: A5
+    name: 변동 정도
+    fact: peer_variation
+    prunable: false
+    priority: High
+    tolerance: 2.0
+    min_peers: 3
+    check: 단가(없으면 금액) 변동계수가 같은 표 다른 거래처 중앙값의 절반 미만이거나 2배를 넘는다.
+  - code: A3
+    name: 금액
+    fact: amount
+    prunable: true
+    priority: Medium
+    tolerance: 0.20
+    check: 금액이 같은 거래처 다른 거래 금액 범위에서 {tolerance} 넘게 벗어난다.
+  - code: A4
+    name: 단가
+    fact: price
+    prunable: true
+    priority: Medium
+    tolerance: 0.20
+    check: 단가가 같은 거래처·같은 품목의 다른 거래 평균 단가와 {tolerance} 넘게 다르다.

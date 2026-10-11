@@ -1,0 +1,313 @@
+{
+  "run_id": "run-example-001",
+  "case_id": "B001-REBATE-2026",
+  "case_version": 1,
+  "customer_code": "B001",
+  "customer_name": "B전자㈜",
+  "issue": "연간 리베이트 미반영",
+  "transaction_amount_krw": 5800000000,
+  "adjustment_amount_krw": 174000000,
+  "risk": "High",
+  "evidence": "Sufficient",
+  "status": "Review",
+  "human_decision": "Approved",
+  "processing_state": "WaitingHuman",
+  "linked_transaction_count": 12,
+  "evidence_summary": [
+    {
+      "label": "계약",
+      "file_id": "file-004",
+      "present": true
+    },
+    {
+      "label": "원장 12건",
+      "file_id": "file-001",
+      "present": true
+    }
+  ],
+  "action": "리베이트 반영 검토",
+  "allowed_actions": [
+    "Approve",
+    "Reject",
+    "AddEvidence",
+    "CreateRequest"
+  ],
+  "selection_reason": "주요 고객 연간 거래 · 판매장려금 조건 확인 필요",
+  "review_opinion": "연간 공급계약서 제6조에 따라 연간 구매금액이 50억 원을 초과하면 전체 구매금액의 3%를 판매장려금으로 지급합니다. 매출원장의 B001 거래 12건 합계는 58억 원으로 조건을 충족합니다. 예상 리베이트에 대한 회계처리 검토가 필요합니다.",
+  "missing_items": [],
+  "transactions": [
+    {
+      "transaction_id": "AR-260111-001",
+      "ledger_type": "sales",
+      "date": "2026-01-11",
+      "customer_code": "B001",
+      "customer_name": "B전자㈜",
+      "account": null,
+      "item": "Power Control Module",
+      "amount_krw": 400000000,
+      "shipment_date": "2026-01-11",
+      "source": {
+        "file_id": "file-001",
+        "sheet": "매출원장",
+        "row": 6
+      }
+    },
+    {
+      "transaction_id": "AR-260214-002",
+      "ledger_type": "sales",
+      "date": "2026-02-14",
+      "customer_code": "B001",
+      "customer_name": "B전자㈜",
+      "account": null,
+      "item": "Industrial Control Unit",
+      "amount_krw": 420000000,
+      "shipment_date": "2026-02-14",
+      "source": {
+        "file_id": "file-001",
+        "sheet": "매출원장",
+        "row": 13
+      }
+    },
+    {
+      "transaction_id": "AR-260317-003",
+      "ledger_type": "sales",
+      "date": "2026-03-17",
+      "customer_code": "B001",
+      "customer_name": "B전자㈜",
+      "account": null,
+      "item": "Sensor Interface Module",
+      "amount_krw": 430000000,
+      "shipment_date": "2026-03-17",
+      "source": {
+        "file_id": "file-001",
+        "sheet": "매출원장",
+        "row": 21
+      }
+    },
+    {
+      "transaction_id": "AR-260420-004",
+      "ledger_type": "sales",
+      "date": "2026-04-20",
+      "customer_code": "B001",
+      "customer_name": "B전자㈜",
+      "account": null,
+      "item": "Motor Drive Controller",
+      "amount_krw": 450000000,
+      "shipment_date": "2026-04-20",
+      "source": {
+        "file_id": "file-001",
+        "sheet": "매출원장",
+        "row": 31
+      }
+    },
+    {
+      "transaction_id": "AR-260523-005",
+      "ledger_type": "sales",
+      "date": "2026-05-23",
+      "customer_code": "B001",
+      "customer_name": "B전자㈜",
+      "account": null,
+      "item": "Programmable Control Module",
+      "amount_krw": 460000000,
+      "shipment_date": "2026-05-23",
+      "source": {
+        "file_id": "file-001",
+        "sheet": "매출원장",
+        "row": 40
+      }
+    },
+    {
+      "transaction_id": "AR-260608-006",
+      "ledger_type": "sales",
+      "date": "2026-06-08",
+      "customer_code": "B001",
+      "customer_name": "B전자㈜",
+      "account": null,
+      "item": "ECU Control Module",
+      "amount_krw": 470000000,
+      "shipment_date": "2026-06-08",
+      "source": {
+        "file_id": "file-001",
+        "sheet": "매출원장",
+        "row": 42
+      }
+    },
+    {
+      "transaction_id": "AR-260711-007",
+      "ledger_type": "sales",
+      "date": "2026-07-11",
+      "customer_code": "B001",
+      "customer_name": "B전자㈜",
+      "account": null,
+      "item": "Power Control Module",
+      "amount_krw": 480000000,
+      "shipment_date": "2026-07-11",
+      "source": {
+        "file_id": "file-001",
+        "sheet": "매출원장",
+        "row": 51
+      }
+    },
+    {
+      "transaction_id": "AR-260814-008",
+      "ledger_type": "sales",
+      "date": "2026-08-14",
+      "customer_code": "B001",
+      "customer_name": "B전자㈜",
+      "account": null,
+      "item": "Industrial Control Unit",
+      "amount_krw": 500000000,
+      "shipment_date": "2026-08-14",
+      "source": {
+        "file_id": "file-001",
+        "sheet": "매출원장",
+        "row": 61
+      }
+    },
+    {
+      "transaction_id": "AR-260917-009",
+      "ledger_type": "sales",
+      "date": "2026-09-17",
+      "customer_code": "B001",
+      "customer_name": "B전자㈜",
+      "account": null,
+      "item": "Sensor Interface Module",
+      "amount_krw": 510000000,
+      "shipment_date": "2026-09-17",
+      "source": {
+        "file_id": "file-001",
+        "sheet": "매출원장",
+        "row": 68
+      }
+    },
+    {
+      "transaction_id": "AR-261020-010",
+      "ledger_type": "sales",
+      "date": "2026-10-20",
+      "customer_code": "B001",
+      "customer_name": "B전자㈜",
+      "account": null,
+      "item": "Motor Drive Controller",
+      "amount_krw": 520000000,
+      "shipment_date": "2026-10-20",
+      "source": {
+        "file_id": "file-001",
+        "sheet": "매출원장",
+        "row": 76
+      }
+    },
+    {
+      "transaction_id": "AR-261123-011",
+      "ledger_type": "sales",
+      "date": "2026-11-23",
+      "customer_code": "B001",
+      "customer_name": "B전자㈜",
+      "account": null,
+      "item": "Programmable Control Module",
+      "amount_krw": 550000000,
+      "shipment_date": "2026-11-23",
+      "source": {
+        "file_id": "file-001",
+        "sheet": "매출원장",
+        "row": 89
+      }
+    },
+    {
+      "transaction_id": "AR-261208-012",
+      "ledger_type": "sales",
+      "date": "2026-12-08",
+      "customer_code": "B001",
+      "customer_name": "B전자㈜",
+      "account": null,
+      "item": "ECU Control Module",
+      "amount_krw": 610000000,
+      "shipment_date": "2026-12-08",
+      "source": {
+        "file_id": "file-001",
+        "sheet": "매출원장",
+        "row": 91
+      }
+    }
+  ],
+  "evidence_links": [
+    {
+      "file_id": "file-004",
+      "name": "B전자_2026_연간공급계약서.pdf",
+      "kind": "PDF",
+      "content_url": "/api/v1/files/file-004/content",
+      "page_count": 3,
+      "references": [
+        {
+          "page_number": 2,
+          "section": "제6조",
+          "quote": "제6조 연간 판매장려금\n2026년 1월 1일부터 12월 31일까지의 연간 누적 구매금액이 5,000,000,000원을 초과하는 경우, 공급자는 해당 연도\n전체 구매금액의 3%를 판매장려금으로 구매자에게 지급한다.\n연간 구매금액은 공급가액 기준으로 산정하며, 최종 금액은 연말 거래실적 확정 후 상호 확인한다.\nA테크㈜ - 가상 사례 자료 2",
+          "summary": "p.2 제6조 · 연간 50억 원 초과 시 전체 구매금액의 3%"
+        }
+      ],
+      "link_reason": "거래처·기간·품목·수량·금액과 관련 자료 대조. 실제 분석 결과로 교체할 예시입니다."
+    },
+    {
+      "file_id": "file-001",
+      "name": "2026_매출원장.xlsx",
+      "kind": "XLSX",
+      "content_url": "/api/v1/files/file-001/content",
+      "page_count": null,
+      "references": [],
+      "link_reason": "거래처·기간·품목·수량·금액과 관련 자료 대조. 실제 분석 결과로 교체할 예시입니다."
+    }
+  ],
+  "calculation": {
+    "status": "Completed",
+    "method": "annual_rebate",
+    "inputs": {
+      "annual_sales_krw": 5800000000,
+      "threshold_krw": 5000000000,
+      "rate": 0.03
+    },
+    "formula": "annual_sales_krw * rate (annual_sales_krw > threshold_krw)",
+    "result": 174000000,
+    "result_unit": "KRW",
+    "source_transaction_ids": [
+      "AR-260111-001",
+      "AR-260214-002",
+      "AR-260317-003",
+      "AR-260420-004",
+      "AR-260523-005",
+      "AR-260608-006",
+      "AR-260711-007",
+      "AR-260814-008",
+      "AR-260917-009",
+      "AR-261020-010",
+      "AR-261123-011",
+      "AR-261208-012"
+    ],
+    "source_file_ids": [
+      "file-004",
+      "file-001"
+    ]
+  },
+  "timeline": [],
+  "human_review": {
+    "decision": "Approved",
+    "case_version": 1,
+    "memo": "계약조건과 계산 결과 확인",
+    "reviewer_id": "reviewer-example-001",
+    "decided_at": "2027-01-07T10:05:00+09:00"
+  },
+  "version_history": [
+    {
+      "case_version": 1,
+      "reason": "초기 실행",
+      "created_at": "2027-01-07T10:00:00+09:00",
+      "human_decision": "Awaiting"
+    }
+  ],
+  "control_checks": [
+    {
+      "code": "EVIDENCE_GATE",
+      "label": "핵심자료 충분성",
+      "passed": true,
+      "message": "제공된 계약·증빙 확인"
+    }
+  ]
+}

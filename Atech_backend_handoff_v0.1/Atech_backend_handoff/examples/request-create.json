@@ -1,0 +1,12 @@
+{
+  "run_id": "run-example-001",
+  "case_id": "F204-CUTOFF-2026",
+  "expected_case_version": 1,
+  "required_items": [
+    "공급계약서",
+    "고객 인수조건",
+    "검수조건",
+    "통제 이전 조건"
+  ],
+  "reason": "2026년 매출 인식 적절성 판단에 필요한 조건 확인"
+}

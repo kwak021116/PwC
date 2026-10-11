@@ -1,0 +1,40 @@
+evidence_review_task:
+  description: >
+    결산일은 {closing_date}이다. 아래 Case와 연결된 PDF 원문만 이용해 각 Case의 증빙 충족 여부를 검토한다.
+
+    [Case]
+    {cases_json}
+
+    [허용 문서 ID]
+    {allowed_document_ids_json}
+
+    [PDF 원문]
+    {documents_text}
+
+    [Code가 감지한 검토 단서]
+    {document_review_cues_json}
+
+    [이전 검증 오류]
+    {feedback}
+
+    반드시 output_schema의 EvidenceBatchDraft JSON만 출력한다.
+    - 각 finding은 허용 문서의 실제 페이지·원문 quote를 사용한다. 추정·요약 인용은 금지한다.
+    - cutoff는 reference_date, transfer_condition, condition_satisfied_date를 각각 검토한다.
+      여기서 satisfied는 결산일 이전 여부가 아니라 해당 사실을 입증하는 계약·증빙이 존재하는지를 뜻한다.
+      예를 들어 인수·검수 조건과 실제 충족일이 문서로 확인되되 결산일 후라면, 해당 requirement는 충족으로
+      표시하고 ReadyForCalculation으로 넘긴다. 결산일과의 날짜 비교·금액 산출은 4단계 Code가 수행한다.
+      계약상 인수·검수·통제 이전 조건이 없으면 선적일·출고일·B/L 날짜를 condition_satisfied_date로 인정하지 않는다.
+      이 경우 transfer_condition과 condition_satisfied_date를 미충족으로 하고 Pending 처리한다.
+    - annual_rebate는 계약기간·기준금액·비율이 모두 문서로 확인될 때만 계산 요청을 만든다.
+      Code가 annual_rebate 단서를 전달한 경우, PDF 원문에서 계약기간·기준금액·비율을 각각 다시 확인한다.
+    - maintenance_limit는 계약 한도·업무 성격·계약서와 작업완료보고서 간 작업범위 일치·완료 작업 금액·완료 증빙이 모두 확인될 때만 계산 요청을 만든다.
+      work_scope_match는 계약서의 작업 대상/내용과 각 완료보고서의 작업 대상/내용을 대조한다. 여러 건이면 각 완료보고서가 서로 다른 계약 범위에 대응하는지 확인하고, Line·설비 ID가 다르다는 사실을 실제 인용 근거로 남긴다. 계약 범위나 보고서의 대응을 확인할 수 없으면 이 requirement를 미충족으로 한다.
+      maintenance_limit의 finding.fact_name은 반드시 contract_limit, work_nature, contract_work_scope, completed_work_scope, completed_work_amounts, completion_evidence 중 하나를 사용한다.
+      계약서의 작업범위는 계약서 페이지에서 확인되는 Line별로 contract_work_scope finding을 각각 만든다. 각 작업완료보고서 페이지마다 completed_work_scope, completed_work_amounts, completion_evidence를 각각 한 건씩 만들고 모두 해당 보고서의 같은 문서 ID와 페이지를 가리킨다. 금액은 계약서·작업완료보고서 원문에 적힌 개별 금액만 추출하며, 여러 건의 합계를 원문에 있는 것처럼 completed_work_amounts_total로 만들지 않는다. 각 quote에는 대응하는 Line/작업내용, 금액 또는 완료확인 문구를 실제 원문 그대로 포함한다.
+    - 필수 근거가 하나라도 빠지면 Insufficient / Pending / Not Assessed, missing_items와 request_reason을 작성하고 calculation_request는 null로 둔다.
+
+    [출력 스키마]
+    {output_schema}
+  expected_output: >
+    EvidenceBatchDraft JSON: 입력 Case마다 results에 정확히 한 건. 문서 근거가 충분하면 ReadyForCalculation,
+    부족하면 Pending과 추가자료 요청.

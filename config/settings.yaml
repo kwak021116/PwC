@@ -1,0 +1,45 @@
+# To-Be 1·2 단계 설정.
+# 2-1 모집단(Code 분석 절차)의 기준값과 실행 자원 상한을 둔다. 넘길지 여부는 2-2에서 AI가 판단한다.
+
+data_dir: data/raw
+output_dir: outputs/runs
+
+# 입력 파일 (data_dir 기준)
+files:
+  sales_ledger: 2026_매출원장.xlsx
+  expense_ledger: 2026_비용원장.xlsx
+  financial_summary: A테크_2026_재무요약.xlsx
+
+# 결산일 (교수님 문서: 2026년 12월 31일)
+closing_date: 2026-12-31
+
+screening:
+  chunk_size: 50     # 가지치기에서 AI에게 한 번에 보여주는 행 수
+  row_retries: 1     # 제외 근거가 검산에 실패한 행만 다시 묻는 횟수 (끝내 실패하면 제외하지 않음)
+
+  # 2-1 분석적 절차 (Code). 감사 실무의 교과서적 절차를 모든 원장에 같은 방식으로 적용한다.
+  procedures:
+    # T1 추세 분석: 비용 계정 증가율이 매출 증가율(기대치)보다 이만큼 넘게 높으면 '기대 이상 증가'로 본다
+    expense_growth_tolerance: 0.10
+    #    그 계정에서 월 비중이 평균(1/12)의 이 배수를 넘는 달을 드릴다운한다
+    month_share_multiple: 2.0
+    # T2 기간 집중도(Cut-off): 결산일 직전 며칠의 매출을 기간귀속 검토 대상으로 본다 (마지막 주)
+    cutoff_days: 7
+    # T3 거래처 집중도: 매출 상위 몇 % 거래처를 주요 고객으로 본다 (파레토 20%)
+    pareto_top_ratio: 0.20
+    # T4 반복 패턴(비용): 같은 거래처·계정에서 이 기간 안에 이 건수 이상, 금액 변동계수가 이 값 이하면 유사 반복
+    repeat_window_days: 30
+    repeat_min_count: 2
+    repeat_max_cv: 0.20
+    # T4 반복 패턴(매출): 첫~마지막 거래 사이 달 중 이 비율 이상 거래했고, 거래한 달이 이 수 이상이면 정기 반복 거래
+    regular_min_coverage: 0.90
+    regular_min_months: 6
+    # T5 완전성 검증 대상: 첫 거래가 결산 분기(직전 92일) 안이거나 연간 거래가 이 건수 이하인 신규 거래처
+    new_party_window_days: 92
+    new_party_max_txns: 1
+
+  # 2-2: 사실 점검(config/checklist.yaml, Code) → 설명할 수 없는 사실이 없는 행만 AI가 가지치기
+
+llm:
+  temperature: 0
+  max_iter: 12             # Task당 Agent의 추론 반복 상한
