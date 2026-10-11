@@ -1,0 +1,164 @@
+{
+  "items": [
+    {
+      "run_id": "run-example-001",
+      "case_id": "C1031-CUTOFF-2026",
+      "case_version": 1,
+      "customer_code": "C1031",
+      "customer_name": "한성모빌리티㈜",
+      "issue": "연말 매출 기간귀속",
+      "transaction_amount_krw": 840000000,
+      "adjustment_amount_krw": 840000000,
+      "risk": "High",
+      "evidence": "Sufficient",
+      "status": "Review",
+      "human_decision": "Awaiting",
+      "processing_state": "WaitingHuman",
+      "linked_transaction_count": 1,
+      "evidence_summary": [
+        {
+          "label": "계약",
+          "file_id": "file-011",
+          "present": true
+        },
+        {
+          "label": "출고",
+          "file_id": "file-013",
+          "present": true
+        },
+        {
+          "label": "운송",
+          "file_id": "file-012",
+          "present": true
+        },
+        {
+          "label": "검수",
+          "file_id": "file-010",
+          "present": true
+        }
+      ],
+      "action": "기간귀속 조정 검토",
+      "allowed_actions": [
+        "Approve",
+        "Reject",
+        "AddEvidence",
+        "CreateRequest"
+      ]
+    },
+    {
+      "run_id": "run-example-001",
+      "case_id": "B001-REBATE-2026",
+      "case_version": 1,
+      "customer_code": "B001",
+      "customer_name": "B전자㈜",
+      "issue": "연간 리베이트 미반영",
+      "transaction_amount_krw": 5800000000,
+      "adjustment_amount_krw": 174000000,
+      "risk": "High",
+      "evidence": "Sufficient",
+      "status": "Review",
+      "human_decision": "Awaiting",
+      "processing_state": "WaitingHuman",
+      "linked_transaction_count": 12,
+      "evidence_summary": [
+        {
+          "label": "계약",
+          "file_id": "file-004",
+          "present": true
+        },
+        {
+          "label": "원장 12건",
+          "file_id": "file-001",
+          "present": true
+        }
+      ],
+      "action": "리베이트 반영 검토",
+      "allowed_actions": [
+        "Approve",
+        "Reject",
+        "AddEvidence",
+        "CreateRequest"
+      ]
+    },
+    {
+      "run_id": "run-example-001",
+      "case_id": "F204-CUTOFF-2026",
+      "case_version": 1,
+      "customer_code": "F204",
+      "customer_name": "C Global Ltd.",
+      "issue": "해외 매출 기간귀속",
+      "transaction_amount_krw": 1260000000,
+      "adjustment_amount_krw": null,
+      "risk": "Not Assessed",
+      "evidence": "Insufficient",
+      "status": "Pending",
+      "human_decision": "Awaiting",
+      "processing_state": "WaitingHuman",
+      "linked_transaction_count": 1,
+      "evidence_summary": [
+        {
+          "label": "INV",
+          "file_id": "file-006",
+          "present": true
+        },
+        {
+          "label": "PL",
+          "file_id": "file-007",
+          "present": true
+        },
+        {
+          "label": "B/L",
+          "file_id": "file-005",
+          "present": true
+        },
+        {
+          "label": "공급계약서",
+          "file_id": null,
+          "present": false
+        }
+      ],
+      "action": "공급계약서 등 추가자료 요청",
+      "allowed_actions": [
+        "Reject",
+        "AddEvidence",
+        "CreateRequest"
+      ]
+    },
+    {
+      "run_id": "run-example-001",
+      "case_id": "V301-MAINT-2026Q4",
+      "case_version": 1,
+      "customer_code": "V301",
+      "customer_name": "세광테크서비스㈜",
+      "issue": "반복 유사 유지보수 비용",
+      "transaction_amount_krw": 147500000,
+      "adjustment_amount_krw": 0,
+      "risk": "Low",
+      "evidence": "Sufficient",
+      "status": "Closed",
+      "human_decision": "NotRequired",
+      "processing_state": "Completed",
+      "linked_transaction_count": 3,
+      "evidence_summary": [
+        {
+          "label": "계약",
+          "file_id": "file-009",
+          "present": true
+        },
+        {
+          "label": "완료보고 3건",
+          "file_id": "file-008",
+          "present": true
+        }
+      ],
+      "action": "추가조치 없음",
+      "allowed_actions": [
+        "AddEvidence",
+        "CreateRequest"
+      ]
+    }
+  ],
+  "total": 4,
+  "page": 1,
+  "page_size": 20
+}

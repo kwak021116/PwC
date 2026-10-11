@@ -1,0 +1,49 @@
+[project]
+name = "atech-review"
+version = "0.1.0"
+description = "A테크 2026 결산검토 통합 앱 — To-Be 1~6 end-to-end workflow"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "crewai>=1.15.18",
+    "fastapi>=0.115",
+    "openpyxl>=3.1.5",
+    "pandas>=2.2",
+    "pydantic>=2.11",
+    "python-dotenv>=1.0.1",
+    "pypdf>=5.0",
+    "pyyaml>=6.0",
+    "uvicorn[standard]>=0.30",
+]
+
+[project.scripts]
+atech-review = "atech_review.main:main"
+atech-evidence-review = "atech_review.stage3:main"
+atech-calculation = "atech_review.stage4:main"
+atech-prepare-handoffs = "atech_review.integration_handoff:main"
+atech-full-review = "atech_review.integrated_run:main"
+changhoon-review = "changhoon_review.cli:main"
+changhoon-api = "changhoon_review.server:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3.0",
+    "ruff>=0.8.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/atech_review", "src/changhoon_review"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

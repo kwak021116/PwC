@@ -1,0 +1,36 @@
+# 프롬프트는 짧게 둔다 (작은 모델이 길을 잃지 않게). 특정 거래처를 떠올리게 하는 예시·힌트는 두지 않는다.
+
+# ── To-Be 2-2: 가지치기 ────────────────────────────────────────────
+triage_task:
+  description: >
+    결산검토 Screening의 가지치기 단계다(결산일 {closing_date}). 아래 행은 분석 절차에 걸린 거래처다.
+    각 행이 확실히 정상인지 판단한다.
+
+    {table}
+
+    행마다 decisions에 쓴다.
+    - fact: 판단 근거. 이 행의 값('평소 대비', 적요 원문 등)을 인용한 1문장.
+    - normal: 걸린 거래가 이 거래처의 평소 거래(금액·단가·수량·품목·적요·출고 간격)로 설명되면 true.
+      확신이 없으면 false. 분석 절차에 걸린 이유 자체는 근거가 아니다.
+    - claims: normal=true일 때만, fact를 뒷받침하는 사실 1~2개. value는 표의 값 그대로. 유형:
+    {claim_types}
+
+    이전 시도의 검산 실패: {feedback}
+  expected_output: >
+    TriageDraft JSON: decisions(row_id, fact, normal, claims). 모든 행에 하나씩.
+
+# ── To-Be 1 보조: 열 매핑 ─────────────────────────────────────────────
+column_mapping_task:
+  description: >
+    {ledger}의 열 이름을 표준 필드에 대응시켜라.
+
+    [원본 열 이름] {headers}
+    [샘플 행 (열 순서대로)] {samples}
+    [대응할 표준 필드]
+    {fields}
+    [이전 시도의 검증 오류] {feedback}
+
+    각 표준 필드에 대해 의미가 같은 원본 열 이름을 그대로 적는다. 해당 열이 없거나 확신이 없으면 null로 둔다.
+    한 원본 열을 두 필드에 쓰지 않는다.
+  expected_output: >
+    ColumnMappingDraft JSON: matches(field, header) 목록.

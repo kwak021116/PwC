@@ -1,0 +1,389 @@
+{
+  "dataset_id": "dataset-example-001",
+  "client_name": "A테크㈜",
+  "closing_date": "2026-12-31",
+  "files": [
+    {
+      "file_id": "file-001",
+      "name": "2026_매출원장.xlsx",
+      "relative_path": "2026_매출원장.xlsx",
+      "kind": "XLSX",
+      "category": "Ledger",
+      "parse_status": "Completed",
+      "page_count": null,
+      "content_url": "/api/v1/files/file-001/content",
+      "sha256": "b7005d68495b1ae5cfa892bb55f1dffa10ec0d86024da18d28eef3c5c0b90c92",
+      "error": null
+    },
+    {
+      "file_id": "file-002",
+      "name": "2026_비용원장.xlsx",
+      "relative_path": "2026_비용원장.xlsx",
+      "kind": "XLSX",
+      "category": "Ledger",
+      "parse_status": "Completed",
+      "page_count": null,
+      "content_url": "/api/v1/files/file-002/content",
+      "sha256": "c1101d03f00044ac3806fba9e20f673be9a58e08ae71b8dde77df0ed29021af5",
+      "error": null
+    },
+    {
+      "file_id": "file-003",
+      "name": "A테크_2026_재무요약.xlsx",
+      "relative_path": "A테크_2026_재무요약.xlsx",
+      "kind": "XLSX",
+      "category": "FinancialSummary",
+      "parse_status": "Completed",
+      "page_count": null,
+      "content_url": "/api/v1/files/file-003/content",
+      "sha256": "0c8caa10e1c7e68bb2a63bd5e422bc46970b9e6b46d69c87f3314fe749dff436",
+      "error": null
+    },
+    {
+      "file_id": "file-004",
+      "name": "B전자_2026_연간공급계약서.pdf",
+      "relative_path": "B전자_2026_연간공급계약서.pdf",
+      "kind": "PDF",
+      "category": "Contract",
+      "parse_status": "Completed",
+      "page_count": 3,
+      "content_url": "/api/v1/files/file-004/content",
+      "sha256": "7ca612bc2acb20dd9db55102ada9c2336ac56537a59f46d42820b645e37f037f",
+      "error": null
+    },
+    {
+      "file_id": "file-005",
+      "name": "CGlobal_BillOfLading.pdf",
+      "relative_path": "CGlobal_BillOfLading.pdf",
+      "kind": "PDF",
+      "category": "Evidence",
+      "parse_status": "Completed",
+      "page_count": 1,
+      "content_url": "/api/v1/files/file-005/content",
+      "sha256": "b05951be16bf541d93136fa49efe8bec83df4c1b713e36db30e19e8c5ad74534",
+      "error": null
+    },
+    {
+      "file_id": "file-006",
+      "name": "CGlobal_CommercialInvoice.pdf",
+      "relative_path": "CGlobal_CommercialInvoice.pdf",
+      "kind": "PDF",
+      "category": "Evidence",
+      "parse_status": "Completed",
+      "page_count": 1,
+      "content_url": "/api/v1/files/file-006/content",
+      "sha256": "e406060bb6c2d3de0a8ca34e540695902bceb4abd8bdad0f6482b2b94b4c6b5a",
+      "error": null
+    },
+    {
+      "file_id": "file-007",
+      "name": "CGlobal_PackingList.pdf",
+      "relative_path": "CGlobal_PackingList.pdf",
+      "kind": "PDF",
+      "category": "Evidence",
+      "parse_status": "Completed",
+      "page_count": 1,
+      "content_url": "/api/v1/files/file-007/content",
+      "sha256": "82f5c0274e5a1745e279f8a9f4e64d0449ac8f8ed253a0191f44e294976d47b2",
+      "error": null
+    },
+    {
+      "file_id": "file-008",
+      "name": "세광테크_작업완료보고서.pdf",
+      "relative_path": "세광테크_작업완료보고서.pdf",
+      "kind": "PDF",
+      "category": "Evidence",
+      "parse_status": "Completed",
+      "page_count": 3,
+      "content_url": "/api/v1/files/file-008/content",
+      "sha256": "7c466f9142d3e2946511ab4049c55adf99ad55bf082ddb13a0c847177f0b0ee0",
+      "error": null
+    },
+    {
+      "file_id": "file-009",
+      "name": "세광테크서비스_유지보수계약서.pdf",
+      "relative_path": "세광테크서비스_유지보수계약서.pdf",
+      "kind": "PDF",
+      "category": "Contract",
+      "parse_status": "Completed",
+      "page_count": 2,
+      "content_url": "/api/v1/files/file-009/content",
+      "sha256": "5db409a37de2dd7be875882f56299cc7576d8df26e679dbe78e2742c8fc9e527",
+      "error": null
+    },
+    {
+      "file_id": "file-010",
+      "name": "한성모빌리티_검수확인서.pdf",
+      "relative_path": "한성모빌리티_검수확인서.pdf",
+      "kind": "PDF",
+      "category": "Evidence",
+      "parse_status": "Completed",
+      "page_count": 1,
+      "content_url": "/api/v1/files/file-010/content",
+      "sha256": "d4e78d09096e189cf303fcb86c623089224e4bb3ef3571e4a123b0c3f2e814c1",
+      "error": null
+    },
+    {
+      "file_id": "file-011",
+      "name": "한성모빌리티_공급계약서.pdf",
+      "relative_path": "한성모빌리티_공급계약서.pdf",
+      "kind": "PDF",
+      "category": "Contract",
+      "parse_status": "Completed",
+      "page_count": 3,
+      "content_url": "/api/v1/files/file-011/content",
+      "sha256": "1d64586f1bb0266ea9260035f07aa8f59d43437644f5f6d5f638c45e57acb90d",
+      "error": null
+    },
+    {
+      "file_id": "file-012",
+      "name": "한성모빌리티_운송장.pdf",
+      "relative_path": "한성모빌리티_운송장.pdf",
+      "kind": "PDF",
+      "category": "Evidence",
+      "parse_status": "Completed",
+      "page_count": 1,
+      "content_url": "/api/v1/files/file-012/content",
+      "sha256": "9f26624978f10cb0820715d2d3e4954bcd422993612b210ef5e4b79f269b9add",
+      "error": null
+    },
+    {
+      "file_id": "file-013",
+      "name": "한성모빌리티_출고전표.pdf",
+      "relative_path": "한성모빌리티_출고전표.pdf",
+      "kind": "PDF",
+      "category": "Evidence",
+      "parse_status": "Completed",
+      "page_count": 1,
+      "content_url": "/api/v1/files/file-013/content",
+      "sha256": "0853a43b503973d69f3cf71eca47322b9535590f94dac2000d31d34fb54985d7",
+      "error": null
+    }
+  ],
+  "ledger_counts": {
+    "sales": 100,
+    "expenses": 50
+  },
+  "financial_summary": [
+    {
+      "metric": "매출액",
+      "unit": "KRW",
+      "prior_year": 2025,
+      "current_year": 2026,
+      "prior_value": 182200000000,
+      "current_value": 215000000000,
+      "source": {
+        "file_id": "file-003",
+        "sheet": "재무요약"
+      }
+    },
+    {
+      "metric": "영업이익",
+      "unit": "KRW",
+      "prior_year": 2025,
+      "current_year": 2026,
+      "prior_value": 11660800000,
+      "current_value": 10320000000,
+      "source": {
+        "file_id": "file-003",
+        "sheet": "재무요약"
+      }
+    },
+    {
+      "metric": "영업이익률",
+      "unit": "ratio",
+      "prior_year": 2025,
+      "current_year": 2026,
+      "prior_value": 0.064,
+      "current_value": 0.048,
+      "source": {
+        "file_id": "file-003",
+        "sheet": "재무요약"
+      }
+    },
+    {
+      "metric": "매출채권",
+      "unit": "KRW",
+      "prior_year": 2025,
+      "current_year": 2026,
+      "prior_value": 26300000000,
+      "current_value": 34700000000,
+      "source": {
+        "file_id": "file-003",
+        "sheet": "재무요약"
+      }
+    },
+    {
+      "metric": "수선유지비",
+      "unit": "KRW",
+      "prior_year": 2025,
+      "current_year": 2026,
+      "prior_value": 2250000000,
+      "current_value": 2940000000,
+      "source": {
+        "file_id": "file-003",
+        "sheet": "재무요약"
+      }
+    },
+    {
+      "metric": "운반비",
+      "unit": "KRW",
+      "prior_year": 2025,
+      "current_year": 2026,
+      "prior_value": 3100000000,
+      "current_value": 4050000000,
+      "source": {
+        "file_id": "file-003",
+        "sheet": "재무요약"
+      }
+    },
+    {
+      "metric": "해외매출 비중",
+      "unit": "ratio",
+      "prior_year": 2025,
+      "current_year": 2026,
+      "prior_value": 0.205,
+      "current_value": 0.22,
+      "source": {
+        "file_id": "file-003",
+        "sheet": "재무요약"
+      }
+    }
+  ],
+  "monthly_sales": [
+    {
+      "month": 1,
+      "prior_year": 2025,
+      "current_year": 2026,
+      "prior_amount_krw": 12000000000,
+      "current_amount_krw": 14000000000,
+      "source": {
+        "file_id": "file-003",
+        "sheet": "월별매출"
+      }
+    },
+    {
+      "month": 2,
+      "prior_year": 2025,
+      "current_year": 2026,
+      "prior_amount_krw": 12400000000,
+      "current_amount_krw": 14500000000,
+      "source": {
+        "file_id": "file-003",
+        "sheet": "월별매출"
+      }
+    },
+    {
+      "month": 3,
+      "prior_year": 2025,
+      "current_year": 2026,
+      "prior_amount_krw": 12900000000,
+      "current_amount_krw": 15000000000,
+      "source": {
+        "file_id": "file-003",
+        "sheet": "월별매출"
+      }
+    },
+    {
+      "month": 4,
+      "prior_year": 2025,
+      "current_year": 2026,
+      "prior_amount_krw": 13400000000,
+      "current_amount_krw": 16000000000,
+      "source": {
+        "file_id": "file-003",
+        "sheet": "월별매출"
+      }
+    },
+    {
+      "month": 5,
+      "prior_year": 2025,
+      "current_year": 2026,
+      "prior_amount_krw": 13800000000,
+      "current_amount_krw": 16000000000,
+      "source": {
+        "file_id": "file-003",
+        "sheet": "월별매출"
+      }
+    },
+    {
+      "month": 6,
+      "prior_year": 2025,
+      "current_year": 2026,
+      "prior_amount_krw": 14000000000,
+      "current_amount_krw": 16500000000,
+      "source": {
+        "file_id": "file-003",
+        "sheet": "월별매출"
+      }
+    },
+    {
+      "month": 7,
+      "prior_year": 2025,
+      "current_year": 2026,
+      "prior_amount_krw": 14500000000,
+      "current_amount_krw": 17000000000,
+      "source": {
+        "file_id": "file-003",
+        "sheet": "월별매출"
+      }
+    },
+    {
+      "month": 8,
+      "prior_year": 2025,
+      "current_year": 2026,
+      "prior_amount_krw": 14800000000,
+      "current_amount_krw": 17500000000,
+      "source": {
+        "file_id": "file-003",
+        "sheet": "월별매출"
+      }
+    },
+    {
+      "month": 9,
+      "prior_year": 2025,
+      "current_year": 2026,
+      "prior_amount_krw": 15200000000,
+      "current_amount_krw": 18000000000,
+      "source": {
+        "file_id": "file-003",
+        "sheet": "월별매출"
+      }
+    },
+    {
+      "month": 10,
+      "prior_year": 2025,
+      "current_year": 2026,
+      "prior_amount_krw": 15800000000,
+      "current_amount_krw": 19000000000,
+      "source": {
+        "file_id": "file-003",
+        "sheet": "월별매출"
+      }
+    },
+    {
+      "month": 11,
+      "prior_year": 2025,
+      "current_year": 2026,
+      "prior_amount_krw": 17200000000,
+      "current_amount_krw": 21000000000,
+      "source": {
+        "file_id": "file-003",
+        "sheet": "월별매출"
+      }
+    },
+    {
+      "month": 12,
+      "prior_year": 2025,
+      "current_year": 2026,
+      "prior_amount_krw": 26200000000,
+      "current_amount_krw": 30500000000,
+      "source": {
+        "file_id": "file-003",
+        "sheet": "월별매출"
+      }
+    }
+  ],
+  "excluded_files": [],
+  "errors": []
+}

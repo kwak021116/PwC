@@ -1,0 +1,12 @@
+{
+  "error": {
+    "code": "CASE_VERSION_CONFLICT",
+    "message": "최신 검토 결과를 확인해 주세요.",
+    "details": {
+      "expected_version": 1,
+      "latest_version": 2
+    },
+    "retryable": false
+  },
+  "trace_id": "trace-example-001"
+}

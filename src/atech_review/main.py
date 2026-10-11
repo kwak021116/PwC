@@ -1,0 +1,148 @@
+"""To-Be 1(자료 정규화) → 2(Screening) 실행 진입점.
+
+    uv run atech-review                    # 1·2 단계 모두 실행
+    uv run atech-review --stage normalize  # 1 단계만 실행 (열 매핑이 사전으로 되면 LLM 미호출)
+    uv run atech-review --stage population # 1 단계 + 2-1 분석적 절차 모집단까지 (LLM 미호출)
+    uv run atech-review --data-dir <폴더>  # 다른 데이터셋으로 실행
+    uv run atech-review --refresh          # 캐시가 있어도 다시 실행
+
+같은 입력·설정·코드·모델로 이미 실행한 적이 있으면 cache/stage12/의 결과를 그대로 쓴다 (LLM 호출 0회, cache.py).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from dotenv import load_dotenv
+
+from . import cache
+from .config import PROJECT_ROOT, load_settings, load_yaml
+from .facts import build_context
+from .normalize import normalize
+
+
+def _jsonable(obj: Any) -> Any:
+    if hasattr(obj, "model_dump"):
+        return obj.model_dump(mode="json")
+    if isinstance(obj, list):
+        return [o.model_dump(mode="json") if hasattr(o, "model_dump") else o for o in obj]
+    return obj
+
+
+def _write(path: Path, obj: Any) -> None:
+    path.write_text(json.dumps(_jsonable(obj), ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def main(argv: list[str] | None = None) -> int:
+    sys.stdout.reconfigure(encoding="utf-8")
+    load_dotenv(PROJECT_ROOT / ".env", override=True)
+    settings = load_settings()
+
+    ap = argparse.ArgumentParser(description="A테크 결산검토 To-Be 1·2")
+    ap.add_argument("--data-dir", default=settings["data_dir"])
+    ap.add_argument("--stage", choices=["normalize", "population", "screening"], default="screening")
+    ap.add_argument("--verbose", action="store_true", help="CrewAI 실행 로그 출력")
+    ap.add_argument("--refresh", action="store_true", help="캐시가 있어도 1·2단계를 다시 실행")
+    args = ap.parse_args(argv)
+
+    data_dir = (PROJECT_ROOT / args.data_dir).resolve()
+    run_id = datetime.now().strftime("%Y%m%d-%H%M%S")
+    run_dir = PROJECT_ROOT / settings["output_dir"] / run_id
+    run_dir.mkdir(parents=True, exist_ok=True)
+    closing = settings["closing_date"]
+    log: dict[str, Any] = {"run_id": run_id, "data_dir": str(data_dir), "stages": {}}
+
+    # ── 캐시: 같은 입력·설정·코드·모델이면 저장된 1·2단계 결과를 쓴다 (LLM 호출 0회) ──
+    parts = cache.key_parts(data_dir, settings["files"])
+    key = cache.cache_key(parts)
+    if args.stage == "screening" and not args.refresh and (hit := cache.load(key)):
+        for f in hit["dir"].glob("*.json"):
+            (run_dir / f.name).write_text(f.read_text(encoding="utf-8"), encoding="utf-8")
+        st = hit["result"].stats
+        log["cache"] = {"hit": True, "key": key, "created": hit["manifest"]["created"]}
+        _write(run_dir / "run_log.json", log)
+        print(f"[캐시] {key} ({hit['manifest']['created']} 실행 결과) 사용 — LLM 호출 0회")
+        print(f"[2] Case {st['cases']}건 (거래처 {st['counterparties_with_cases']}/{st['total_counterparties']}곳)")
+        print(f"결과: {run_dir}")
+        return 0
+
+    # ── To-Be 1: 자료 정규화 (Code, 열 이름을 모를 때만 AI 매핑 + Code 검증) ──
+    from .column_mapping import make_ai_mapper
+
+    t0 = time.perf_counter()
+    mapping_usage: dict[str, int] = {}
+    data = normalize(data_dir, settings["files"], closing.year, load_yaml("columns.yaml"),
+                     mapper=make_ai_mapper(settings["llm"], mapping_usage))
+    ctx = build_context(data, closing)
+    _write(run_dir / "01_sales.json", data.sales)
+    _write(run_dir / "01_expenses.json", data.expenses)
+    _write(run_dir / "01_financials.json", data.financials)
+    _write(run_dir / "01_reconciliation.json", data.reconciliation)
+    _write(run_dir / "01_column_mappings.json", data.column_mappings)
+    _write(run_dir / "01_context.json", ctx)
+    failed = [c.name for c in data.reconciliation if not c.passed]
+    log["stages"]["normalization"] = {
+        "seconds": round(time.perf_counter() - t0, 2),
+        "sales": len(data.sales),
+        "expenses": len(data.expenses),
+        "column_mapping": {m.file: m.method for m in data.column_mappings},
+        "mapping_usage": mapping_usage,
+        "reconciliation_failed": failed,
+    }
+    maps = ", ".join(f"{m.ledger}:{'사전' if m.method == 'dictionary' else 'AI'}" for m in data.column_mappings)
+    print(f"[1] 정규화 완료: 매출 {len(data.sales)}건 · 비용 {len(data.expenses)}건 · 열 매핑({maps}) · "
+          f"대사 {len(data.reconciliation) - len(failed)}/{len(data.reconciliation)} 일치")
+    for name in failed:
+        print(f"    ! 대사 불일치: {name}")
+
+    # ── To-Be 2-1: 분석적 절차 모집단 (Code, LLM 호출 없음) ──
+    if args.stage == "population":
+        from .screening import run_population
+
+        population = run_population(ctx, data, settings["screening"])
+        _write(run_dir / "02_population.json", population)
+        parties = {(i.ledger, i.counterparty_code) for i in population.items}
+        print(f"[2-1] 모집단: {len(population.items)}개 단위(관점×거래처) · 거래처 {len(parties)}곳 · "
+              f"전표 {len({t for i in population.items for t in i.txn_ids})}건")
+
+    # ── To-Be 2: Screening (모집단 → AI 판정 → 검산) ──
+    if args.stage == "screening":
+        from .screening import run_screening
+
+        t0 = time.perf_counter()
+        result, population, records, usage = run_screening(
+            ctx, data, settings["llm"], settings["screening"], args.verbose)
+        _write(run_dir / "02_screening_result.json", result)  # ← 3단계(Evidence Review) 입력
+        _write(run_dir / "02_population.json", population)
+        _write(run_dir / "02_triage.json", records)
+        saved = cache.save(key, parts, {"01_normalized.json": _jsonable(data),
+                                        "02_screening_result.json": _jsonable(result),
+                                        "02_population.json": _jsonable(population),
+                                        "02_triage.json": _jsonable(records)}, usage, run_id)
+        log["cache"] = {"hit": False, "key": key, "saved": str(saved)}
+        seconds = round(time.perf_counter() - t0, 2)
+        log["stages"]["screening"] = {"seconds": seconds, "usage": usage,
+                                      **result.stats}
+        st = result.stats
+        print(f"[2] Screening 완료: 모집단 {st['population_units']}개 단위 → Case {st['cases']}건 "
+              f"(거래처 {st['counterparties_with_cases']}/{st['total_counterparties']}곳 · "
+              f"전표 {st['linked_transactions']}/{st['total_transactions']}건) · 판단 보류 {st['judgment_failed']}건 · "
+              f"LLM {usage.get('successful_requests', 0)}회 · "
+              f"입력 토큰 {usage.get('prompt_tokens', 0):,} · {seconds}초")
+        for c in result.cases:
+            print(f"    - [{c.review_priority}] {c.case_id} {c.counterparty_name} {len(c.txn_ids)}건 "
+                  f"{c.total_amount:,}원" + (" (판단 보류)" if c.judgment_failed else ""))
+
+    _write(run_dir / "run_log.json", log)
+    print(f"결과: {run_dir}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
