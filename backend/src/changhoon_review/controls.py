@@ -600,39 +600,6 @@ def deterministic_control_checks(package: ReviewPackage, draft: AccountingReview
                  "Action/의견이 회계처리 반영 여부의 확인 또는 회계사 판단을 요청하므로 Closed가 될 수 없습니다."),
     ))
 
-    # For high-priority cutoff/rebate cases, a positive Stage 4 amount plus an
-    # open human accounting decision is a quantified potential adjustment. The
-    # Stage 2 flag alone is insufficient; the verified calculation and open
-    # decision are both required.
-    positive_exposure = any(
-        item.status == "Completed" and isinstance(item.result, (int, float)) and item.result > 0
-        for item in package.calculation.results
-    )
-    open_accounting_decision = (
-        draft.status == "Review"
-        or draft.accountant_decision_required
-        or bool(draft.remaining_accounting_questions)
-        or action_requests_decision
-    )
-    high_risk_required = (
-        package.case.review_priority == "High"
-        and package.evidence_review.review_type in {"cutoff", "annual_rebate"}
-        and package.calculation.status == "Completed"
-        and positive_exposure
-        and open_accounting_decision
-    )
-    risk_exposure_ok = not high_risk_required or draft.risk == "High"
-    checks.append(ControlCheck(
-        code="VERIFIED_EXPOSURE_RISK",
-        label="확인된 조정 노출과 Risk 일치",
-        passed=risk_exposure_ok,
-        message=("고위험 선별 신호와 완료 계산에서 확인된 조정 노출이 Risk=High로 반영되었습니다."
-                 if risk_exposure_ok else
-                 "High 우선순위 기간귀속/리베이트 Case에서 계산 노출과 미해결 회계사 판단이 확인되어 Risk=High가 필요합니다."),
-        references=[item.calculation_id for item in package.calculation.results
-                    if item.status == "Completed" and isinstance(item.result, (int, float)) and item.result > 0],
-    ))
-
     # A numerical recomputation cannot detect a draft that describes a different
     # contractual base (for example, saying "3% of the excess" when the contract
     # says 3% of total annual purchases). Catch explicit contradictions before

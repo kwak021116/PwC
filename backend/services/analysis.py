@@ -1,6 +1,7 @@
 """Durable UI run boundary around the received Stage 1–6 pipeline."""
 
 import importlib.util
+import json
 import os
 import shutil
 import subprocess
@@ -26,6 +27,36 @@ def configured():
 
     load_dotenv(ROOT / ".env", override=False)
     return bool(os.environ.get("OPENAI_API_KEY"))
+
+
+def worker_environment(storage_dir: Path) -> dict[str, str]:
+    """Build an isolated worker environment and honor explicit trace opt-in from .env."""
+    from dotenv import dotenv_values
+
+    env = dict(os.environ)
+    settings = dotenv_values(ROOT / ".env")
+    trace_setting = settings.get("CREWAI_TRACING_ENABLED")
+    if trace_setting is None:
+        trace_setting = env.get("CREWAI_TRACING_ENABLED", "false")
+    tracing_enabled = str(trace_setting).strip().lower() in {"true", "1", "yes", "on"}
+
+    storage_dir.mkdir(parents=True, exist_ok=True)
+    user_config = storage_dir / ".crewai_user.json"
+    user_data = {}
+    if user_config.exists():
+        try:
+            user_data = json.loads(user_config.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            user_data = {}
+    user_data.update({"first_execution_done": True, "trace_consent": tracing_enabled})
+    user_config.write_text(json.dumps(user_data, indent=2), encoding="utf-8")
+
+    env["CREWAI_STORAGE_DIR"] = str(storage_dir)
+    env["CREWAI_TRACING_ENABLED"] = "true" if tracing_enabled else "false"
+    # CrewAI's tracing instrumentation needs the OpenTelemetry SDK enabled.
+    # Keep it disabled for normal runs; explicit .env tracing opt-in enables it.
+    env["OTEL_SDK_DISABLED"] = "false" if tracing_enabled else "true"
+    return env
 
 
 def ready():
@@ -64,11 +95,8 @@ def prepare(run, dataset, manifest):
 def execute(run_id):
     run = store.get("run", run_id)
     work = directory(run)
-    environment = dict(os.environ)
+    environment = worker_environment(work / "crew-storage")
     environment.update(
-        OTEL_SDK_DISABLED="true",
-        CREWAI_TRACING_ENABLED="false",
-        CREWAI_STORAGE_DIR=str(work / "crew-storage"),
         ATECH_SOURCE_DIR=str(work / "inputs"),
         ATECH_RUN_SOURCE_DIR=str(work / "inputs"),
     )

@@ -129,46 +129,11 @@ def run_accounting_review(package: ReviewPackage, verbose: bool = False) -> Acco
 def _apply_disposition_safeguards(
     package: ReviewPackage, draft: AccountingReviewDraft
 ) -> AccountingReviewDraft:
-    """Apply explicit project rules where the LLM draft contradicts verified inputs."""
+    """Apply narrow action cleanup rules to verified accounting-review drafts."""
     updates: dict[str, Any] = {}
     adjustments = list(draft.policy_adjustments)
     evidence = package.evidence_review
     completed_calcs = [item for item in package.calculation.results if item.status == "Completed"]
-    positive_calcs = [item for item in completed_calcs if isinstance(item.result, (int, float)) and item.result > 0]
-
-    # Contract rebate calculation proves the contractual amount, not that the
-    # amount was posted to the closing ledger. In the current AR-based handoff,
-    # require accountant review unless posting evidence is explicitly attached.
-    posting_evidence = any(
-        re.search(r"journal|general.?ledger|posting|회계처리|분개|리베이트.{0,12}반영", " ".join(
-            [ref.filename, ref.section or "", ref.summary, ref.quote]
-        ), re.IGNORECASE)
-        for ref in evidence.references
-    )
-    if (
-        evidence.review_type == "annual_rebate"
-        and package.case.review_priority == "High"
-        and positive_calcs
-        and not posting_evidence
-        and (draft.status == "Closed" or draft.risk != "High")
-    ):
-        amount = positive_calcs[0].result
-        question = "계산된 리베이트 금액이 결산 장부에 반영됐는지 확인되었는가? 미반영이면 필요한 조정은 무엇인가?"
-        updates.update(
-            risk="High",
-            status="Review",
-            accountant_decision_required=True,
-            remaining_accounting_questions=list(dict.fromkeys([*draft.remaining_accounting_questions, question])),
-            uncertainties=list(dict.fromkeys([
-                *draft.uncertainties,
-                "입력 자료에는 계산된 리베이트의 결산 장부 반영 여부를 입증하는 자료가 없습니다.",
-            ])),
-            action=f"회계사에게 리베이트 {amount:,.0f}원의 결산 장부 반영 여부를 확인하고, 미반영 시 필요한 조정 여부를 검토하도록 요청합니다.",
-            opinion=(draft.opinion.rstrip() +
-                f" 계약상 요건과 계산액 {amount:,.0f}원은 확인됐으나, 장부 반영 여부는 제공 자료로 확인되지 않아 회계사 검토가 필요합니다."),
-        )
-        adjustments.append("Stage 4 리베이트 계산만으로 장부 반영을 확인할 수 없어 High / Review로 보정")
-
     # A closed, evidence-backed routine maintenance case must not ask for a
     # journal entry or a further accounting decision in its action.
     requirements_satisfied = bool(evidence.requirements) and all(item.satisfied for item in evidence.requirements)

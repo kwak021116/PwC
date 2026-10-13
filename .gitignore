@@ -43,7 +43,10 @@ __MACOSX/
 
 # Shared course documents, originals and local replay results
 /docs/
-/data/
+/data/*
+!/data/raw/
+/data/raw/*
+!/data/raw/**
 /_강사용/
 /snapshots/
 /Atech_backend_handoff_v0.1/

@@ -2,6 +2,7 @@ from datetime import date
 
 from atech_review.evidence_review import (
     anchor_batch_quotes,
+    _cutoff_transfer_source_error,
     enforce_cutoff_evidence_chain,
     normalize_calculation_request,
     normalize_requirements_for_review_type,
@@ -137,6 +138,76 @@ def test_complete_cutoff_evidence_becomes_ready_even_when_condition_date_is_afte
     assert result.missing_items == []
     assert result.calculation_request is not None
     assert result.calculation_request.parameters[0].value == "2027-01-04"
+
+
+def test_cutoff_transfer_condition_cannot_be_supported_by_bill_of_lading_date_alone():
+    draft = EvidenceCaseDraft(
+        case_id="SCR-CUTOFF-X006",
+        review_type="cutoff",
+        requirements=[
+            EvidenceRequirement(key="reference_date", satisfied=True, source_fact_names=["invoice_date"]),
+            EvidenceRequirement(key="transfer_condition", satisfied=True, source_fact_names=["transfer"]),
+            EvidenceRequirement(
+                key="condition_satisfied_date", satisfied=True, source_fact_names=["ship_date"]
+            ),
+        ],
+        evidence_status="Sufficient",
+        workflow_status="ReadyForCalculation",
+        linked_documents=["invoice.pdf", "bill_of_lading.pdf"],
+        findings=[
+            EvidenceFinding(
+                fact_name="transfer",
+                value="On Board Date",
+                unit="TEXT",
+                document_id="bill_of_lading.pdf",
+                page=1,
+                quote="On Board Date: 2026-12-30",
+            ),
+        ],
+    )
+    documents = {
+        "bill_of_lading.pdf": DocumentRecord(
+            document_id="bill_of_lading.pdf",
+            file_name="CGlobal_BillOfLading.pdf",
+        )
+    }
+
+    error = _cutoff_transfer_source_error(draft, documents)
+
+    assert error is not None
+    assert "계약상" in error
+
+
+def test_cutoff_transfer_condition_accepts_contractual_acceptance_clause():
+    draft = EvidenceCaseDraft(
+        case_id="SCR-CUTOFF-X007",
+        review_type="cutoff",
+        requirements=[
+            EvidenceRequirement(key="reference_date", satisfied=True, source_fact_names=["invoice_date"]),
+            EvidenceRequirement(key="transfer_condition", satisfied=True, source_fact_names=["transfer"]),
+            EvidenceRequirement(
+                key="condition_satisfied_date", satisfied=True, source_fact_names=["acceptance_date"]
+            ),
+        ],
+        evidence_status="Sufficient",
+        workflow_status="ReadyForCalculation",
+        linked_documents=["contract.pdf"],
+        findings=[
+            EvidenceFinding(
+                fact_name="transfer",
+                value="고객 최종 검수 승인 시 납품 완료",
+                unit="TEXT",
+                document_id="contract.pdf",
+                page=1,
+                quote="최종 검수 승인 시 납품 완료로 본다.",
+            ),
+        ],
+    )
+    documents = {
+        "contract.pdf": DocumentRecord(document_id="contract.pdf", file_name="supply_contract.pdf")
+    }
+
+    assert _cutoff_transfer_source_error(draft, documents) is None
 
 
 def test_shipping_documents_cannot_bypass_cutoff_pending_as_evidence_only():

@@ -205,6 +205,35 @@ def validate_requirements(draft: EvidenceCaseDraft) -> list[str]:
     return errors
 
 
+def _cutoff_transfer_source_error(
+    draft: EvidenceCaseDraft, document_by_id: dict[str, DocumentRecord]
+) -> str | None:
+    """Require the transfer rule to come from contractual terms, not a shipping event."""
+    if draft.review_type != "cutoff":
+        return None
+    requirement = next((item for item in draft.requirements if item.key == "transfer_condition"), None)
+    if requirement is None or not requirement.satisfied:
+        return None
+
+    findings = {item.fact_name: item for item in draft.findings}
+    term_pattern = re.compile(
+        r"(?:인도\s*조건|납품\s*완료|검수\s*(?:완료|승인|조건)|인수\s*(?:완료|조건)|"
+        r"통제\s*이전|소유권\s*이전|위험\s*이전|control\s+(?:transfers|passes)|"
+        r"title\s+passes|delivery\s+is\s+complete|customer\s+acceptance|"
+        r"(?:incoterms?\s*)?(?:EXW|FCA|CPT|CIP|DAP|DPU|DDP|FAS|FOB|CFR|CIF)\b)",
+        re.IGNORECASE,
+    )
+    for fact_name in requirement.source_fact_names:
+        finding = findings.get(fact_name)
+        document = document_by_id.get(finding.document_id) if finding else None
+        if finding is None or document is None or not term_pattern.search(f"{finding.value} {finding.quote}"):
+            return (
+                "[transfer_condition] 선적일이 아니라 계약상 인도·검수·통제 이전 조건을 적은 "
+                "원문 인용이 필요합니다."
+            )
+    return None
+
+
 def normalize_requirements_for_review_type(draft: EvidenceCaseDraft) -> EvidenceCaseDraft:
     """필수 requirement가 완비된 경우에만 다른 검토 유형의 추가 항목을 제거한다."""
     expected = REQUIRED_REQUIREMENTS[draft.review_type]
@@ -584,6 +613,9 @@ def validate_batch(batch: EvidenceBatchDraft, cases: list[Case], documents: list
     document_by_id = {document.document_id: document for document in documents}
     for draft in batch.results:
         errors.extend(f"[{draft.case_id}] {error}" for error in validate_requirements(draft))
+        transfer_source_error = _cutoff_transfer_source_error(draft, document_by_id)
+        if transfer_source_error:
+            errors.append(f"[{draft.case_id}] {transfer_source_error}")
         for finding in draft.findings:
             document = document_by_id.get(finding.document_id)
             if document is None or finding.document_id not in draft.linked_documents:

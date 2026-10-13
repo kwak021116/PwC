@@ -40,11 +40,8 @@ def start(run, case, added_ids, return_stage="Evidence"):
         "evidence_native": store.get("stage3", f"{run['run_id']}:{case['case_id']}"),
     }
     (work / "input.json").write_text(json.dumps(data), encoding="utf-8")
-    environment = dict(os.environ)
+    environment = analysis.worker_environment(work / "crew-storage")
     environment.update(
-        OTEL_SDK_DISABLED="true",
-        CREWAI_TRACING_ENABLED="false",
-        CREWAI_STORAGE_DIR=str(work / "crew-storage"),
         ATECH_SOURCE_DIR=str(work / "inputs"),
         ATECH_RUN_SOURCE_DIR=str(work / "inputs"),
     )

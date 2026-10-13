@@ -41,7 +41,7 @@ def capture_usage(directory):
         ("evidence_agents.yaml", {"evidence_review_agent": 3}),
         ("agent34/agents.yaml", {"accounting_review_agent": 5, "control_review_agent": 6}),
     ):
-        config = yaml.safe_load((ROOT / "backend" / "config" / name).read_text())
+        config = yaml.safe_load((ROOT / "backend" / "config" / name).read_text(encoding="utf-8"))
         roles.update({config[key]["role"].strip(): stage for key, stage in keys.items()})
     calls = []
     started_at = datetime.now(UTC).isoformat()
@@ -50,7 +50,7 @@ def capture_usage(directory):
     def save(finished=False):
         report = {"started_at": started_at, "finished": finished, **aggregate(calls)}
         temporary = directory / "token_usage.tmp"
-        temporary.write_text(json.dumps(report, ensure_ascii=False, indent=2))
+        temporary.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
         temporary.replace(directory / "token_usage.json")
 
     def measured(crew, *args, **kwargs):
