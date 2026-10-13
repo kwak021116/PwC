@@ -31,7 +31,7 @@ ctx.window.ATECH_CONFIG = {
   mode: "live",
   mockLatencyMs: 0,
   mockRunDurationMs: 30,
-  mockJobDurationMs: 30,
+  mockJobDurationMs: 150,
 };
 for (const file of ["tests/fixtures/mock-api.js", "api.js"])
   vm.runInContext(fs.readFileSync(path.join(base, file), "utf8"), ctx);
@@ -62,7 +62,7 @@ const api = ctx.window.ATECH_API,
   assert.equal(uploaded.files[0].parse_status, "Queued");
   const uploadedManifest = await api.createManifest(empty.dataset_id, "2026-12-31");
   const uploadedRun = await api.startRun(uploadedManifest.manifest_id, api.newKey());
-  await wait(40);
+  await wait(180);
   assert.equal((await api.getRun(uploadedRun.run_id)).status, "Completed");
   assert.equal((await api.listCases(uploadedRun.run_id, {})).total, 0);
   console.log(
@@ -77,7 +77,7 @@ const api = ctx.window.ATECH_API,
   mock.simulateRunFailure(run.run_id);
   assert.equal((await api.getRun(run.run_id)).status, "Failed");
   await api.retryRun(run.run_id, api.newKey());
-  await wait(40);
+  await wait(180);
   assert.equal((await api.getRun(run.run_id)).status, "Completed");
   const list = await api.listCases(run.run_id, {});
   assert.equal(list.total, 4);
@@ -132,7 +132,7 @@ const api = ctx.window.ATECH_API,
     ),
     err("CASE_BUSY"),
   );
-  await wait(40);
+  await wait(180);
   assert.equal((await api.getJob(job.job_id)).result_case_version, 2);
   c = await api.getCase(run.run_id, b.case_id);
   assert.equal(c.human_decision, "Awaiting");
@@ -170,7 +170,7 @@ const api = ctx.window.ATECH_API,
     api.newKey(),
   );
   mock.simulateJobFailure(j.job_id);
-  await wait(40);
+  await wait(180);
   assert.equal((await api.getJob(j.job_id)).status, "Failed");
   assert.equal((await api.getCase(run.run_id, pending.case_id)).case_version, 1);
   j = await api.reevaluate(
@@ -179,7 +179,7 @@ const api = ctx.window.ATECH_API,
     { expected_case_version: 1, added_file_ids: [upload.accepted[0].file_id] },
     api.newKey(),
   );
-  await wait(40);
+  await wait(180);
   await api.getJob(j.job_id);
   c = await api.getCase(run.run_id, pending.case_id);
   assert.equal(c.case_version, 2);
@@ -203,7 +203,7 @@ const api = ctx.window.ATECH_API,
   assert.equal(json.requests.length, 1);
   assert.match(await (await api.exportRun(run.run_id, "csv")).text(), /거래합계/);
   const nextRun = await api.startRun(m.manifest_id, api.newKey());
-  await wait(40);
+  await wait(180);
   await api.getRun(nextRun.run_id);
   assert.equal((await api.getCase(nextRun.run_id, b.case_id)).case_version, 1);
   assert.equal((await api.getCase(nextRun.run_id, b.case_id)).human_decision, "Awaiting");
