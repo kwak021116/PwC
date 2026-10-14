@@ -150,6 +150,13 @@ def _run_full_pipeline(
         handoff_dir = run_dir / "handoffs"
         package_paths = sorted(handoff_dir.glob("SCR-*.json"))
         screening = json.loads((run_dir / "02_screening_result.json").read_text(encoding="utf-8"))
+        upstream_results = {
+            filename: {
+                item["case_id"]: item
+                for item in json.loads((run_dir / filename).read_text(encoding="utf-8"))
+            }
+            for filename in ("03_evidence_results.json", "04_calculation_results.json")
+        }
         if len(package_paths) != len(screening["cases"]):
             raise RuntimeError("선정 Case와 handoff 파일 수가 일치하지 않습니다.")
 
@@ -179,6 +186,13 @@ def _run_full_pipeline(
                 message=f"5~6단계 실행 중: {case_id} ({index}/{len(package_paths)})",
             )
             try:
+                for filename, native_results in upstream_results.items():
+                    upstream = native_results.get(case_id, {})
+                    if upstream.get("processing_status") == "Failed":
+                        raise ValueError(
+                            f"{filename}: upstream processing failed: "
+                            f"{upstream.get('failure_reason') or '검증 실패'}"
+                        )
                 package = ReviewPackage.model_validate_json(package_path.read_text(encoding="utf-8"))
                 package.run_id = run_id
                 package_path.write_text(package.model_dump_json(indent=2), encoding="utf-8")

@@ -31,7 +31,7 @@ Copy-Item .env.example .env
 - 화면: [http://localhost:8080](http://localhost:8080)
 - 실제 HTTP API 명세: [http://localhost:8080/docs](http://localhost:8080/docs)
 
-`.env.example`의 `OPENAI_MODEL` 기본값은 `gpt-4.1-mini`입니다. `CREWAI_DISABLE_TELEMETRY=true`, `CREWAI_TRACING_ENABLED=false`, `OTEL_SDK_DISABLED=true`는 외부 통계·추적 기능을 끄는 옵션이며 로컬 검토 결과·토큰 집계는 유지됩니다. 분석 워커에는 추적 비활성화 설정이 별도로 적용됩니다. API 키는 서버에서만 사용하고 Git에 올리지 않습니다. 실제 분석은 LLM API 비용이 발생합니다.
+`.env.example`의 `OPENAI_MODEL` 기본값은 `gpt-4.1-mini`입니다. `CREWAI_DISABLE_TELEMETRY=true`, `CREWAI_TRACING_ENABLED=false`, `OTEL_SDK_DISABLED=true`는 외부 통계·추적 기능을 끄는 옵션이며 로컬 검토 결과·토큰 집계는 유지됩니다. 분석 워커의 추적은 기본 비활성화이며, `.env`에 `CREWAI_TRACING_ENABLED=true`를 명시하면 tracing과 OpenTelemetry를 활성화합니다. API 키는 서버에서만 사용하고 Git에 올리지 않습니다. 실제 분석은 LLM API 비용이 발생합니다.
 
 ## 자료 준비와 사용 순서
 
@@ -73,7 +73,7 @@ Case 수·계산값·판단은 실제 분석 결과를 사용합니다. 자료 �
 | `tools/evaluation/` | 평가·결과 추적·입력 변형 도구 |
 | `scripts/` | 로컬 실행 스크립트 |
 
-`docs/`, 원본자료 `data/`, 강사용 자료, 실행 스냅샷, 스크린샷, 결과물, DB, `.env`, `.venv`, `node_modules`는 Git에서 제외합니다. 로컬 파일은 삭제하지 않습니다. 웹 API 문서는 서버의 `/docs`에서 확인할 수 있습니다.
+`data/raw/`의 수업용 입력 13개는 포함합니다. `docs/`, 그 밖의 `data/` 자료, 강사용 자료, 실행 스냅샷, 스크린샷, 결과물, DB, `.env`, `.venv`, `node_modules`는 Git에서 제외합니다. 로컬 파일은 삭제하지 않습니다. 웹 API 문서는 서버의 `/docs`에서 확인할 수 있습니다.
 
 ## 결과 저장과 재시작
 
@@ -100,3 +100,15 @@ npm run format:check
 원본자료가 필요한 분석·일부 HTTP 통합 테스트는 자료가 없으면 건너뜁니다. 전체 검증이 필요하면 팀이 공유한 합성자료 13개를 `data/raw/`에 복사하고, 로컬 재현 스냅샷을 `snapshots/stage12/raw/run1/`부터 `run3/`까지 준비하세요. 스냅샷이 없는 새 환경에서는 `.venv/bin/python -m atech_review.handoff --make-snapshots 3`로 생성할 수 있으며, 이 명령은 실제 LLM을 호출합니다. 평가 도구를 쓰려면 팀이 가진 강사용 정답을 `_강사용/Ground_Truth.json`에 별도로 준비하세요.
 
 인증·다중 사용자·운영 배포는 현재 로컬 프로토타입 범위에 포함되지 않습니다.
+
+## 검토 규칙과 사례 평가
+
+`backend/config/evidence_rules.yaml`의 `review_policies`는 기간귀속·리베이트·유지보수의 증빙·계산·판정 기준입니다. 증빙 Task에는 문서 단서에 해당하는 기준을, 회계 검토 Task에는 해당 검토 유형의 기준을 전달합니다. Agent·Task YAML을 함께 수정하면 실제 LLM 실행을 다시 확인해야 합니다.
+
+기대 판정은 평가용 JSON에만 두고 Agent 입력에는 넣지 않습니다. 다음 명령은 저장된 실제 실행 결과의 상태·계산액·통제 검수·증빙 처리 성공 여부를 비교합니다. 평가 JSON은 `counterparty_code`, `risk`, `evidence`, `status`, 선택적인 `calculated_amount_krw`, `label`을 가진 항목 배열입니다.
+
+```bash
+python tools/evaluation/evaluate_reference_cases.py <실행결과폴더> --expected <평가기준.json> --output <평가결과.json>
+```
+
+기술적 증빙 처리 실패는 정상적인 자료 부족 Pending으로 인정하지 않습니다. 대표 사례 평가와 추가 후보의 선정 타당성 평가는 구분합니다. 이전 결과는 새 규칙으로 소급 변경하지 않으며, 새 업로드·실행에 새 규칙을 적용합니다.

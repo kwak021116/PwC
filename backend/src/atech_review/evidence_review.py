@@ -226,7 +226,7 @@ def _cutoff_transfer_source_error(
     for fact_name in requirement.source_fact_names:
         finding = findings.get(fact_name)
         document = document_by_id.get(finding.document_id) if finding else None
-        if finding is None or document is None or not term_pattern.search(f"{finding.value} {finding.quote}"):
+        if finding is None or document is None or not term_pattern.search(finding.quote):
             return (
                 "[transfer_condition] 선적일이 아니라 계약상 인도·검수·통제 이전 조건을 적은 "
                 "원문 인용이 필요합니다."
@@ -661,12 +661,27 @@ def review_case_group(
     call = runner or _make_runner(llm_cfg, verbose)
     feedback, usage, last_errors, batch = "(없음)", {}, [], None
     review_cues = document_review_cues(documents)
+    policies = load_yaml("evidence_rules.yaml").get("review_policies", {})
+    relevant_types = set(review_cues) | {"evidence_only"}
+    if not review_cues:
+        relevant_types.update(
+            "maintenance_limit" if case.ledger == "AP" else "cutoff" for case in cases
+        )
+    relevant_policies = {key: value for key, value in policies.items() if key in relevant_types}
+    output_schema = EvidenceBatchDraft.model_json_schema()
+    output_schema["$defs"]["EvidenceCaseDraft"]["properties"]["case_id"]["enum"] = [
+        case.case_id for case in cases
+    ]
+    output_schema["$defs"]["EvidenceFinding"]["properties"]["document_id"]["enum"] = [
+        document.document_id for document in documents
+    ]
     for _ in range(2):
         inputs = {
             "closing_date": closing_date.isoformat(),
             "allowed_document_ids_json": json.dumps([item.document_id for item in documents], ensure_ascii=False),
             "document_review_cues_json": json.dumps(review_cues, ensure_ascii=False),
-            "output_schema": json.dumps(EvidenceBatchDraft.model_json_schema(), ensure_ascii=False),
+            "evidence_policy_json": json.dumps(relevant_policies, ensure_ascii=False),
+            "output_schema": json.dumps(output_schema, ensure_ascii=False),
             "cases_json": json.dumps([case_payload_for_agent(case) for case in cases], ensure_ascii=False),
             "documents_text": format_document_bundle(documents),
             "feedback": feedback,

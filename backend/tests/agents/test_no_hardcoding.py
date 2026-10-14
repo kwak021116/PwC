@@ -10,7 +10,7 @@ from atech_review.config import PROJECT_ROOT
 
 def _runtime_text() -> str:
     files = list((PROJECT_ROOT / "backend" / "src").rglob("*.py")) + list(
-        (PROJECT_ROOT / "backend" / "config").glob("*.yaml")
+        (PROJECT_ROOT / "backend" / "config").rglob("*.yaml")
     )
     return "\n".join(f.read_text(encoding="utf-8") for f in files)
 

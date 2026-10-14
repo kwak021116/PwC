@@ -349,7 +349,7 @@ def get_case(run_id: str, case_id: str, version: int | None = None):
         raise ReviewError(409, "INVALID_STATE", "검토 결과가 아직 준비되지 않았습니다.")
     item = next((c for c in require("cases", run_id) if c["case_id"] == case_id), None)
     if item is None:
-        raise ReviewError(404, "NOT_FOUND", "해당 Case 또는 버전이 없습니다.")
+        raise ReviewError(404, "", "해당 Case 또는 버전이 없습니다.")
     if version is not None:
         item = store.get("case_version", f"{run_id}:{case_id}:{version}")
         if item is None:
