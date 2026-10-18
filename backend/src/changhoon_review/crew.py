@@ -72,10 +72,13 @@ def _run_task(agent_key: str, task_key: str, output_model: type[T], inputs: dict
 
 def _accounting_input(package: ReviewPackage) -> dict[str, str]:
     evidence = package.evidence_review
+    with open(ROOT / "backend" / "config" / "evidence_rules.yaml", encoding="utf-8") as file:
+        policies = yaml.safe_load(file).get("review_policies", {})
     case_payload = package.case.model_dump(mode="json")
     for index, finding in enumerate(case_payload.get("findings", []), start=1):
         finding["finding_id"] = stage2_finding_id(package.case.case_id, index)
     return {
+        "evidence_policy_json": _json(policies.get(evidence.review_type, {})),
         "case_json": _json(case_payload),
         "evidence_json": _json({
             "status": evidence.status,

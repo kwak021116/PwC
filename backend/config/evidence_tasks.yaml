@@ -14,10 +14,19 @@ evidence_review_task:
     [Code가 감지한 검토 단서]
     {document_review_cues_json}
 
+    [이 검토에 적용할 업무 기준]
+    {evidence_policy_json}
+
     [이전 검증 오류]
     {feedback}
 
     반드시 output_schema의 EvidenceBatchDraft JSON만 출력한다.
+    - 입력 Case마다 정확히 한 결과만 반환한다. 입력의 case_id와 allowed_document_ids_json을 그대로 사용한다.
+    - finding.value는 문자열·숫자·불리언 하나다. 배열과 객체는 금지한다. 작업범위는 범위별 개별 문자열 finding으로 분리한다.
+    - source_fact_names에는 findings에 실제로 작성한 fact_name만 넣는다. Case의 facts에 있는 분석 신호 ID를 증빙 참조로 쓰지 않는다.
+    - cutoff finding의 fact_name은 reference_date, transfer_condition, condition_satisfied_date이며 각 requirement는 같은 이름의 finding을 참조한다.
+    - annual_rebate finding은 contract_start_date, contract_end_date, threshold_krw, rate다. 단순 계약기간은 cutoff 날짜 증빙이 아니다.
+    - 문서에 없는 value나 요약 문구를 quote로 만들지 않는다. transfer_condition은 실제 계약조건 문구로 입증한다.
     - 각 finding은 허용 문서의 실제 페이지·원문 quote를 사용한다. 추정·요약 인용은 금지한다.
     - cutoff는 reference_date, transfer_condition, condition_satisfied_date를 각각 검토한다.
       여기서 satisfied는 결산일 이전 여부가 아니라 해당 사실을 입증하는 계약·증빙이 존재하는지를 뜻한다.

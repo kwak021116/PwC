@@ -27,6 +27,10 @@ def make_output(output, **kwargs):
     screening = result_adapter.read_json(output / "02_screening_result.json")
     screening["cases"] = screening["cases"][:3]
     (output / "02_screening_result.json").write_text(json.dumps(screening))
+    for filename, status in (("03_evidence_results.json", "Completed"), ("04_calculation_results.json", "Skipped")):
+        (output / filename).write_text(json.dumps([
+            {"case_id": case["case_id"], "processing_status": status} for case in screening["cases"]
+        ]), encoding="utf-8")
     (output / "handoffs").mkdir()
     for case in screening["cases"]:
         package = ReviewPackage.model_validate(

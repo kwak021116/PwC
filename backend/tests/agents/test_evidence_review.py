@@ -178,6 +178,28 @@ def test_cutoff_transfer_condition_cannot_be_supported_by_bill_of_lading_date_al
     assert "계약상" in error
 
 
+def test_transfer_condition_label_cannot_turn_shipping_date_into_contract_evidence():
+    draft = EvidenceCaseDraft(
+        case_id="SCR-CUTOFF-X008",
+        review_type="cutoff",
+        requirements=[EvidenceRequirement(
+            key="transfer_condition", satisfied=True, source_fact_names=["transfer"]
+        )],
+        evidence_status="Sufficient",
+        workflow_status="ReadyForCalculation",
+        linked_documents=["transport.pdf"],
+        findings=[EvidenceFinding(
+            fact_name="transfer", value="통제 이전 조건: 선적 시점", unit="TEXT",
+            document_id="transport.pdf", page=1, quote="On Board Date: 2026-12-30",
+        )],
+    )
+    documents = {"transport.pdf": DocumentRecord(
+        document_id="transport.pdf", file_name="transport.pdf"
+    )}
+    # An invented field label must not replace the contractual clause in the quote.
+    assert _cutoff_transfer_source_error(draft, documents) is not None
+
+
 def test_cutoff_transfer_condition_accepts_contractual_acceptance_clause():
     draft = EvidenceCaseDraft(
         case_id="SCR-CUTOFF-X007",

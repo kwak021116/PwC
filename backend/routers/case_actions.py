@@ -157,7 +157,7 @@ def preview(file_id: str, page_number: int):
     try:
         pages = PdfReader(file["path"]).pages
         if page_number > len(pages):
-            raise ReviewError(404, "NOT_FOUND", "페이지가 없습니다.")
+            raise ReviewError(404, "", "페이지가 없습니다.")
         return {"file_id": file_id, "page_number": page_number, "text": pages[page_number - 1].extract_text() or ""}
     except ReviewError:
         raise
