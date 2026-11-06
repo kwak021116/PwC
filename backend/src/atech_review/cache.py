@@ -27,21 +27,33 @@ from .config import CONFIG_DIR, PROJECT_ROOT
 from .schema import NormalizedData, ScreeningResult
 
 CACHE_DIR = PROJECT_ROOT / "cache" / "stage12"
-CONFIG_FILES = ("settings.yaml", "columns.yaml", "checklist.yaml", "tasks.yaml", "agents.yaml")
+CONFIG_FILES = ("settings.yaml", "columns.yaml", "checklist.yaml", "tasks.yaml", "agents.yaml",
+                "cycle_screening.yaml")
 STAGE_MODULES = ("normalize.py", "column_mapping.py", "facts.py", "analytics.py", "claims.py",
-                 "screening.py", "llm.py")
+                 "screening.py", "llm.py", "stage12_graph.py")
 SRC_DIR = Path(__file__).resolve().parent
+CYCLE_MODULES = tuple(sorted(p.name for p in (SRC_DIR / "cycle_screening").glob("*.py")))
 
 
 def _sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def key_parts(data_dir: Path, files: dict[str, str]) -> dict[str, str]:
-    """캐시 키를 이루는 항목별 해시 (manifest에 남겨 무엇이 바뀌었는지 볼 수 있게 한다)."""
+def key_parts(data_dir: Path, files: dict[str, str], engine: str | None = None) -> dict[str, str]:
+    """캐시 키를 이루는 항목별 해시 (manifest에 남겨 무엇이 바뀌었는지 볼 수 있게 한다).
+
+    engine을 주지 않으면 settings.yaml의 screening.engine을 쓴다 (handoff와 main이 같은 키를 만든다)."""
+    if engine is None:
+        from .config import load_settings
+
+        engine = load_settings()["screening"].get("engine", "cycle")
     parts = {f"input/{name}": _sha(data_dir / name) for name in sorted(files.values())}
     parts |= {f"config/{name}": _sha(CONFIG_DIR / name) for name in CONFIG_FILES}
     parts |= {f"code/{name}": _sha(SRC_DIR / name) for name in STAGE_MODULES}
+    parts["engine"] = engine
+    if engine == "cycle":
+        parts |= {f"code/cycle_screening/{name}": _sha(SRC_DIR / "cycle_screening" / name) for name in CYCLE_MODULES}
+        parts["screening_model"] = os.environ.get("SCREENING_MODEL", "config")
     parts["model"] = os.environ.get("OPENAI_MODEL", "gpt-4.1-mini")
     return parts
 

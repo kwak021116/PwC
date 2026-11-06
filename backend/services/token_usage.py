@@ -77,10 +77,24 @@ def capture_usage(directory):
             calls.append(call)
             save()
 
+    # 거래순환 Screening은 CrewAI가 아니라 OpenAI SDK를 직접 호출하므로 별도 집계 지점을 등록한다.
+    try:
+        from atech_review.cycle_screening import llm_client as screening_llm
+    except ImportError:
+        screening_llm = None
+
+    def direct(record):
+        calls.append(record)
+        save()
+
+    if screening_llm is not None:
+        screening_llm.USAGE_LISTENERS.append(direct)
     Crew.kickoff = measured
     save()
     try:
         yield
     finally:
         Crew.kickoff = original
+        if screening_llm is not None and direct in screening_llm.USAGE_LISTENERS:
+            screening_llm.USAGE_LISTENERS.remove(direct)
         save(finished=True)

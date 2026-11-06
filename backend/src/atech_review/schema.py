@@ -223,6 +223,20 @@ class CaseTransaction(BaseModel):
     source: SourceRef  # 원장 파일·시트·행
 
 
+Cycle = Literal["revenue_collection", "acquisition_payment"]
+
+
+class Reason(BaseModel):
+    """거래순환 Screening의 선정 사유 코드 1개와 그 근거 사실 (Code 계산 또는 검증된 원문 인용)."""
+
+    code: str  # 예: RC-1, PO-2 (config/cycle_screening.yaml의 reasons)
+    assertion: str  # 예: cutoff, occurrence
+    effect: Literal["include", "llm", "raise", "diagnostic"]
+    fact: str
+    txn_ids: list[str] = Field(default_factory=list)
+    source: Literal["code", "llm"] = "code"
+
+
 class Case(BaseModel):
     """검토 후보 Case = 거래처·전표 집합. 동일 전표 중복 후보는 관점 근거를 합쳐 표현한다."""
 
@@ -244,6 +258,11 @@ class Case(BaseModel):
     review_priority: Literal["High", "Medium", "Low"]
     judgment_failed: bool = False  # AI 판정이 검산을 끝내 통과하지 못해 가지치기하지 않고 남김
     failure_reasons: list[str] = Field(default_factory=list)
+    # 거래순환 Screening이 채우는 필드 (기존 Screening 결과에는 없음)
+    cycle: Cycle | None = None
+    assertions: list[str] = Field(default_factory=list)
+    reasons: list[Reason] = Field(default_factory=list)
+    hypothesis: str | None = None
 
 
 class NotSelected(BaseModel):
@@ -258,6 +277,8 @@ class NotSelected(BaseModel):
     facts: dict[str, str] = Field(default_factory=dict)  # 사실 점검(Code)에 해당한 항목 (가지치기 가능 항목만)
     reason: str  # AI가 정상으로 본 근거
     claims: list[Claim] = Field(default_factory=list)  # Code 검산을 통과한 근거 사실
+    reasons: list[Reason] = Field(default_factory=list)  # 거래순환 Screening: 걸렸던 사유 코드
+    excluded_by: Literal["AI", "Code"] = "AI"  # Code = 명백히 사소한 금액
 
 
 class ScreeningResult(BaseModel):

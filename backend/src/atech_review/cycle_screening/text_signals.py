@@ -1,0 +1,128 @@
+"""text_signals 노드 (LLM + Code 검증) — 수치로 안 잡히는 위험 표현을 찾는다.
+
+전표마다 묻지 않고 고유 문구 단위로 한 번만 해석한 뒤 전표에 펼친다. LLM이 찾은 신호는 문구 원문을
+그대로 인용해야 하며, Code가 문자열 일치로 확인한다. 이 신호는 우선순위 상향(raise)에만 쓰고 제외에는 쓰지 않는다.
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from typing import Any, Literal, Protocol
+
+from pydantic import BaseModel, Field
+
+from ..schema import NormalizedData, Transaction
+from .models import LLMCall, Signal
+
+FINANCIAL_ASSERTIONS = (
+    "revenue_collection.cutoff", "revenue_collection.occurrence", "revenue_collection.terms",
+    "acquisition_payment.occurrence", "acquisition_payment.classification",
+)
+
+
+class TextHit(BaseModel):
+    text_id: str = Field(description="문구 목록의 ID 그대로 (예: M1, E3)")
+    code: Literal["RX-4", "PC-2", "PC-3"]
+    quote: str = Field(description="문구 원문의 일부를 그대로")
+
+
+class FinancialHit(BaseModel):
+    assertion: str = Field(description="관련 주장 (지정된 목록 중 하나)")
+    quote: str = Field(description="재무요약 메모 원문의 일부를 그대로")
+
+
+class TextSignalDraft(BaseModel):
+    hits: list[TextHit] = Field(default_factory=list)
+    financial: list[FinancialHit] = Field(default_factory=list)
+
+
+class LLM(Protocol):
+    def parse(self, node: str, system: str, user: str, schema: type[BaseModel], effort: str,
+              max_output_tokens: int) -> tuple[BaseModel | None, LLMCall]: ...
+
+
+def _squash(text: str) -> str:
+    return " ".join(text.split())
+
+
+def build_texts(data: NormalizedData) -> tuple[dict[str, str], dict[str, list[Transaction]]]:
+    """고유 문구 목록. M* = 매출 적요, E* = 비용 (계정, 적요) 쌍, F = 재무요약 메모."""
+    texts: dict[str, str] = {}
+    owners: dict[str, list[Transaction]] = {}
+    memo_txns: dict[str, list[Transaction]] = defaultdict(list)
+    for t in data.sales:
+        if t.memo:
+            memo_txns[t.memo].append(t)
+    for i, (memo, txns) in enumerate(sorted(memo_txns.items()), 1):
+        texts[f"M{i}"], owners[f"M{i}"] = f"매출 적요: {memo}", txns
+    pair_txns: dict[tuple[str, str], list[Transaction]] = defaultdict(list)
+    for t in data.expenses:
+        if t.memo or t.account_name:
+            pair_txns[(t.account_name or "-", t.memo or "-")].append(t)
+    for i, ((account, memo), txns) in enumerate(sorted(pair_txns.items()), 1):
+        texts[f"E{i}"], owners[f"E{i}"] = f"비용 계정: {account} | 적요: {memo}", txns
+    if data.financials.memo:
+        texts["F"] = f"재무요약 메모: {data.financials.memo}"
+        owners["F"] = []
+    return texts, owners
+
+
+def verify_hits(draft: TextSignalDraft, texts: dict[str, str]) -> tuple[list[TextHit], list[FinancialHit], list[str]]:
+    hits, financial, errors = [], [], []
+    for h in draft.hits:
+        text = texts.get(h.text_id.strip())
+        allowed = ("RX-4",) if h.text_id.startswith("M") else ("PC-2", "PC-3") if h.text_id.startswith("E") else ()
+        quote = _squash(h.quote.strip().strip("'\""))
+        if text is None or h.code not in allowed:
+            errors.append(f"{h.text_id}: {h.code}는 이 문구에 쓸 수 없는 코드입니다")
+        elif not quote or quote not in _squash(text.split(":", 1)[1]):
+            errors.append(f"{h.text_id}: 인용 '{h.quote}'가 문구 원문에 없습니다")
+        else:
+            hits.append(h)
+    memo = _squash(texts.get("F", ""))
+    for f in draft.financial:
+        quote = _squash(f.quote.strip().strip("'\""))
+        if f.assertion not in FINANCIAL_ASSERTIONS:
+            errors.append(f"financial: 알 수 없는 주장 '{f.assertion}'")
+        elif not quote or quote not in memo:
+            errors.append(f"financial: 인용 '{f.quote}'가 재무요약 메모에 없습니다")
+        else:
+            financial.append(f)
+    return hits, financial, errors
+
+
+def text_signals(data: NormalizedData, cfg: dict[str, Any], llm: LLM | None,
+                 budget_left: int) -> tuple[list[Signal], list[dict[str, Any]], list[LLMCall]]:
+    texts, owners = build_texts(data)
+    if not texts:
+        return [], [], []
+    if llm is None or budget_left <= 0:
+        why = "LLM 없음" if llm is None else "토큰 예산 소진"
+        return [], [{"type": "text_signals_skipped", "reason": why, "texts": len(texts)}], []
+    listing = "\n".join(f"[{tid}] {text}" for tid, text in texts.items())
+    user = cfg["prompts"]["text_signals"].replace("{texts}", listing)
+    llm_cfg = cfg["llm"]
+    draft, call = llm.parse("text_signals", cfg["prompts"]["system"], user, TextSignalDraft, llm_cfg["effort"],
+                            max_output_tokens=400 + 60 * len(texts))
+    if draft is None:
+        return [], [{"type": "text_signals_failed", "error": call.error}], [call]
+    hits, financial, errors = verify_hits(draft, texts)
+    R = cfg["reasons"]
+    signals: list[Signal] = []
+    for h in hits:
+        r = R[h.code]
+        by_party: dict[tuple[str, str], list[Transaction]] = defaultdict(list)
+        for t in owners[h.text_id]:
+            by_party[(t.ledger, t.counterparty_code)].append(t)
+        for (ledger, code), txns in by_party.items():
+            signals.append(Signal(code=h.code, cycle=r["cycle"], assertion=r["assertion"], effect=r["effect"],
+                                  priority=r.get("priority", "Low"), ledger=ledger, counterparty_code=code,
+                                  txn_ids=[t.txn_id for t in txns], source="llm",
+                                  fact=f"{r['name']}: '{h.quote}' ({texts[h.text_id]})"))
+    diagnostics: list[dict[str, Any]] = [{"type": "elevate", "key": f.assertion, "quote": f.quote, "code": "XC-5"}
+                                         for f in financial]
+    if errors:
+        diagnostics.append({"type": "text_signals_rejected", "errors": errors})
+    diagnostics.append({"type": "text_signals", "texts": len(texts), "hits": len(hits),
+                        "financial": len(financial)})
+    return signals, diagnostics, [call]
