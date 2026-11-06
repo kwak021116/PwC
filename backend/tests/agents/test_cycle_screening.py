@@ -230,6 +230,35 @@ def test_text_signal_quotes_must_exist_in_source(data):
     assert len(hits) == 1 and len(errors) == 2
 
 
+def test_text_batches_split_by_kind_and_size(data):
+    from atech_review.cycle_screening.text_signals import text_batches
+
+    texts, _ = build_texts(data)
+    batches = text_batches(texts, 5)
+    flat = [tid for b in batches for tid in b]
+    assert sorted(flat) == sorted(texts) and len(flat) == len(set(flat))
+    assert all(len(b) <= 5 for b in batches)
+    assert all(len({tid[0] for tid in b}) == 1 for b in batches)  # 매출 적요와 비용 쌍을 섞지 않는다
+
+
+def test_text_signals_calls_once_per_batch(data, cfg):
+    from atech_review.cycle_screening.text_signals import text_batches, text_signals
+
+    class Recorder:
+        def __init__(self):
+            self.calls = []
+
+        def parse(self, node, system, user, schema, effort, max_output_tokens):
+            self.calls.append(node)
+            return TextSignalDraft(), LLMCall(node=node, model="fake", effort=effort)
+
+    small = {**cfg, "llm": {**cfg["llm"], "text_batch_size": 5}}
+    llm = Recorder()
+    _, diagnostics, calls = text_signals(data, small, llm, budget_left=10**6)
+    texts, _ = build_texts(data)
+    assert len(llm.calls) == len(calls) == len(text_batches(texts, 5))
+
+
 # ── 출력 형식 호환 ─────────────────────────────────────────────────────
 def test_cases_keep_stage3_contract(result_no_llm, cfg):
     result, _, _ = result_no_llm

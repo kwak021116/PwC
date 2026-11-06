@@ -36,7 +36,9 @@ def run_cycle_screening(data: NormalizedData, closing: date, cfg: dict[str, Any]
     cfg = cfg or load_config()
     model = default_llm(cfg) if llm == "default" else llm
     graph = build_graph(cfg, model)
-    state = graph.invoke({"data": data, "closing_date": closing})
+    # 판정 배치(Send)의 동시 실행 수 상한 (처리량 한도·요청 폭주 방지)
+    state = graph.invoke({"data": data, "closing_date": closing},
+                         config={"max_concurrency": cfg["llm"].get("max_concurrency", 8)})
     trace = state["trace"]
     return state["result"], trace, trace["usage"]
 

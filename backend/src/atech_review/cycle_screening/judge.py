@@ -63,6 +63,11 @@ def verify_decision(d: RowDecision, unit: Unit, group: str, index: LedgerIndex) 
     return errors
 
 
+def max_output_tokens(cfg: dict[str, Any], rows: int) -> int:
+    llm_cfg = cfg["llm"]
+    return llm_cfg.get("output_tokens_base", 800) + llm_cfg["output_tokens_per_row"] * rows
+
+
 def judge(batch: JudgeBatch, units: dict[str, Unit], index: LedgerIndex, cfg: dict[str, Any], llm: LLM | None,
           budget_left: int) -> tuple[JudgeOutcome, list[LLMCall]]:
     outcome = JudgeOutcome(batch=batch)
@@ -77,7 +82,7 @@ def judge(batch: JudgeBatch, units: dict[str, Unit], index: LedgerIndex, cfg: di
     effort = llm_cfg["effort"] if batch.attempt == 1 else llm_cfg["retry_effort"]
     draft, call = llm.parse(f"judge:{batch.batch_id}:{batch.attempt}", cfg["prompts"]["system"],
                             build_prompt(batch, units, index, cfg), TriageDraft, effort,
-                            max_output_tokens=400 + llm_cfg["output_tokens_per_row"] * len(batch.unit_ids))
+                            max_output_tokens=max_output_tokens(cfg, len(batch.unit_ids)))
     if draft is None:
         outcome.failed = {uid: [f"출력 형식 오류: {call.error}"] for uid in batch.unit_ids}
         return outcome, [call]

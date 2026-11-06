@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, Field
@@ -91,6 +92,25 @@ def verify_hits(draft: TextSignalDraft, texts: dict[str, str]) -> tuple[list[Tex
     return hits, financial, errors
 
 
+def text_batches(texts: dict[str, str], size: int) -> list[list[str]]:
+    """같은 종류(M 매출 적요 / E 비용 쌍)끼리 size개씩 나눈다. 재무요약 메모(F)는 따로 한 배치."""
+    batches: list[list[str]] = []
+    for prefix in ("M", "E"):
+        ids = [tid for tid in texts if tid.startswith(prefix)]
+        batches += [ids[i:i + size] for i in range(0, len(ids), size)]
+    if "F" in texts:
+        batches.append(["F"])
+    return batches
+
+
+def _ask(batch: list[str], texts: dict[str, str], cfg: dict[str, Any], llm: LLM,
+         n: int) -> tuple[TextSignalDraft | None, LLMCall]:
+    listing = "\n".join(f"[{tid}] {texts[tid]}" for tid in batch)
+    user = cfg["prompts"]["text_signals"].replace("{texts}", listing)
+    return llm.parse(f"text_signals:{n}", cfg["prompts"]["system"], user, TextSignalDraft, cfg["llm"]["effort"],
+                     max_output_tokens=400 + 60 * len(batch))
+
+
 def text_signals(data: NormalizedData, cfg: dict[str, Any], llm: LLM | None,
                  budget_left: int) -> tuple[list[Signal], list[dict[str, Any]], list[LLMCall]]:
     texts, owners = build_texts(data)
@@ -99,14 +119,17 @@ def text_signals(data: NormalizedData, cfg: dict[str, Any], llm: LLM | None,
     if llm is None or budget_left <= 0:
         why = "LLM 없음" if llm is None else "토큰 예산 소진"
         return [], [{"type": "text_signals_skipped", "reason": why, "texts": len(texts)}], []
-    listing = "\n".join(f"[{tid}] {text}" for tid, text in texts.items())
-    user = cfg["prompts"]["text_signals"].replace("{texts}", listing)
     llm_cfg = cfg["llm"]
-    draft, call = llm.parse("text_signals", cfg["prompts"]["system"], user, TextSignalDraft, llm_cfg["effort"],
-                            max_output_tokens=400 + 60 * len(texts))
-    if draft is None:
-        return [], [{"type": "text_signals_failed", "error": call.error}], [call]
-    hits, financial, errors = verify_hits(draft, texts)
+    batches = text_batches(texts, llm_cfg.get("text_batch_size", 40))
+    with ThreadPoolExecutor(max_workers=llm_cfg.get("max_concurrency", 8)) as pool:
+        answers = list(pool.map(lambda nb: _ask(nb[1], texts, cfg, llm, nb[0]), enumerate(batches, 1)))
+    calls = [call for _, call in answers]
+    drafts = [draft for draft, _ in answers if draft is not None]
+    failed = [{"batch": b, "error": call.error}
+              for b, (draft, call) in zip(batches, answers, strict=True) if draft is None]
+    merged = TextSignalDraft(hits=[h for d in drafts for h in d.hits],
+                             financial=[f for d in drafts for f in d.financial])
+    hits, financial, errors = verify_hits(merged, texts)
     R = cfg["reasons"]
     signals: list[Signal] = []
     for h in hits:
@@ -123,6 +146,8 @@ def text_signals(data: NormalizedData, cfg: dict[str, Any], llm: LLM | None,
                                          for f in financial]
     if errors:
         diagnostics.append({"type": "text_signals_rejected", "errors": errors})
-    diagnostics.append({"type": "text_signals", "texts": len(texts), "hits": len(hits),
+    if failed:  # 실패한 배치의 문구는 신호 없이 넘어간다 (상향 신호라 재현율에는 영향 없음)
+        diagnostics.append({"type": "text_signals_failed", "batches": failed})
+    diagnostics.append({"type": "text_signals", "texts": len(texts), "batches": len(batches), "hits": len(hits),
                         "financial": len(financial)})
-    return signals, diagnostics, [call]
+    return signals, diagnostics, calls
