@@ -2,7 +2,7 @@
 
 START → assess_risk → (병렬) revenue_procedures · expense_procedures · text_signals
       → route → (Send: 같은 주장끼리 배치) judge → collect ─ 재질문 → judge
-                                                      └─ finalize → END
+                                                      └─ 안전망 XK-1 → 표본 XS-1 → finalize → END
 """
 
 from __future__ import annotations
@@ -13,12 +13,14 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Send
 
 from ..facts import LedgerIndex, build_context
+from .coverage import coverage_report
 from .finalize import finalize
 from .judge import judge, plan_retries
 from .models import JudgeBatch, ScreeningState, UnitDecision
 from .procedures import expense_signals, revenue_signals
 from .risk import assess_risk
-from .route import apply_rarity, build_units, make_batches, route
+from .route import apply_rarity, build_units, key_item_net, make_batches, route
+from .sampling import residual_sample
 from .text_signals import LLM, text_signals
 
 
@@ -55,7 +57,7 @@ def build_graph(cfg: dict[str, Any], llm: LLM | None):
     def node_route(state):
         index = index_of(state)
         signals, common = apply_rarity(state["signals"], index, cfg["rarity"]["max_share"],
-                                       tuple(cfg["rarity"]["effects"]))
+                                       tuple(cfg["rarity"]["effects"]), cfg["rarity"].get("systematic_shift"))
         units = build_units(signals, index)
         elevated = set(state["risk"].elevated) | {d["key"] for d in state.get("diagnostics", [])
                                                   if d.get("type") == "elevate"}
@@ -98,8 +100,13 @@ def build_graph(cfg: dict[str, Any], llm: LLM | None):
             if d.outcome == "llm":  # 판정 결과가 하나도 없는 단위 (방어적)
                 decisions[uid] = UnitDecision(unit_id=uid, outcome="include", decided_by="AI", priority="Medium",
                                               reason="LLM 판정 결과가 없어 제외하지 않음", judgment_failed=True)
-        result, trace = finalize(state["data"], index, state["risk"], state["units"], decisions,
-                                 state.get("diagnostics", []), state.get("llm_calls", []), cfg, state["closing_date"])
+        units, decisions = key_item_net(state["units"], decisions, index, state["risk"], cfg)
+        diagnostics = list(state.get("diagnostics", []))
+        elevated = {k for d in diagnostics if d.get("type") == "elevated_assertions" for k in d["keys"]}
+        units, decisions, sample_diag = residual_sample(units, decisions, index, state["risk"], cfg, elevated,
+                                                        coverage_report(cfg, diagnostics))
+        result, trace = finalize(state["data"], index, state["risk"], units, decisions,
+                                 diagnostics + sample_diag, state.get("llm_calls", []), cfg, state["closing_date"])
         return {"result": result, "trace": trace}
 
     g = StateGraph(ScreeningState)

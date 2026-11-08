@@ -82,3 +82,40 @@ def test_financials_loaded(data):
     assert "매출액" in fin.items and "영업이익" in fin.items
     assert len(fin.monthly_sales) == 12
     assert fin.memo
+
+
+def _header_col(ws, name):
+    for row in ws.iter_rows(min_row=1, max_row=10):
+        for cell in row:
+            if cell.value == name:
+                return cell.row, cell.column
+    raise AssertionError(name)
+
+
+def test_service_start_date_maps_to_ship_date(tmp_path, raw_dir, cols_cfg):
+    """용역 매출의 서비스개시일은 수행의무 이행일이므로 출고일 자리에 들어간다."""
+    def rename(ws):
+        r, c = _header_col(ws, "출고일")
+        ws.cell(r, c).value = "서비스개시일"
+    path = _variant(tmp_path, raw_dir, rename)
+    txns, info = load_ledger(path, "AR", cols_cfg)
+    assert info.mapping["ship_date"] == "서비스개시일"
+    assert any(t.ship_date for t in txns)
+
+
+def test_posting_class_column_is_read(tmp_path, raw_dir, cols_cfg):
+    wb = load_workbook(raw_dir / "2026_비용원장.xlsx")
+    ws = wb.worksheets[0]
+    r, _ = _header_col(ws, "전표번호")
+    col = ws.max_column + 1
+    ws.cell(r, col).value = "전기분류"
+    for row in range(r + 1, ws.max_row + 1):
+        if ws.cell(row, 1).value:
+            ws.cell(row, col).value = "비용"
+    ws.cell(r + 1, col).value = "자산"
+    path = tmp_path / "ap.xlsx"
+    wb.save(path)
+    txns, info = load_ledger(path, "AP", cols_cfg)
+    assert info.mapping["posting_class"] == "전기분류"
+    assert txns[0].posting_class == "자산" and txns[1].posting_class == "비용"
+

@@ -33,20 +33,24 @@ fields:
     description: 품목명 (매출)
     synonyms: [품목명, 제품명, 품명, Item, Item Name, Product, Product Name]
   quantity:
-    description: 수량 (매출)
+    description: 수량
     synonyms: [수량, Qty, Quantity]
   unit_price:
-    description: 단가 (매출)
+    description: 단가
     synonyms: [단가, Unit Price, Price]
   ship_date:
-    description: 출고일·선적일 (매출)
-    synonyms: [출고일, 출고일자, 선적일, 납품일, Ship Date, Shipment Date, Delivery Date]
+    description: 출고·선적·인도일 또는 서비스 개시일 (매출, 수행의무를 이행한 날)
+    synonyms: [출고일, 출고일자, 선적일, 납품일, 인도일, 서비스개시일, 용역개시일, 개시일, Ship Date, Shipment Date,
+               Delivery Date, Service Start Date, Go-live Date]
   account_code:
     description: 계정 코드 (비용)
     synonyms: [계정코드, 계정번호, Account Code, GL Code]
   account_name:
     description: 계정과목 이름 (비용)
     synonyms: [계정과목, 계정명, 계정, Account, Account Name, GL Account]
+  posting_class:
+    description: 전기 분류 (비용원장, 손익 비용인지 자산·부채인지 — 예 비용/자산/부채)
+    synonyms: [전기분류, 계정분류, 계정구분, 손익구분, 분류, Posting Class, Account Type, Account Class, Classification]
 
 ledgers:
   AR:
@@ -54,7 +58,7 @@ ledgers:
     optional: [memo, country, domestic_foreign, item_code, item_name, quantity, unit_price, ship_date]
   AP:
     required: [txn_id, date, counterparty_code, counterparty_name, amount]
-    optional: [memo, account_code, account_name]
+    optional: [memo, account_code, account_name, posting_class, quantity, unit_price]
 
 # 국내외구분 값 중 해외를 뜻하는 값
 foreign_labels: [해외, 수출, Foreign, Overseas, Export]

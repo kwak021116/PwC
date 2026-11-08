@@ -15,6 +15,7 @@ from atech_review.cycle_screening.models import LLMCall, Materiality, RiskAssess
 from atech_review.cycle_screening.risk import assess_risk, materiality
 from atech_review.cycle_screening.route import apply_rarity, build_units, route
 from atech_review.cycle_screening.text_signals import TextHit, TextSignalDraft, build_texts, verify_hits
+from atech_review.facts import LedgerIndex, build_context
 from atech_review.schema import PERSPECTIVE_CODES, Case, Claim, RowDecision, TriageDraft
 from atech_review.stage12_graph import build_stage12_graph
 
@@ -64,6 +65,169 @@ def test_every_material_closing_window_sale_becomes_a_case(data, index, cfg, res
     assert window
     in_cases = {t for c in result.cases if any(r.code == "RC-1" for r in c.reasons) for t in c.txn_ids}
     assert {t.txn_id for t in window} <= in_cases
+
+
+def test_closing_window_below_key_item_is_not_a_case_by_itself(data, index, cfg):
+    """RC-1은 개별 중요 항목만 잡는다. 그 아래 결산 직전 매출은 진단으로만 남는다."""
+    from atech_review.cycle_screening.procedures import revenue_signals
+
+    risk = assess_risk(data, index.closing, cfg)
+    signals, diagnostics = revenue_signals(data, index, risk, cfg)
+    rc1 = {t for s in signals if s.code == "RC-1" for t in s.txn_ids}
+    assert all(index.by_id[t].amount >= risk.materiality.performance for t in rc1)
+    small = data.model_copy(deep=True)
+    start, end = _cutoff_window(index, cfg)
+    for t in small.sales:
+        if start <= t.date <= end:
+            t.amount = risk.materiality.performance - 1
+    small_index = LedgerIndex(small, build_context(small, index.closing))
+    signals, diagnostics = revenue_signals(small, small_index, risk, cfg)
+    assert not [s for s in signals if s.code == "RC-1"]
+    assert any(d.get("code") == "RC-1" and d.get("below_key_item") for d in diagnostics)
+
+
+def test_major_customer_uses_revenue_share_not_rank(data, index, cfg):
+    from atech_review.cycle_screening.procedures import revenue_signals
+
+    risk = assess_risk(data, index.closing, cfg)
+    signals, _ = revenue_signals(data, index, risk, cfg)
+    rt1 = {s.counterparty_code for s in signals if s.code == "RT-1"}
+    share = cfg["reasons"]["RT-1"]["min_share"]
+    assert rt1 == {c for c, p in index.profiles["AR"].items() if p.share_of_ledger >= share}
+
+
+def test_scope_reasons_are_bounded_by_materiality_not_volume(data, settings, cfg):
+    """범위 절차(RC-1, RT-1)의 Case 수는 거래 건수가 아니라 중요성·비중으로 상한이 정해진다.
+
+    RC-1 전표 수 ≤ 결산 직전 매출 합계 / 수행중요성, RT-1 거래처 수 ≤ 1 / 기준 비중.
+    거래처를 k배 늘리고 재무 수치도 k배로 키워도 이 상한은 변하지 않는다.
+    """
+    k = 5
+    sales, expenses = [], []
+    for i in range(k):
+        def copy(t, i=i):
+            return t.model_copy(update={"counterparty_code": f"{t.counterparty_code}~{i}",
+                                        "counterparty_name": f"{t.counterparty_name}~{i}",
+                                        "txn_id": f"{t.txn_id}~{i}"})
+        sales += [copy(t) for t in data.sales]
+        expenses += [copy(t) for t in data.expenses]
+    fin = data.financials.model_copy(update={
+        "items": {a: {y: v * k for y, v in ys.items()} for a, ys in data.financials.items.items()},
+        "monthly_sales": {m: {y: v * k for y, v in ys.items()} for m, ys in data.financials.monthly_sales.items()}})
+    big = data.model_copy(update={"sales": sales, "expenses": expenses, "financials": fin})
+    result, _, _ = run_cycle_screening(big, settings["closing_date"], cfg, llm=None)
+    risk = RiskAssessment.model_validate(result.diagnostics["risk"])
+    days = cfg["reasons"]["RC-1"]["window_days"]
+    start = settings["closing_date"] - timedelta(days=days - 1)
+    window_total = sum(t.amount for t in big.sales if start <= t.date <= settings["closing_date"])
+    rc1 = {t for c in result.cases for r in c.reasons if r.code == "RC-1" for t in r.txn_ids}
+    rt1 = {c.counterparty_code for c in result.cases for r in c.reasons if r.code == "RT-1"}
+    assert len(rc1) <= window_total / risk.materiality.performance
+    assert len(rt1) <= 1 / cfg["reasons"]["RT-1"]["min_share"]
+
+
+def test_non_expense_postings_leave_expense_procedures(data, index, cfg):
+    """비용원장의 자산·부채 전기는 비용 절차에서 빠지고, 개별 중요 항목이면 PC-4로 잡힌다."""
+    from atech_review.cycle_screening.procedures import expense_signals
+
+    risk = assess_risk(data, index.closing, cfg)
+    mixed = data.model_copy(deep=True)
+    big = max(mixed.expenses, key=lambda t: t.amount)
+    big.posting_class = "자산"
+    big.amount = max(big.amount, risk.materiality.performance)
+    for t in mixed.expenses:
+        if t is not big:
+            t.posting_class = "비용"
+    mixed_index = LedgerIndex(mixed, build_context(mixed, index.closing))
+    signals, diagnostics = expense_signals(mixed, mixed_index, risk, cfg)
+    pc4 = [s for s in signals if s.code == "PC-4"]
+    assert [s.txn_ids for s in pc4] == [[big.txn_id]]
+    expense_only = {"PO-1", "PO-2", "PO-3", "PC-1", "PP-1", "PX-1"}
+    assert not any(big.txn_id in s.txn_ids for s in signals if s.code in expense_only)
+    assert any(d.get("code") == "PC-4" and d.get("non_pl_rows") == 1 for d in diagnostics)
+
+
+def test_missing_posting_class_means_expense(data, index, cfg):
+    from atech_review.cycle_screening.procedures import is_expense
+
+    assert all(is_expense(t, cfg) for t in data.expenses)  # 원본은 분류 열이 없다
+
+
+def _monthly_vendor(data, months, amount=10_000_000):
+    """임의 거래처의 월 1회 정기 비용을 months(1~12)에 만든다."""
+    base = data.expenses[0]
+    year = base.date.year
+    return [base.model_copy(update={"txn_id": f"SYN-{m:02d}", "counterparty_code": "SYN",
+                                    "counterparty_name": "정기거래처",
+                                    "date": base.date.replace(year=year, month=m, day=10), "amount": amount,
+                                    "account_name": "지급수수료", "memo": f"{m}월 정기 지급", "posting_class": None})
+            for m in months]
+
+
+def test_regular_cost_stopping_before_closing_is_completeness_risk(data, index, cfg):
+    from atech_review.cycle_screening.procedures import expense_signals
+
+    risk = assess_risk(data, index.closing, cfg)
+    for months, expect in ((range(1, 12), True), (range(1, 13), False)):
+        d = data.model_copy(deep=True)
+        d.expenses = d.expenses + _monthly_vendor(data, months)
+        signals, _ = expense_signals(d, LedgerIndex(d, build_context(d, index.closing)), risk, cfg)
+        hit = [s for s in signals if s.code == "PO-5" and s.counterparty_code == "SYN"]
+        assert bool(hit) is expect
+        if hit:
+            assert hit[0].assertion == "completeness" and "1개월분" in hit[0].fact
+
+
+def test_expense_quantity_times_price_mismatch(data, index, cfg):
+    from atech_review.cycle_screening.procedures import expense_signals
+
+    risk = assess_risk(data, index.closing, cfg)
+    d = data.model_copy(deep=True)
+    t = d.expenses[0]
+    t.quantity, t.unit_price = 3, t.amount // 3 + 1000
+    signals, _ = expense_signals(d, LedgerIndex(d, build_context(d, index.closing)), risk, cfg)
+    assert [s.txn_ids for s in signals if s.code == "PA-1"] == [[t.txn_id]]
+
+
+def test_every_key_item_reaches_a_case(data, result_no_llm):
+    """안전망: 수행중요성 이상 전표는 어떤 유형이든 최소 한 Case에 들어간다."""
+    result, _, _ = result_no_llm
+    risk = RiskAssessment.model_validate(result.diagnostics["risk"])
+    in_cases = {t for c in result.cases for t in c.txn_ids}
+    key = {t.txn_id for t in data.sales + data.expenses if t.amount >= risk.materiality.performance}
+    assert key <= in_cases
+
+
+def test_key_item_net_covers_llm_excluded_key_items(data, index, cfg):
+    from atech_review.cycle_screening.models import UnitDecision
+    from atech_review.cycle_screening.route import key_item_net
+
+    risk = assess_risk(data, index.closing, cfg)
+    big = [t for t in data.sales + data.expenses if t.amount >= risk.materiality.performance]
+    assert big
+    signals = [_signal("RA-3", "llm", big[0])]
+    units = build_units(signals, index)
+    excluded = {uid: UnitDecision(unit_id=uid, outcome="exclude", decided_by="AI", reason="정상") for uid in units}
+    units2, decisions2 = key_item_net(units, excluded, index, risk, cfg)
+    covered = {t for uid, d in decisions2.items() if d.outcome == "include" for t in units2[uid].txn_ids}
+    assert {t.txn_id for t in big} <= covered
+    assert all(s.code == "XK-1" for uid in set(units2) - set(units) for s in units2[uid].signals)
+
+
+def test_coverage_table_lists_every_reason_and_assertion(cfg, result_no_llm):
+    cov = cfg["coverage"]
+    for code, r in cfg["reasons"].items():
+        if r["cycle"] in cov:  # XK-1(any)은 모든 주장에 걸친 안전망
+            assert code in cov[r["cycle"]][r["assertion"]]["procedures"], code
+    for cycle, assertions in cfg["assertions"].items():
+        assert set(assertions) - {"key_item", "sample"} <= set(cov[cycle]), cycle
+    for cycle, assertions in cov.items():
+        for name, spec in assertions.items():
+            assert spec["procedures"] or spec.get("note"), (cycle, name)  # 빈 주장은 이유를 적는다
+    result, _, _ = result_no_llm
+    rows = result.diagnostics["coverage"]
+    assert {r["status"] for r in rows} <= {"covered", "partial", "not_run", "out_of_ledger"}
+    assert len(rows) == sum(len(a) for a in cov.values())
 
 
 def test_cutoff_crossing_requires_shipment_after_closing(data, index, cfg):
@@ -270,6 +434,43 @@ def test_cases_keep_stage3_contract(result_no_llm, cfg):
         assert c.reasons and c.cycle and c.assertions and c.docs_to_check and c.hypothesis
         assert c.total_amount == sum(t.amount for t in c.transactions)
     assert len({c.case_id for c in result.cases}) == len(result.cases)
+    parties = [(c.ledger, c.counterparty_code, c.cycle) for c in result.cases]
+    assert len(set(parties)) == len(parties)  # 같은 원장·거래처·순환은 Case 하나
+
+
+def test_merged_case_prefers_cutoff_perspective(result_no_llm):
+    """증빙 단계의 기간귀속 검사는 관점 이름(연말·해외)으로 켜지므로, 기간귀속 주장이 있으면 그 관점이 대표다."""
+    result, _, _ = result_no_llm
+    for c in result.cases:
+        if c.cycle == "revenue_collection" and "cutoff" in c.assertions:
+            assert c.perspective in ("연말 고액매출", "신규 해외거래")
+
+
+def test_every_case_gets_a_review_depth(result_no_llm, cfg):
+    """범위 사유만 걸린 Case는 확인 목록, 이상 사유가 있고 금액이 크거나 주장이 겹치면 정밀 검토."""
+    result, _, _ = result_no_llm
+    risk = RiskAssessment.model_validate(result.diagnostics["risk"])
+    scope = set(cfg["review_depth"]["scope_reasons"])
+    assert {c.review_depth for c in result.cases} <= {"full", "check"}
+    for c in result.cases:
+        anomaly = {r.code for r in c.reasons} - scope
+        assert c.depth_reason
+        if c.judgment_failed:
+            assert c.review_depth == "full"
+        elif not anomaly:
+            assert c.review_depth == "check"
+        elif (sum(t.amount for t in c.transactions
+                  if t.txn_id in {x for r in c.reasons if r.code not in scope for x in r.txn_ids})
+              >= risk.materiality.performance
+              or len({r.assertion for r in c.reasons if r.code not in scope})
+              >= cfg["review_depth"]["full_min_assertions"]):
+            assert c.review_depth == "full"
+        else:
+            assert c.review_depth == "check"
+    depths = [c.review_depth for c in result.cases]
+    assert depths == sorted(depths, key=lambda d: d != "full")  # 정밀 검토가 앞
+    st = result.stats
+    assert st["cases_full_review"] + st["cases_check_list"] == st["cases"]
 
 
 def test_stage12_graph_stops_on_normalization_error(tmp_path, settings):

@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-import math
+import re
 import statistics
 from collections import Counter, defaultdict
 from datetime import date, timedelta
@@ -25,8 +25,13 @@ def _won(v: float) -> str:
     return f"{int(v):,}원"
 
 
+# 법인 형태 표기. 영문은 단어 단위로만 지운다 (Princeton의 "inc"를 지우지 않도록)
+LEGAL_FORMS = re.compile(r"주식회사|유한회사|\(주\)|㈜|\(유\)|\b(?:co|ltd|inc|corp|gmbh|pte|llc|plc|ag|sa)\b\.?", re.I)
+
+
 def _norm_name(text: str) -> str:
-    return "".join(ch for ch in text.lower() if ch.isalnum())
+    """거래처 이름 비교용: 법인 형태 표기·공백·기호를 지운다 (㈜가온 = 가온 주식회사 = 가온(주))."""
+    return "".join(ch for ch in LEGAL_FORMS.sub(" ", text).lower() if ch.isalnum())
 
 
 class _Collector:
@@ -51,6 +56,29 @@ class _Collector:
 
     def diagnose(self, code: str, **values: Any) -> None:
         self.diagnostics.append({"type": "diagnostic", "code": code, "name": self.reasons[code]["name"], **values})
+
+
+def is_expense(t: Transaction, cfg: dict[str, Any]) -> bool:
+    """전기 분류가 없거나 손익 비용 값이면 비용 절차 대상."""
+    if t.posting_class is None:
+        return True
+    allowed = {c.casefold().replace(" ", "") for c in cfg["posting"]["expense_classes"]}
+    return t.posting_class.casefold().replace(" ", "") in allowed
+
+
+def _same_entity_codes(out: _Collector, code_name: dict[str, str], txns_by_code: dict[str, list[Transaction]],
+                       reason: str) -> None:
+    """이름(법인 표기 제외)이 같은데 거래처 코드가 다른 경우: 거래처 마스터 중복 또는 거래 분산 가능성 (상향)."""
+    groups: dict[str, list[str]] = defaultdict(list)
+    for code, name in code_name.items():
+        key = _norm_name(name)
+        if key:
+            groups[key].append(code)
+    for codes in groups.values():
+        if len(codes) > 1:
+            for code in codes:
+                others = ", ".join(c for c in sorted(codes) if c != code)
+                out.add(reason, code, txns_by_code[code], f"같은 이름의 다른 거래처 코드({others})")
 
 
 def _has(txns: list[Transaction], field: str) -> bool:
@@ -89,9 +117,11 @@ def revenue_signals(data: NormalizedData, index: LedgerIndex, risk: RiskAssessme
     memo_count = Counter(t.memo for t in sales if t.memo)
     item_count = Counter(t.item_name for t in sales if t.item_name)
 
-    # RT-1 매출 집중 상위
-    ranked = sorted(profiles.values(), key=lambda p: -p.total_amount)
-    top = {p.counterparty_code for p in ranked[:max(1, math.ceil(len(ranked) * R["RT-1"]["top_ratio"]))]}
+    # RT-1 주요 고객 (총매출 대비 비중)
+    top = {p.counterparty_code for p in profiles.values() if p.share_of_ledger >= R["RT-1"]["min_share"]}
+    key_item = (risk.materiality.performance if R["RC-1"].get("key_item_at", "performance") == "performance"
+                else risk.materiality.trivial)
+    below_key: list[Transaction] = []
     # RT-3 단가 변동계수 (거래처별)
     variation = {code: index.variation("AR", code) for code in by_party}
     priced = {code: v[1] for code, v in variation.items() if v and v[0] == "단가 변동계수"}
@@ -99,10 +129,29 @@ def revenue_signals(data: NormalizedData, index: LedgerIndex, risk: RiskAssessme
 
     for code, txns in by_party.items():
         p = profiles[code]
-        # RC-1 결산 직전 기록
-        hit = [t for t in txns if start <= t.date <= closing]
-        out.add("RC-1", code, hit, f"결산 전 {window}일({start}~{closing}) 기록 "
-                + ", ".join(f"{t.txn_id} {t.date} {_won(t.amount)}" for t in hit))
+        # RC-1 결산 직전 개별 중요 항목. 거래처별 합계로 본다 (기준 바로 아래로 나눈 거래도 잡는다)
+        window_txns = [t for t in txns if start <= t.date <= closing]
+        window_sum = sum(abs(t.amount) for t in window_txns)  # 음수(취소)로 합계를 줄여도 규모는 그대로
+        hit = window_txns if window_sum >= key_item else []
+        if not hit:
+            below_key += window_txns
+        listed = ", ".join(f"{t.txn_id} {t.date} {_won(t.amount)}" for t in hit)
+        out.add("RC-1", code, hit, f"결산 전 {window}일({start}~{closing}) 거래처 합계 {_won(window_sum)} "
+                f"≥ 개별 중요 항목 기준 {_won(key_item)}: {listed}")
+        # RX-5 매출 차감·취소(음수) 전표: 명백히 사소한 금액 이상이면 포함 (가공 매출 취소, 반품 선반영 등)
+        neg = [t for t in txns if t.amount < 0 and -t.amount >= risk.materiality.trivial]
+        out.add("RX-5", code, neg, ", ".join(f"{t.txn_id} {t.date} {_won(t.amount)}" for t in neg)
+                + " (매출 차감·취소 전표)")
+        # RA-5 중복 청구 의심: 같은 고객·품목·금액·적요가 가까운 날짜에 반복
+        dup: set[str] = set()
+        for i, a in enumerate(txns):
+            for b in txns[i + 1:]:
+                if (a.amount == b.amount and a.item_name == b.item_name and a.memo == b.memo
+                        and abs((b.date - a.date).days) <= R["RA-5"]["window_days"]):
+                    dup |= {a.txn_id, b.txn_id}
+        ra5 = [t for t in txns if t.txn_id in dup]
+        out.add("RA-5", code, ra5, "같은 품목·금액·적요가 가까운 날짜에 반복: "
+                + ", ".join(f"{t.txn_id} {t.date} {_won(t.amount)}" for t in ra5))
         if has_ship:
             # RC-2 결산일 이전 인식 · 결산일 이후 출고 (기간 경계를 넘는 인식)
             hit = [t for t in txns if t.ship_date and t.date <= closing < t.ship_date]
@@ -128,8 +177,8 @@ def revenue_signals(data: NormalizedData, index: LedgerIndex, risk: RiskAssessme
             out.add("RO-3", code, txns, f"해외 거래처({p.country}) 신규·이력 없음")
         # RT-1 매출 집중, RT-2 정기 거래, RT-3 고정 단가
         if code in top:
-            out.add("RT-1", code, txns, f"연간 매출 {_won(p.total_amount)} (원장의 {p.share_of_ledger:.1%}, "
-                                        f"{p.amount_rank}위 · 상위 {R['RT-1']['top_ratio']:.0%})")
+            out.add("RT-1", code, txns, f"연간 매출 {_won(p.total_amount)} (총매출의 {p.share_of_ledger:.1%}, "
+                                        f"기준 {R['RT-1']['min_share']:.0%} 이상)")
         span = _months_between(p.first_date, p.last_date)
         coverage = len(p.active_months) / span
         if len(p.active_months) >= R["RT-2"]["min_months"] and coverage >= R["RT-2"]["min_coverage"]:
@@ -177,9 +226,20 @@ def revenue_signals(data: NormalizedData, index: LedgerIndex, risk: RiskAssessme
                 if (t.memo and memo_count[t.memo] == 1) or (t.item_name and item_count[t.item_name] == 1)]
         out.add("RX-3", code, rare, ", ".join(f"{t.txn_id} '{t.memo or t.item_name}'" for t in rare)
                 + " (원장에 한 번만 나옴)")
-        # XC-4 매출·매입 양쪽 거래처
-        if _norm_name(p.counterparty_name) in expense_names:
+        # XC-4 매출·매입 양쪽 거래처 (법인 형태 표기를 지운 이름이 같음), XC-6 이름이 서로를 포함 (관계사 가능성)
+        name = _norm_name(p.counterparty_name)
+        if name and name in expense_names:
             out.add("XC-4", code, txns, "같은 거래처가 비용원장에도 있음 (상계·순환거래 가능성)")
+        else:
+            similar = sorted(e for e in expense_names
+                             if min(len(e), len(name)) >= R["XC-6"]["min_name_length"] and (e in name or name in e))
+            if similar:
+                out.add("XC-6", code, txns,
+                        f"비용원장 거래처 이름과 비슷함({', '.join(similar)}) — 관계사 여부 확인 필요")
+    _same_entity_codes(out, {c: p.counterparty_name for c, p in profiles.items()}, by_party, "RX-6")
+    if below_key:
+        out.diagnose("RC-1", below_key_item=len(below_key), amount=sum(t.amount for t in below_key),
+                     key_item=key_item, note="개별 중요 항목 미만 결산 직전 매출 (이상이 있으면 RC-2·RC-3이 잡음)")
     return out.signals, out.diagnostics
 
 
@@ -189,22 +249,50 @@ def expense_signals(data: NormalizedData, index: LedgerIndex, risk: RiskAssessme
     R = cfg["reasons"]
     out = _Collector(R, "AP")
     closing = index.closing
-    expenses = data.expenses
+    expenses = [t for t in data.expenses if is_expense(t, cfg)]
+    non_pl = [t for t in data.expenses if not is_expense(t, cfg)]
     by_party = index.by_party["AP"]
     profiles = index.profiles["AP"]
     if not expenses:
         return [], [{"type": "procedure_unavailable", "code": "AP", "name": "비용원장", "missing": "거래 없음"}]
     has_account = _has(expenses, "account_name")
     if not has_account:
-        for code in ("PO-2", "PO-3", "PC-1", "PP-1", "PT-1", "PT-2"):
+        for code in ("PO-2", "PO-3", "PO-5", "PA-1", "PC-1", "PP-1", "PT-1", "PT-2"):
             out.unavailable(code, "계정과목")
+    elif not (_has(expenses, "quantity") and _has(expenses, "unit_price")):
+        out.unavailable("PA-1", "수량·단가")
     natures = cfg["account_natures"]
     mat = risk.materiality
     q_start = closing - timedelta(days=R["PO-4"]["window_days"] - 1)
     memo_count = Counter(t.memo for t in expenses if t.memo)
 
-    for code, txns in by_party.items():
+    # PC-4 비손익 전기(자산·부채) 개별 중요 항목
+    key_item = mat.performance if R["PC-4"].get("key_item_at", "performance") == "performance" else mat.trivial
+    non_pl_by_party: dict[str, list[Transaction]] = defaultdict(list)
+    for t in non_pl:
+        non_pl_by_party[t.counterparty_code].append(t)
+    for code, items in non_pl_by_party.items():
+        big = [t for t in items if t.amount >= key_item]
+        out.add("PC-4", code, big, ", ".join(f"{t.txn_id} {t.account_name or '-'}({t.posting_class}) {_won(t.amount)}"
+                                             for t in big) + f" — 비용원장의 비손익 전기, 기준 {_won(key_item)} 이상")
+    small = [t for t in non_pl if t.amount < key_item]
+    if non_pl:
+        out.diagnose("PC-4", non_pl_rows=len(non_pl), amount=sum(t.amount for t in non_pl),
+                     below_key_item=len(small), classes=sorted({t.posting_class or "-" for t in non_pl}),
+                     note="비손익 전기는 비용 절차(PO·PC-1·PP·PT)에서 제외")
+
+    for code, all_txns in by_party.items():
         p = profiles[code]
+        # PO-4 결산 분기 신규 거래처 (전기 분류와 무관하게 거래처 단위)
+        if p.first_date >= q_start:
+            out.add("PO-4", code, all_txns, f"첫 거래 {p.first_date} (결산 분기 시작 {q_start} 이후)")
+        # PX-2 비용 차감·환입(음수) 전표
+        neg = [t for t in all_txns if t.amount < 0 and -t.amount >= mat.trivial]
+        out.add("PX-2", code, neg, ", ".join(f"{t.txn_id} {t.date} {_won(t.amount)}" for t in neg)
+                + " (비용 차감·환입 전표)")
+        txns = [t for t in all_txns if is_expense(t, cfg)]
+        if not txns:
+            continue
         # PO-1 중복 의심
         dup: set[str] = set()
         for i, a in enumerate(txns):
@@ -214,9 +302,6 @@ def expense_signals(data: NormalizedData, index: LedgerIndex, risk: RiskAssessme
         hit = [t for t in txns if t.txn_id in dup]
         out.add("PO-1", code, hit, "같은 금액이 가까운 날짜에 반복: "
                 + ", ".join(f"{t.txn_id} {t.date} {_won(t.amount)}" for t in hit))
-        # PO-4 결산 분기 신규 거래처
-        if p.first_date >= q_start:
-            out.add("PO-4", code, txns, f"첫 거래 {p.first_date} (결산 분기 시작 {q_start} 이후)")
         # PX-1 적요 없음·희소 문구
         rare = [t for t in txns if not t.memo or memo_count[t.memo] == 1]
         out.add("PX-1", code, rare, ", ".join(f"{t.txn_id} 적요 '{t.memo or '-'}'" for t in rare))
@@ -249,6 +334,26 @@ def expense_signals(data: NormalizedData, index: LedgerIndex, risk: RiskAssessme
                             f"{account}에서 {R['PO-2']['window_days']}일 안에 {len(hit)}건이 유사 금액"
                             f"(변동계수 {cv([t.amount for t in hit])}): "
                             + ", ".join(f"{t.date} {_won(t.amount)}" for t in hit))
+            # PO-5 정기 비용이 결산월 전에 끊김 (미기록부채 탐색, 월 합계 기준)
+            r5 = R["PO-5"]
+            totals: dict[tuple[int, int], int] = defaultdict(int)
+            for t in items:
+                totals[(t.date.year, t.date.month)] += t.amount
+            last = max(totals)
+            if (len(totals) >= r5["min_months"] and len(totals) / span >= r5["min_coverage"]
+                    and (cv(list(totals.values())) or 0) <= r5["max_cv"]
+                    and last[0] == closing.year and last[1] < closing.month):
+                missing = closing.month - last[1]
+                monthly = sum(totals.values()) // len(totals)
+                out.add("PO-5", code, items,
+                        f"{account} {len(totals)}개월 정기 지급(월 평균 {_won(monthly)})이 "
+                        f"{last[0]}-{last[1]:02d} 이후 없음 "
+                        f"— 결산월까지 {missing}개월분(약 {_won(monthly * missing)}) 미기록 가능성")
+            # PA-1 수량 × 단가와 거래금액 불일치
+            pa1 = [t for t in items if t.quantity is not None and t.unit_price is not None
+                   and abs(t.quantity * t.unit_price - t.amount) > R["PA-1"]["tolerance_won"]]
+            out.add("PA-1", code, pa1, ", ".join(f"{t.txn_id} 수량 {t.quantity:,} × 단가 {t.unit_price:,} ≠ "
+                                                 f"금액 {t.amount:,}" for t in pa1))
             # PC-1 자본적 지출 가능 계정의 고액 비용 (건별 금액이 수행중요성 이상)
             nature = natures.get(account or "")
             if nature and nature.get("capex_risk"):
@@ -256,6 +361,7 @@ def expense_signals(data: NormalizedData, index: LedgerIndex, risk: RiskAssessme
                 out.add("PC-1", code, big, f"{account} 건별 {', '.join(_won(t.amount) for t in big)} "
                                            f"(수행중요성 {_won(mat.performance)} 이상)")
 
+    _same_entity_codes(out, {c: p.counterparty_name for c, p in profiles.items()}, by_party, "PX-3")
     if has_account:
         # PP-1 결산월 비용 집중 (계정별)
         by_account: dict[str | None, list[Transaction]] = defaultdict(list)

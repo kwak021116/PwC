@@ -8,6 +8,7 @@ from typing import Any
 
 from ..schema import NormalizedData
 from .models import Materiality, RiskAssessment
+from .procedures import is_expense
 
 
 def _years(data: NormalizedData) -> tuple[str | None, str | None]:
@@ -99,7 +100,7 @@ def assess_risk(data: NormalizedData, closing: date, cfg: dict[str, Any]) -> Ris
     # 비용 계정 증가율 (재무요약에 있는 계정만)
     natures = cfg["account_natures"]
     growth_by_account = {}
-    for account in sorted({t.account_name for t in data.expenses if t.account_name}):
+    for account in sorted({t.account_name for t in data.expenses if t.account_name and is_expense(t, cfg)}):
         values = data.financials.items.get(account)
         growth = _growth(values, prev, cur) if values else None
         if growth is not None:

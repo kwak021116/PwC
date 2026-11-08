@@ -221,6 +221,9 @@ def load_ledger(
             rec.update(
                 account_code=_to_str(raw.get("account_code")),
                 account_name=_to_str(raw.get("account_name")),
+                posting_class=_to_str(raw.get("posting_class")),
+                quantity=_to_int(raw.get("quantity")),
+                unit_price=_to_int(raw.get("unit_price")),
             )
         txns.append(Transaction(**rec))
 

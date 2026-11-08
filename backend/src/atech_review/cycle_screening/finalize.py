@@ -1,7 +1,8 @@
 """finalize 노드 (Code) — 판정 결과를 기존 ScreeningResult/Case 형식으로 조립한다.
 
-Stage 3~6과 프론트가 그대로 동작하도록 perspective·case_id(SCR-<관점코드>-<거래처코드>)를
-순환 × 주장에서 매핑하고, 같은 전표 집합은 기존 규칙(merge_identical_transaction_cases)으로 합친다.
+같은 원장·거래처·순환은 Case 하나로 묶는다 (뒤 단계가 확인할 계약서·출고 증빙이 겹치므로).
+Stage 3~6과 프론트가 그대로 동작하도록 perspective·case_id(SCR-<관점코드>-<거래처코드>)는
+묶인 주장들 중 대표 관점으로 정한다.
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ from ..schema import (
     NotSelected,
     ScreeningResult,
 )
-from ..screening import merge_identical_transaction_cases
+from .coverage import coverage_report
 from .models import LLMCall, RiskAssessment, Unit, UnitDecision
 from .route import PRIORITY_RANK, best
 
@@ -33,6 +34,34 @@ def perspective_of(unit: Unit, index: LedgerIndex) -> str:
     if unit.assertion == "occurrence" and index.profiles["AR"][unit.counterparty_code].is_foreign:
         return "신규 해외거래"
     return "연말 고액매출"
+
+
+# 한 Case에 관점이 여럿이면 앞의 것이 대표. 증빙 단계의 기간귀속 검사가 관점 이름(연말·해외)으로
+# 켜지므로 기간귀속·발생 관점을 계약조건·정확성 관점보다 앞에 둔다.
+PERSPECTIVE_ORDER = ("신규 해외거래", "연말 고액매출", "주요 고객 거래", "반복적인 유사비용")
+
+
+def review_depth(case: Case, risk: RiskAssessment, cfg: dict[str, Any]) -> tuple[str, str]:
+    """정밀 검토(full) / 확인 목록(check). 이상 사유가 있고 금액이 크거나 위험(주장)이 겹치면 full."""
+    rd = cfg["review_depth"]
+    if case.judgment_failed:
+        return "full", "LLM 판정이 검산을 통과하지 못함"
+    anomaly = sorted({r.code for r in case.reasons} - set(rd["scope_reasons"]))
+    if not anomaly:
+        return "check", "범위 사유만 걸림 (" + ", ".join(dict.fromkeys(r.code for r in case.reasons)) + ")"
+    # 금액·주장 수는 이상 사유가 걸린 전표와 주장만 센다 (범위 사유·표본으로 붙은 전표가 정밀 검토로 끌어올리지 않게)
+    scope = set(rd["scope_reasons"])
+    amounts = {t.txn_id: t.amount for t in case.transactions}
+    anomaly_txns = {t for r in case.reasons if r.code not in scope for t in r.txn_ids}
+    amount = sum(amounts.get(t, 0) for t in anomaly_txns)
+    assertions = {r.assertion for r in case.reasons if r.code not in scope}
+    threshold = risk.materiality.performance if rd["full_at"] == "performance" else risk.materiality.trivial
+    if amount >= threshold:
+        return "full", f"이상 사유({', '.join(anomaly)}) · 해당 전표 금액 {amount:,}원 ≥ {threshold:,}원"
+    if len(assertions) >= rd["full_min_assertions"]:
+        return "full", f"이상 사유({', '.join(anomaly)}) · 주장 {len(assertions)}개가 겹침"
+    return "check", (f"이상 사유({', '.join(anomaly)}) · 해당 전표 금액 {amount:,}원 < {threshold:,}원 · "
+                     f"주장 {len(assertions)}개")
 
 
 def _case_txn(index: LedgerIndex, txn_id: str) -> CaseTransaction:
@@ -67,11 +96,11 @@ def finalize(data: NormalizedData, index: LedgerIndex, risk: RiskAssessment, uni
              cfg: dict[str, Any], closing: date) -> tuple[ScreeningResult, dict[str, Any]]:
     hyp = cfg["hypotheses"]
     included = {uid: d for uid, d in decisions.items() if d.outcome == "include"}
-    # 같은 원장·거래처·관점의 포함 단위를 Case 하나로
+    # 같은 원장·거래처·순환의 포함 단위를 Case 하나로
     groups: dict[tuple[str, str, str], list[str]] = defaultdict(list)
     for uid in included:
         u = units[uid]
-        groups[(u.ledger, u.counterparty_code, perspective_of(u, index))].append(uid)
+        groups[(u.ledger, u.counterparty_code, u.cycle)].append(uid)
     # 상향 신호(raise)는 같은 거래처 Case의 우선순위만 올린다
     raise_by_party: dict[tuple[str, str], list] = defaultdict(list)
     for u in units.values():
@@ -80,8 +109,10 @@ def finalize(data: NormalizedData, index: LedgerIndex, risk: RiskAssessment, uni
                 raise_by_party[(u.ledger, u.counterparty_code)].append(s)
 
     cases: list[Case] = []
-    for (ledger, code, perspective), uids in groups.items():
+    for (ledger, code, cycle), uids in groups.items():
         members = [units[uid] for uid in uids]
+        perspectives = sorted({perspective_of(u, index) for u in members}, key=PERSPECTIVE_ORDER.index)
+        perspective = perspectives[0]
         txn_ids = sorted({t for u in members for t in u.txn_ids}, key=lambda t: (index.by_id[t].date, t))
         txns = [_case_txn(index, t) for t in txn_ids]
         signals = [s for u in members for s in u.signals]
@@ -90,7 +121,6 @@ def finalize(data: NormalizedData, index: LedgerIndex, risk: RiskAssessment, uni
         priority = best([d.priority for d in member_decisions]
                         + [s.priority for s in extra if s.priority != "Low"])
         assertions = list(dict.fromkeys(u.assertion for u in members))
-        cycle = members[0].cycle
         reasons = [s.reason() for s in signals + extra]
         findings = [_finding(s, cfg, u) for u in members for s in u.signals]
         findings += [_finding(s, cfg, members[0]) for s in extra]
@@ -109,7 +139,8 @@ def finalize(data: NormalizedData, index: LedgerIndex, risk: RiskAssessment, uni
             period_to=txns[-1].date,
             decided_by="Code" if any(d.decided_by == "Code" for d in member_decisions) else "AI",
             facts={s.code: s.fact for s in signals + extra},
-            selection_reason=" / ".join(dict.fromkeys(d.reason for d in member_decisions)),
+            selection_reason=(f"관점 {' / '.join(perspectives)} · " if len(perspectives) > 1 else "")
+            + " / ".join(dict.fromkeys(d.reason for d in member_decisions)),
             docs_to_check=list(dict.fromkeys(
                 doc for u in members
                 for doc in cfg["assertions"].get(u.cycle, {}).get(u.assertion, {}).get("docs", []))),
@@ -121,23 +152,11 @@ def finalize(data: NormalizedData, index: LedgerIndex, risk: RiskAssessment, uni
             reasons=reasons,
             hypothesis=" ".join(hyp.get(cycle, {}).get(a, "") for a in assertions).strip() or None,
         ))
-    # 같은 전표 집합을 여러 관점이 잡으면 기존 규칙으로 합치고, 순환 Screening 필드도 합친다
-    same_set: dict[tuple[str, str, tuple[str, ...]], list[Case]] = defaultdict(list)
-    for c in cases:
-        same_set[(c.ledger, c.counterparty_code, tuple(sorted(c.txn_ids)))].append(c)
-    merged = []
-    for c in merge_identical_transaction_cases(cases):
-        group = same_set[(c.ledger, c.counterparty_code, tuple(sorted(c.txn_ids)))]
-        if len(group) > 1:
-            assertions = list(dict.fromkeys(a for g in group for a in g.assertions))
-            c = c.model_copy(update={
-                "assertions": assertions,
-                "reasons": list({(r.code, tuple(r.txn_ids)): r for g in group for r in g.reasons}.values()),
-                "hypothesis": " ".join(hyp.get(c.cycle or "", {}).get(a, "") for a in assertions).strip() or None,
-            })
-        merged.append(c)
-    cases = merged
-    cases.sort(key=lambda c: (PRIORITY_RANK[c.review_priority], -c.total_amount, c.case_id))
+    for i, c in enumerate(cases):
+        depth, why = review_depth(c, risk, cfg)
+        cases[i] = c.model_copy(update={"review_depth": depth, "depth_reason": why})
+    cases.sort(key=lambda c: (c.review_depth != "full", PRIORITY_RANK[c.review_priority], -c.total_amount,
+                              c.case_id))
 
     not_selected = []
     for uid, d in decisions.items():
@@ -165,6 +184,9 @@ def finalize(data: NormalizedData, index: LedgerIndex, risk: RiskAssessment, uni
         "cases": len(cases),
         "counterparties_with_cases": len({(c.ledger, c.counterparty_code) for c in cases}),
         "judgment_failed": sum(c.judgment_failed for c in cases),
+        "cases_full_review": sum(c.review_depth == "full" for c in cases),
+        "cases_check_list": sum(c.review_depth == "check" for c in cases),
+        "cases_safety_net": sum(any(r.code == "XK-1" for r in c.reasons) for c in cases),
         "linked_transactions": len({t for c in cases for t in c.txn_ids}),
         "llm_calls": len(calls),
         "llm_input_tokens": usage["prompt_tokens"],
@@ -172,7 +194,8 @@ def finalize(data: NormalizedData, index: LedgerIndex, risk: RiskAssessment, uni
     }
     result = ScreeningResult(
         closing_date=closing,
-        diagnostics={"engine": "cycle", "risk": risk.model_dump(mode="json"), "signals": diagnostics},
+        diagnostics={"engine": "cycle", "risk": risk.model_dump(mode="json"), "signals": diagnostics,
+                     "coverage": coverage_report(cfg, diagnostics)},
         cases=cases, not_selected=not_selected, stats=stats)
     trace = {
         "units": {uid: u.model_dump(mode="json") for uid, u in units.items()},

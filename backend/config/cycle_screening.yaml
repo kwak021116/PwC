@@ -9,7 +9,7 @@ materiality:
   operating_income_ratio: 0.05     # 이익 기준 전체 중요성 (이익이 0 이하면 매출 기준으로 전환)
   revenue_ratio: 0.005             # 매출 기준 전체 중요성
   performance_ratio: 0.75          # 수행중요성 = 전체 중요성 × 비율
-  trivial_ratio: 0.05              # 명백히 사소한 금액 = 전체 중요성 × 비율
+  trivial_ratio: 0.075             # 명백히 사소한 금액 = 전체 중요성 × 비율 (5%→7.5%, 설계 문서 13.2)
 
 # ── 순환 수준 위험평가 ─────────────────────────────────────────────────
 risk:
@@ -26,10 +26,16 @@ assertions:
     occurrence: {include_at: performance, docs: [계약서, 거래처 등록·신용 검토 자료, 출고·선적 증빙]}
     terms:      {include_at: performance, docs: [연간 공급계약서(장려금·할인·단가 조건), 정산 내역]}
     accuracy:   {include_at: performance, docs: [단가 결정 근거, 견적서·주문서]}
+    key_item:   {include_at: performance, docs: [계약서·주문서, 출고·인수 증빙, 결산 후 입금 내역]}
+    sample:     {include_at: trivial, docs: [계약서·주문서, 출고·인수 증빙, 결산 후 입금 내역]}
   acquisition_payment:
     occurrence:     {include_at: trivial, docs: [계약서·발주서, 작업·용역 완료 확인서, 청구서·지급 내역]}
     classification: {include_at: performance, docs: [계약서의 작업 범위, 작업완료보고서(성능 유지/개량 여부)]}
     cutoff:         {include_at: performance, docs: [용역 제공 기간 증빙, 결산 후 청구서]}
+    completeness:   {include_at: trivial, docs: [계약서(계약기간·월 지급액), 결산 후 청구·지급 내역, 미지급비용 명세]}
+    accuracy:       {include_at: performance, docs: [발주서·청구서(수량·단가), 검수 내역]}
+    key_item:       {include_at: performance, docs: [계약서·발주서, 청구서·지급 증빙, 용역·납품 완료 확인]}
+    sample:         {include_at: trivial, docs: [계약서·발주서, 청구서·지급 증빙, 용역·납품 완료 확인]}
 
 hypotheses:
   revenue_collection:
@@ -37,18 +43,68 @@ hypotheses:
     occurrence: 비교할 거래 이력이 없는 거래처의 매출이 실제로 발생했는지 계약·출고 증빙으로 확인이 필요하다.
     terms: 연간·정기 거래 관계에서 장려금·할인 등 계약조건이 회계처리에 반영됐는지 확인이 필요하다.
     accuracy: 평소와 다른 단가·수량·금액이 계약 조건으로 설명되는지 확인이 필요하다.
+    key_item: 개별 금액이 수행중요성 이상이므로 거래의 발생·금액·기간귀속을 계약과 이행 증빙으로 확인이 필요하다.
+    sample: 표본으로 뽑힌 거래의 발생·금액·기간귀속을 계약과 이행 증빙으로 확인한다 (오류가 나오면 모집단으로 추정).
   acquisition_payment:
     occurrence: 반복·중복된 비용이 서로 다른 실제 용역·작업에 대한 것인지 계약과 완료 증빙으로 확인이 필요하다.
     classification: 비용의 성격(수익적 지출/자본적 지출)과 계정 분류가 작업 내용과 맞는지 확인이 필요하다.
-    cutoff: 결산월에 집중된 비용이 당기 귀속 용역인지 확인이 필요하다.
+    cutoff: 결산월에 집중되거나 기간이 있는 비용이 당기 귀속분인지(선급·미지급 여부) 확인이 필요하다.
+    completeness: 정기적으로 발생하던 비용이 결산 전에 끊긴 이유(계약 종료인지 미기록인지)와 결산월분 미지급비용 누락 여부를 확인이 필요하다.
+    accuracy: 수량 × 단가와 거래금액이 다른 이유가 계약·청구 조건으로 설명되는지 확인이 필요하다.
+    key_item: 개별 금액이 수행중요성 이상이므로 거래의 발생·금액·기간귀속을 계약과 이행 증빙으로 확인이 필요하다.
+    sample: 표본으로 뽑힌 거래의 발생·금액·기간귀속을 계약과 이행 증빙으로 확인한다 (오류가 나오면 모집단으로 추정).
+
+# ── 비용원장 전기 분류 ─────────────────────────────────────────────────
+# 비용원장에 자산·부채 전기(개발비·상품·리스부채 상환 등)가 섞일 수 있다. 아래 값(또는 분류 열 없음)만 손익 비용으로
+# 보고 비용 절차(PO·PC-1·PP·PT)를 돌린다. 나머지 행은 PC-4로 따로 본다.
+posting:
+  expense_classes: [비용, 손익, 비용처리, Expense, P&L, PL]
+
+# ── 주장 커버리지 (설계 문서 6.10) ──────────────────────────────────────
+# 순환 × 주장마다 원장 전체를 덮는 절차. 빈칸은 데이터가 아니라 감사기준서의 주장 목록으로 찾는다.
+# procedures가 비어 있으면 원장만으로는 수행할 수 없는 주장이고, note에 어느 단계가 맡는지 적는다.
+# 안전망 XK-1(개별 중요 항목)은 모든 주장에 걸쳐 수행중요성 이상 전표를 덮는다.
+coverage:
+  revenue_collection:
+    occurrence:   {procedures: [RO-1, RO-2, RO-3, RA-5, RX-2, RX-3, RX-5, RX-6, XC-4, XC-6]}
+    cutoff:       {procedures: [RC-1, RC-2, RC-3, RX-4]}
+    accuracy:     {procedures: [RA-1, RA-2, RA-3, RA-4, RX-1]}
+    terms:        {procedures: [RT-1, RT-2, RT-3]}
+    completeness: {procedures: [], note: 출고·용역 제공됐지만 매출로 기록되지 않은 거래는 원장에 없다. 증빙 단계에서 출고·선적 기록과 대조한다.}
+    valuation:    {procedures: [], note: 매출채권 회수가능성은 채권 연령·대손 자료가 필요하다. 원장 단계는 XC-1로 위험만 올린다.}
+  acquisition_payment:
+    occurrence:     {procedures: [PO-1, PO-2, PO-3, PO-4, PX-1, PX-2, PX-3, PT-1]}
+    classification: {procedures: [PC-1, PC-2, PC-3, PC-4]}
+    cutoff:         {procedures: [PP-1, PP-2]}
+    completeness:   {procedures: [PO-5, PT-2], note: 정기 거래가 없던 비용의 누락은 결산 후 지급 내역 대조(증빙 단계)가 필요하다.}
+    accuracy:       {procedures: [PA-1]}
+
+# ── 나머지 모집단 표본추출 (설계 문서 6.12) ─────────────────────────────
+# 간격 = 수행중요성 / 신뢰계수. 계수는 오류 0건 기대 포아송 계수(감사 표본 실무표).
+sampling:
+  enabled: true
+  confidence: 0.90             # 기본
+  elevated_confidence: 0.95    # 위험이 높아진 주장이 있거나 커버리지에 빈 절차가 있는 순환
+  reliability_factors: {0.63: 1.0, 0.80: 1.61, 0.90: 2.31, 0.95: 3.0}
+  start: hashed               # 시작점: 모집단 해시(재현되지만 미리 알 수 없음). 숫자를 쓰면 고정 비율
+
+# ── 검토 깊이 (설계 문서 6.9) ───────────────────────────────────────────
+# 제외가 아니라 뒤 단계가 얼마나 깊게 볼지를 정한다. check도 반드시 증빙으로 가설을 확인한다.
+review_depth:
+  # 이상 여부와 무관하게 조건만 맞으면 걸리는 범위 사유. 이것만 걸린 Case는 확인 목록
+  scope_reasons: [RC-1, RT-1, RT-2, RT-3, XK-1, XS-1]
+  full_at: performance          # 이상 사유가 있고 Case 금액이 이 기준 이상이면 정밀 검토
+  full_min_assertions: 2        # 또는 서로 다른 주장이 이만큼 이상 걸리면 정밀 검토 (위험이 겹침)
 
 # ── 사유 코드 (설계 문서 6.4) ───────────────────────────────────────────
 # effect: include = 기준 이상이면 Code가 포함 / llm = LLM 판정 (원장으로 해소 가능) /
 #         raise = 우선순위 상향 (희소하면 Low로 포함) / diagnostic = 진단만
 reasons:
   # 매출·수금
+  # 이상 여부와 무관한 범위 절차라 개별 중요 항목(전표 금액 ≥ 수행중요성)만 포함한다. 그 아래 결산 직전 전표는
+  # 이상이 있을 때 RC-2·RC-3이 잡는다. 기준을 거래 건수가 아닌 중요성에 묶어야 원장이 커져도 Case가 비례해 늘지 않는다.
   RC-1: {cycle: revenue_collection, assertion: cutoff, effect: include, priority: High, window_days: 7,
-         name: 결산 직전 기록}
+         key_item_at: performance, name: 결산 직전 개별 중요 매출}
   # 연간 재무제표의 기간귀속은 결산일 경계를 넘는지가 문제다. 연중 며칠의 출고·인식 차이는 대상이 아니다.
   RC-2: {cycle: revenue_collection, assertion: cutoff, effect: include, priority: High,
          name: 결산일 이전 인식 · 결산일 이후 출고}
@@ -60,8 +116,10 @@ reasons:
          name: 비교할 거래 이력 없음}
   RO-3: {cycle: revenue_collection, assertion: occurrence, effect: include, priority: High,
          name: 해외 신규 거래처}
-  RT-1: {cycle: revenue_collection, assertion: terms, effect: include, priority: Medium, top_ratio: 0.20,
-         name: 매출 집중 상위 고객}
+  # 단일 외부고객 매출이 총매출의 10% 이상이면 주요 고객 (K-IFRS 1108 문단 34). 거래처 수 비율(상위 N%)은
+  # 거래처가 많아질수록 Case가 비례해 늘어서 쓰지 않는다.
+  RT-1: {cycle: revenue_collection, assertion: terms, effect: include, priority: Medium, min_share: 0.10,
+         name: 매출 10% 이상 주요 고객}
   RT-2: {cycle: revenue_collection, assertion: terms, effect: include, priority: High, min_months: 6, min_coverage: 0.90,
          name: 연중 정기 거래}
   # 단가 변동이 ±2% 이내로 거의 일정하면 고정 계약단가가 있다고 본다 (단가 있는 거래 3건 이상).
@@ -96,21 +154,53 @@ reasons:
          name: 적요와 계정의 의미 불일치}
   PC-3: {cycle: acquisition_payment, assertion: classification, effect: raise, priority: Medium, llm: true,
          name: 적요 속 자본적 지출 표현}
+  # 비용원장의 자산·부채 전기 중 개별 중요 항목. 비용/자산 구분(자본화)과 계정 분류가 맞는지 확인이 필요하다.
+  PC-4: {cycle: acquisition_payment, assertion: classification, effect: include, priority: High,
+         key_item_at: performance, name: 비손익 전기 개별 중요 항목}
   PP-1: {cycle: acquisition_payment, assertion: cutoff, effect: include, priority: Medium, month_share_multiple: 2.0,
          name: 결산월 비용 집중}
+  PP-2: {cycle: acquisition_payment, assertion: cutoff, effect: raise, priority: Medium, llm: true,
+         name: 기간이 있는 비용의 일시 지급 표현}
+  # 미기록부채 탐색: 연중 정기적으로 나가던 비용이 결산월 전에 끊기면 결산월분이 누락됐을 수 있다 (원장으로 해소 불가)
+  PO-5: {cycle: acquisition_payment, assertion: completeness, effect: include, priority: High, min_months: 6,
+         min_coverage: 0.90, max_cv: 0.20, name: 정기 비용이 결산월 전에 끊김}
+  PA-1: {cycle: acquisition_payment, assertion: accuracy, effect: include, priority: Medium, tolerance_won: 1,
+         name: 수량×단가와 거래금액 불일치}
+  # 안전망: 어떤 절차로도 포함되지 않은 개별 중요 항목(전표 ≥ 수행중요성). 유형과 무관하게 최소 확인 목록에 넣는다.
+  XK-1: {cycle: any, assertion: key_item, effect: include, priority: Medium, key_item_at: performance,
+         aggregate_window_days: 7, name: 개별 중요 항목 (다른 절차 미해당)}
+  # 나머지 모집단 금액단위 표본 (설정 sampling). 수행중요성 미만이면서 절차가 없는 유형을 확률적으로 덮는다
+  XS-1: {cycle: any, assertion: sample, effect: include, priority: Low, name: 나머지 모집단 금액단위 표본}
+  # 흔한 신호지만 결산 분기에 몰린 경우 (rarity.systematic_shift). 원래 신호의 주장을 그대로 쓴다
+  XS-2: {cycle: any, assertion: any, effect: include, priority: Medium, name: 결산 분기 체계적 변화}
   PT-1: {cycle: acquisition_payment, assertion: occurrence, effect: diagnostic, tolerance: 0.10,
          name: 계정 증가율이 성격별 기대치 초과}
   PT-2: {cycle: acquisition_payment, assertion: completeness, effect: diagnostic, tolerance: 0.10,
          name: 계정 증가율이 성격별 기대치 미달}
+  PX-2: {cycle: acquisition_payment, assertion: occurrence, effect: include, priority: Medium,
+         name: 비용 차감·환입(음수) 전표}
+  PX-3: {cycle: acquisition_payment, assertion: occurrence, effect: raise, priority: Medium,
+         name: 같은 이름의 다른 거래처 코드}
   PX-1: {cycle: acquisition_payment, assertion: occurrence, effect: raise, priority: Low, name: 적요 없음·희소 문구}
   # 순환 연결
   XC-4: {cycle: revenue_collection, assertion: occurrence, effect: include, priority: High,
          name: 매출·매입 양쪽 거래처}
+  # 이름이 서로를 포함하는 매출·매입 거래처 (가온 / 가온홀딩스). 같은 회사인지 원장으로 알 수 없어 상향만 한다
+  XC-6: {cycle: revenue_collection, assertion: occurrence, effect: raise, priority: Medium, min_name_length: 3,
+         name: 매출·매입 거래처 이름 유사}
+  RA-5: {cycle: revenue_collection, assertion: occurrence, effect: include, priority: High, window_days: 7,
+         name: 중복 청구 의심}
+  RX-5: {cycle: revenue_collection, assertion: occurrence, effect: include, priority: High,
+         name: 매출 차감·취소(음수) 전표}
+  RX-6: {cycle: revenue_collection, assertion: occurrence, effect: raise, priority: Medium,
+         name: 같은 이름의 다른 거래처 코드}
 
 rarity:
   # 이상치 기반 신호(llm, raise)가 원장 전표의 이 비율 넘게 걸리면 흔한 신호로 보고 진단으로 낮춘다.
   # 위험 성격 기반 신호(include: 기간귀속·발생·계약조건)는 흔해도 해소되지 않으므로 적용하지 않는다.
   max_share: 0.10
+  # 예외: 흔한 신호가 결산 분기에 몰리면 체계적 변화로 보고 그 분기 전표를 XS-2로 포함한다
+  systematic_shift: {window_days: 92, multiple: 2.0, min_hits: 3}
   effects: [llm, raise]
 
 home_country: [Korea, South Korea, 대한민국, 한국, KR, KOR]
@@ -170,7 +260,8 @@ prompts:
     - RX-4 (매출 적요): 인식 시점이나 거래 성립에 조건·예외가 있음을 뜻하는 표현 (예: 조건부, 시험·샘플, 반품 조건, 선적 지연, 가계약).
     - PC-2 (비용 계정·적요 쌍): 적요가 뜻하는 지출 성격이 계정과목과 맞지 않음.
     - PC-3 (비용 적요): 설비의 교체·증설·개량처럼 자본적 지출일 수 있는 표현.
-    - financial: 재무요약 메모가 특정 위험을 언급하면 관련 주장 중 하나를 고른다 (revenue_collection.cutoff, revenue_collection.occurrence, revenue_collection.terms, acquisition_payment.occurrence, acquisition_payment.classification).
+    - PP-2 (비용 적요): 일정 기간에 걸친 용역·이용·임차 대가를 한 번에 지급했음을 뜻하는 표현 (예: 연간, N개월, 기간 표시, 선지급).
+    - financial: 재무요약 메모가 특정 위험을 언급하면 관련 주장 중 하나를 고른다 (revenue_collection.cutoff, revenue_collection.occurrence, revenue_collection.terms, acquisition_payment.occurrence, acquisition_payment.classification, acquisition_payment.cutoff, acquisition_payment.completeness).
     quote는 문구 원문의 일부를 그대로 옮긴다 (바꾸어 쓰지 않는다).
 
     {texts}

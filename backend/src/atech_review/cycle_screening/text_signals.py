@@ -17,13 +17,14 @@ from .models import LLMCall, Signal
 
 FINANCIAL_ASSERTIONS = (
     "revenue_collection.cutoff", "revenue_collection.occurrence", "revenue_collection.terms",
-    "acquisition_payment.occurrence", "acquisition_payment.classification",
+    "acquisition_payment.occurrence", "acquisition_payment.classification", "acquisition_payment.cutoff",
+    "acquisition_payment.completeness",
 )
 
 
 class TextHit(BaseModel):
     text_id: str = Field(description="문구 목록의 ID 그대로 (예: M1, E3)")
-    code: Literal["RX-4", "PC-2", "PC-3"]
+    code: Literal["RX-4", "PC-2", "PC-3", "PP-2"]
     quote: str = Field(description="문구 원문의 일부를 그대로")
 
 
@@ -72,7 +73,8 @@ def verify_hits(draft: TextSignalDraft, texts: dict[str, str]) -> tuple[list[Tex
     hits, financial, errors = [], [], []
     for h in draft.hits:
         text = texts.get(h.text_id.strip())
-        allowed = ("RX-4",) if h.text_id.startswith("M") else ("PC-2", "PC-3") if h.text_id.startswith("E") else ()
+        allowed = (("RX-4",) if h.text_id.startswith("M")
+                   else ("PC-2", "PC-3", "PP-2") if h.text_id.startswith("E") else ())
         quote = _squash(h.quote.strip().strip("'\""))
         if text is None or h.code not in allowed:
             errors.append(f"{h.text_id}: {h.code}는 이 문구에 쓸 수 없는 코드입니다")

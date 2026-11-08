@@ -37,17 +37,18 @@ class Transaction(BaseModel):
     counterparty_name: str
     amount: int  # 공급가액 (원)
     memo: str | None = None
+    quantity: int | None = None
+    unit_price: int | None = None
     # 매출원장 전용
     country: str | None = None
     is_foreign: bool | None = None
     item_code: str | None = None
     item_name: str | None = None
-    quantity: int | None = None
-    unit_price: int | None = None
     ship_date: date | None = None
     # 비용원장 전용
     account_code: str | None = None
     account_name: str | None = None
+    posting_class: str | None = None  # 전기 분류 (비용/자산/부채). 없으면 손익 비용으로 본다
     source: SourceRef
 
 
@@ -263,6 +264,9 @@ class Case(BaseModel):
     assertions: list[str] = Field(default_factory=list)
     reasons: list[Reason] = Field(default_factory=list)
     hypothesis: str | None = None
+    # 검토 깊이: full = 정밀 검토(증빙·계산·회계의견 전체), check = 확인 목록(가설 하나만 증빙으로 확인, 걸리면 full로)
+    review_depth: Literal["full", "check"] | None = None
+    depth_reason: str | None = None
 
 
 class NotSelected(BaseModel):

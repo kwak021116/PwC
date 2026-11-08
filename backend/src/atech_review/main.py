@@ -86,8 +86,10 @@ def _run_cycle(data_dir: Path, run_dir: Path, run_id: str, settings: dict[str, A
           f"(거래처 {st['counterparties_with_cases']}/{st['total_counterparties']}곳 · "
           f"전표 {st['linked_transactions']}/{st['total_transactions']}건) · LLM 판정 {st['sent_to_ai']}건 · "
           f"제외 {st['pruned_by_ai']}건 · LLM {st['llm_calls']}회 · 입력 토큰 {usage['prompt_tokens']:,} · {seconds}초")
+    print(f"    검토 깊이: 정밀 검토 {st['cases_full_review']}건 · 확인 목록 {st['cases_check_list']}건")
     for c in result.cases:
-        print(f"    - [{c.review_priority}] {c.case_id} {c.counterparty_name} {len(c.txn_ids)}건 "
+        depth = {"full": "정밀", "check": "확인"}.get(c.review_depth or "", "-")
+        print(f"    - [{depth}·{c.review_priority}] {c.case_id} {c.counterparty_name} {len(c.txn_ids)}건 "
               f"{c.total_amount:,}원 · 사유 {', '.join(dict.fromkeys(r.code for r in c.reasons))}"
               + (" (판단 보류)" if c.judgment_failed else ""))
     print(f"결과: {run_dir}")
