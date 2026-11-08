@@ -9,7 +9,7 @@ materiality:
   operating_income_ratio: 0.05     # 이익 기준 전체 중요성 (이익이 0 이하면 매출 기준으로 전환)
   revenue_ratio: 0.005             # 매출 기준 전체 중요성
   performance_ratio: 0.75          # 수행중요성 = 전체 중요성 × 비율
-  trivial_ratio: 0.075             # 명백히 사소한 금액 = 전체 중요성 × 비율 (5%→7.5%, 설계 문서 13.2)
+  trivial_ratio: 0.05              # 명백히 사소한 금액 = 전체 중요성 × 비율. 결과를 보고 조정하지 않는다 (설계 문서 13.8)
 
 # ── 순환 수준 위험평가 ─────────────────────────────────────────────────
 risk:
@@ -18,6 +18,10 @@ risk:
   closing_month_share_tolerance: 0.02  # XC-3: 결산월 매출 비중이 전기보다 이만큼(%p) 넘게 높으면 기간귀속 위험
   # 위험이 높게 나온 주장은 포함 기준을 명백히 사소한 금액으로 낮춘다 ("위험평가 → 절차 범위 결정")
   elevated_include_at: trivial
+  # 수익인식 부정위험 가정 (감사기준서 240 문단 26). 반박하려면 rebuttal에 근거를 적는다 (적으면 가정하지 않음)
+  presumed:
+    - {key: revenue_collection.occurrence, basis: "감사기준서 240 문단 26 수익인식 부정위험 가정", rebuttal: null}
+    - {key: revenue_collection.cutoff, basis: "감사기준서 240 문단 26 수익인식 부정위험 가정", rebuttal: null}
 
 # ── 주장별 포함 기준 (performance = 수행중요성, trivial = 명백히 사소한 금액) ──
 assertions:
@@ -87,6 +91,25 @@ sampling:
   elevated_confidence: 0.95    # 위험이 높아진 주장이 있거나 커버리지에 빈 절차가 있는 순환
   reliability_factors: {0.63: 1.0, 0.80: 1.61, 0.90: 2.31, 0.95: 3.0}
   start: hashed               # 시작점: 모집단 해시(재현되지만 미리 알 수 없음). 숫자를 쓰면 고정 비율
+
+# ── 뒤 단계 인계 (설계 문서 6.13) ───────────────────────────────────────
+# 원장 단계로는 수행할 수 없지만 감사기준서가 요구하는 절차. 결과의 diagnostics.handoff로 매 실행 넘긴다.
+handoff:
+  required_procedures:
+    - {id: HP-1, assertion: revenue_collection.cutoff, standard: 감사기준서 500, name: 결산일 이후 기간 매출·반품 대조,
+       detail: 결산 후 1개월의 매출·반품·취소 전표와 출고 기록을 대조해 결산 전 출고분이 다음 기간에 기록됐는지 확인한다.}
+    - {id: HP-2, assertion: acquisition_payment.completeness, standard: 감사기준서 500, name: 미기록부채 탐색,
+       detail: 결산 후 1~2개월 지급·청구 내역에서 당기 귀속분을 찾는다 (PO-5는 정기 비용에 한한 대용 절차).}
+    - {id: HP-3, assertion: revenue_collection.occurrence, standard: 감사기준서 505, name: 매출채권 조회,
+       detail: 결산일 매출채권 잔액을 거래처에 조회한다.}
+    - {id: HP-4, assertion: all, standard: 감사기준서 240 문단 32, name: 분개 테스트,
+       detail: 총계정원장 분개(수기·결산 분개, 비정상 계정 조합, 작성자·승인자)를 검토한다. 보조원장만으로는 수행할 수 없다.}
+    - {id: HP-5, assertion: revenue_collection.occurrence, standard: 감사기준서 550, name: 특수관계자 목록 대조,
+       detail: 경영진이 제시한 특수관계자 목록과 거래처를 대조한다 (XC-4·XC-6 이름 비교는 대용).}
+    - {id: HP-6, assertion: all, standard: 감사기준서 530 문단 14 · 450, name: 표본 왜곡표시 추정,
+       detail: XS-1 표본에서 발견한 왜곡표시를 모집단으로 추정하고 누적해 중요성과 비교한다.}
+    - {id: HP-7, assertion: all, standard: 감사기준서 265 · 330, name: 원장 단위 발견사항 평가,
+       detail: handoff.ledger_findings의 넓게 퍼진 이탈을 체계적 오류·통제 미비 관점에서 평가한다.}
 
 # ── 검토 깊이 (설계 문서 6.9) ───────────────────────────────────────────
 # 제외가 아니라 뒤 단계가 얼마나 깊게 볼지를 정한다. check도 반드시 증빙으로 가설을 확인한다.

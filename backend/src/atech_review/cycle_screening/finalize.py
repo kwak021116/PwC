@@ -22,6 +22,7 @@ from ..schema import (
     ScreeningResult,
 )
 from .coverage import coverage_report
+from .handoff import build_handoff
 from .models import LLMCall, RiskAssessment, Unit, UnitDecision
 from .route import PRIORITY_RANK, best
 
@@ -171,6 +172,7 @@ def finalize(data: NormalizedData, index: LedgerIndex, risk: RiskAssessment, uni
     not_selected.sort(key=lambda x: (x.perspective, x.counterparty_code))
 
     usage = usage_totals(calls)
+    coverage = coverage_report(cfg, diagnostics)
     llm_units = [uid for uid, d in decisions.items() if d.decided_by == "AI"]
     stats = {
         "total_transactions": len(data.sales) + len(data.expenses),
@@ -195,7 +197,7 @@ def finalize(data: NormalizedData, index: LedgerIndex, risk: RiskAssessment, uni
     result = ScreeningResult(
         closing_date=closing,
         diagnostics={"engine": "cycle", "risk": risk.model_dump(mode="json"), "signals": diagnostics,
-                     "coverage": coverage_report(cfg, diagnostics)},
+                     "coverage": coverage, "handoff": build_handoff(cfg, diagnostics, coverage)},
         cases=cases, not_selected=not_selected, stats=stats)
     trace = {
         "units": {uid: u.model_dump(mode="json") for uid, u in units.items()},

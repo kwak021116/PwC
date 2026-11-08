@@ -109,4 +109,10 @@ def assess_risk(data: NormalizedData, closing: date, cfg: dict[str, Any]) -> Ris
             notes.append(f"계정 '{account}'의 성격이 설정(account_natures)에 없어 추세 기대치를 정하지 못함")
     indicators["account_growth"] = growth_by_account
     indicators["materiality"] = mat.model_dump()
+    for item in cfg["risk"].get("presumed", []):
+        if item.get("rebuttal"):
+            notes.append(f"{item['key']}: 가정 반박 — {item['rebuttal']}")
+        elif item["key"] not in elevated:
+            elevated.append(item["key"])
+            notes.append(f"{item['key']}: {item['basis']}")
     return RiskAssessment(materiality=mat, indicators=indicators, elevated=elevated, notes=notes)

@@ -37,8 +37,15 @@ def apply_rarity(signals: list[Signal], index: LedgerIndex, max_share: float,
         if len(txns) / total > max_share:
             common[(code, ledger)] = round(len(txns) / total, 4)
     kept = [s for s in signals if (s.code, s.ledger) not in common]
+    parties: dict[tuple[str, str], set[str]] = defaultdict(set)
+    for s in signals:
+        if (s.code, s.ledger) in common:
+            parties[(s.code, s.ledger)].add(s.counterparty_code)
     diagnostics = [{"type": "common_signal", "code": code, "ledger": ledger, "share": share,
-                    "note": f"원장 전표의 {share:.0%}에 걸려 이상 신호로 보지 않음 (기준 {max_share:.0%})"}
+                    "txns": len(hit[(code, ledger)]), "counterparties": len(parties[(code, ledger)]),
+                    "example_txn_ids": sorted(hit[(code, ledger)])[:10],
+                    "note": f"원장 전표의 {share:.0%}에 걸려 개별 이상으로 보지 않음 (기준 {max_share:.0%}) — "
+                            "원장 단위 발견사항으로 넘김"}
                    for (code, ledger), share in sorted(common.items())]
     if shift:
         start = index.closing - timedelta(days=shift["window_days"] - 1)

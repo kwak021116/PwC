@@ -489,3 +489,27 @@ def test_stage12_graph_runs_normalize_then_screening(settings):
         {"data_dir": path, "files": settings["files"], "closing_date": settings["closing_date"]})
     assert not state.get("error")
     assert state["screening"].cases and "data_quality" in state["screening"].diagnostics
+
+
+def test_revenue_fraud_risk_is_presumed_unless_rebutted(data, index, cfg):
+    """감사기준서 240 문단 26: 수익인식 부정위험은 지표와 무관하게 가정하고, 반박 근거가 있어야만 거둔다."""
+    import copy
+
+    risk = assess_risk(data, index.closing, cfg)
+    assert {"revenue_collection.occurrence", "revenue_collection.cutoff"} <= set(risk.elevated)
+    rebutted = copy.deepcopy(cfg)
+    for item in rebutted["risk"]["presumed"]:
+        item["rebuttal"] = "단일 제품·현금 판매로 판단 여지가 없음 (예시)"
+    notes = assess_risk(data, index.closing, rebutted).notes
+    assert any("가정 반박" in n for n in notes)
+
+
+def test_handoff_lists_findings_procedures_and_gaps(result_no_llm, cfg):
+    result, _, _ = result_no_llm
+    handoff = result.diagnostics["handoff"]
+    assert [p["id"] for p in handoff["required_procedures"]] == [p["id"] for p in cfg["handoff"]["required_procedures"]]
+    assert all(p["standard"] and p["detail"] for p in handoff["required_procedures"])
+    statuses = {g["status"] for g in handoff["coverage_gaps"]}
+    assert "out_of_ledger" in statuses and "covered" not in statuses
+    common = [d for d in result.diagnostics["signals"] if d.get("type") == "common_signal"]
+    assert len([f for f in handoff["ledger_findings"] if f["kind"] == "common_signal"]) == len(common)
