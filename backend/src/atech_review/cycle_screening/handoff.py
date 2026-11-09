@@ -25,5 +25,8 @@ def build_handoff(cfg: dict[str, Any], diagnostics: list[dict[str, Any]],
                              **{k: v for k, v in d.items() if k not in ("type", "code", "name")}})
     gaps = [{"cycle": r["cycle"], "assertion": r["assertion"], "status": r["status"], "not_run": r["not_run"],
              "note": r.get("note")} for r in coverage if r["status"] != "covered"]
+    # 발췌본 원장: 표본을 뽑지 않았으므로 뒤 단계가 완전한 모집단을 확보해야 한다 (HP-8)
+    limits = [{k: d[k] for k in ("ledger", "cycle", "reason", "short_items", "checks", "note")}
+              for d in diagnostics if d.get("type") == "residual_sample_skipped"]
     return {"ledger_findings": findings, "required_procedures": cfg["handoff"]["required_procedures"],
-            "coverage_gaps": gaps}
+            "coverage_gaps": gaps, "population_limits": limits}

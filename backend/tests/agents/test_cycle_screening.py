@@ -513,3 +513,82 @@ def test_handoff_lists_findings_procedures_and_gaps(result_no_llm, cfg):
     assert "out_of_ledger" in statuses and "covered" not in statuses
     common = [d for d in result.diagnostics["signals"] if d.get("type") == "common_signal"]
     assert len([f for f in handoff["ledger_findings"] if f["kind"] == "common_signal"]) == len(common)
+
+
+# ── 모집단 완전성과 표본 ──────────────────────────────────────────────
+def _complete_expenses(data, cfg):
+    """재무요약의 비용 계정 금액을 원장 합계로 맞춰 비용원장을 완전한 모집단으로 만든다."""
+    from atech_review.cycle_screening.procedures import is_expense
+
+    d = data.model_copy(deep=True)
+    cur = max(y for v in d.financials.items.values() for y in v)
+    for name in list(d.financials.items):
+        total = sum(t.amount for t in d.expenses if t.account_name == name and is_expense(t, cfg))
+        if total:
+            d.financials.items[name][cur] = float(total)
+    return d
+
+
+def test_extract_ledger_is_flagged_incomplete_and_not_sampled(result_no_llm):
+    """원장 합계가 재무요약보다 작은 원장(발췌본)은 표본을 뽑지 않고 완전한 모집단 확보를 인계한다."""
+    result, _, _ = result_no_llm
+    risk = RiskAssessment.model_validate(result.diagnostics["risk"])
+    completeness = risk.indicators["ledger_completeness"]
+    for ledger, c in completeness.items():
+        short = [r for r in c["checks"] if r["share"] < 1 - c["tolerance"]]
+        assert (c["status"] == "incomplete") == bool(short), ledger
+    signals = result.diagnostics["signals"]
+    skipped = {x["ledger"] for x in signals if x.get("type") == "residual_sample_skipped"}
+    sampled = {x["ledger"] for x in signals if x.get("type") == "residual_sample"}
+    incomplete = {ledger for ledger, c in completeness.items() if c["status"] == "incomplete"}
+    assert skipped <= incomplete and not (sampled & incomplete)
+    for case in result.cases:  # 발췌본 원장에서는 표본 사유가 붙지 않는다
+        if case.ledger in incomplete:
+            assert "XS-1" not in {r.code for r in case.reasons}
+    handoff = result.diagnostics["handoff"]
+    assert {x["ledger"] for x in handoff["population_limits"]} == skipped
+    if skipped:
+        assert "HP-8" in {p["id"] for p in handoff["required_procedures"]}
+
+
+def test_complete_expense_ledger_is_sampled(data, settings, cfg):
+    """같은 비용원장이라도 재무요약과 대사되면 완전한 모집단으로 보고 표본을 뽑는다."""
+    d = _complete_expenses(data, cfg)
+    result, _, _ = run_cycle_screening(d, settings["closing_date"], cfg, llm=None)
+    risk = RiskAssessment.model_validate(result.diagnostics["risk"])
+    assert risk.indicators["ledger_completeness"]["AP"]["status"] == "complete"
+    signals = result.diagnostics["signals"]
+    assert not [x for x in signals if x.get("type") == "residual_sample_skipped" and x["ledger"] == "AP"]
+    assert [x for x in signals if x.get("type") == "residual_sample" and x["ledger"] == "AP"]
+
+
+def test_incomplete_population_can_still_be_sampled_when_configured(data, settings, cfg):
+    sample_cfg = {**cfg, "sampling": {**cfg["sampling"], "incomplete_population": "sample"}}
+    result, _, _ = run_cycle_screening(data, settings["closing_date"], sample_cfg, llm=None)
+    signals = result.diagnostics["signals"]
+    assert not [x for x in signals if x.get("type") == "residual_sample_skipped"]
+
+
+# ── 위험 기반 수행중요성 ──────────────────────────────────────────────
+def test_performance_ratio_follows_indicator_risk(data, settings, cfg):
+    """재무 지표로 위험이 높아지면 낮은 수행중요성 비율, 아니면 기본 비율. 수익인식 가정만으로는 낮추지 않는다."""
+    mc = cfg["materiality"]
+    risk = assess_risk(data, settings["closing_date"], cfg)
+    indicator_risk = [n for n in risk.notes if n.startswith(("XC-1 매출채권 증가율", "XC-3 결산월"))]
+    expected = mc["performance_ratio_high_risk"] if indicator_risk else mc["performance_ratio"]
+    assert risk.materiality.performance_ratio == expected
+    assert risk.materiality.performance == int(risk.materiality.overall * expected)
+    assert risk.materiality.trivial == int(risk.materiality.overall * mc["trivial_ratio"])  # 전체 중요성 기준 유지
+
+    # 채권·결산월 지표를 전기와 같게 만들면 수익인식 가정이 남아 있어도 기본 비율로 돌아간다
+    calm = data.model_copy(deep=True)
+    items = calm.financials.items
+    rev = items["매출액"]
+    prev, cur = sorted(rev)[-2:]
+    ar_name = next(n for n in cfg["risk"]["receivable_items"] if n in items)
+    items[ar_name][cur] = items[ar_name][prev] * rev[cur] / rev[prev]
+    for values in calm.financials.monthly_sales.values():
+        values[cur] = values[prev] * rev[cur] / rev[prev]
+    calm_risk = assess_risk(calm, settings["closing_date"], cfg)
+    assert {"revenue_collection.occurrence", "revenue_collection.cutoff"} <= set(calm_risk.elevated)  # 가정은 그대로
+    assert calm_risk.materiality.performance_ratio == mc["performance_ratio"]

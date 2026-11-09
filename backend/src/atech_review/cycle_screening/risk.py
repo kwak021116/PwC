@@ -32,8 +32,13 @@ def _growth(values: dict[str, float], prev: str | None, cur: str | None) -> floa
     return values[cur] / values[prev] - 1
 
 
-def materiality(data: NormalizedData, cfg: dict[str, Any]) -> Materiality:
-    """이익 기준(이익이 0 이하이거나 없으면 매출 기준)으로 전체 중요성·수행중요성·명백히 사소한 금액을 계산한다."""
+def materiality(data: NormalizedData, cfg: dict[str, Any], high_risk: list[str] | None = None) -> Materiality:
+    """이익 기준(이익이 0 이하이거나 없으면 매출 기준)으로 전체 중요성·수행중요성·명백히 사소한 금액을 계산한다.
+
+    수행중요성 비율은 위험평가로 정한다 (감사기준서 320 문단 A14). 재무 지표로 위험이 높아진 주장(high_risk)이
+    있으면 낮은 비율(performance_ratio_high_risk)을 쓴다. 수익인식 부정위험 가정은 모든 감사에 있는 기본 가정이라
+    여기서 세지 않는다 (세면 비율이 항상 낮아져 위험평가가 아니게 된다).
+    """
     _, cur = _years(data)
     basis_cfg = cfg["basis_items"]
     found = _item(data, basis_cfg["operating_income"])
@@ -49,14 +54,54 @@ def materiality(data: NormalizedData, cfg: dict[str, Any]) -> Materiality:
             values = {"ledger": total}
     amount = float(values[cur])
     overall = int(amount * ratio)
+    perf_ratio, note = cfg["performance_ratio"], "재무 지표로 높아진 위험 없음 → 기본 비율"
+    if high_risk and cfg.get("performance_ratio_high_risk") is not None:
+        perf_ratio = cfg["performance_ratio_high_risk"]
+        note = f"재무 지표로 위험이 높아진 주장({', '.join(high_risk)}) → 낮은 비율"
     return Materiality(basis=basis, basis_item=name, basis_amount=amount, overall=overall,
-                       performance=int(overall * cfg["performance_ratio"]),
-                       trivial=int(overall * cfg["trivial_ratio"]))
+                       performance=int(overall * perf_ratio),
+                       trivial=int(overall * cfg["trivial_ratio"]),
+                       performance_ratio=perf_ratio, performance_note=note)
+
+
+def ledger_completeness(data: NormalizedData, cfg: dict[str, Any], cur: str | None) -> dict[str, dict[str, Any]]:
+    """원장이 모집단 전체인지 확인한다 (감사기준서 530 문단 A12·500 문단 9: 표본 모집단은 완전해야 한다).
+
+    원장 합계를 재무요약의 같은 항목과 비교한다. 매출원장은 매출액, 비용원장은 재무요약에 있는 계정과목별 금액.
+    - incomplete: 비교한 항목 중 하나라도 원장 합계가 재무요약보다 허용오차 넘게 작음 (발췌본)
+    - complete: 비교한 항목이 모두 허용오차 안에서 일치
+    - unverified: 비교할 항목이 없음
+    """
+    tol = cfg["risk"].get("completeness_tolerance", 0.01)
+    items = data.financials.items
+    revenue = _item(data, cfg["materiality"]["basis_items"]["revenue"])
+    checks: dict[str, list[dict[str, Any]]] = {"AR": [], "AP": []}
+
+    def add(ledger: str, name: str, ledger_total: float, summary: float) -> None:
+        share = ledger_total / summary if summary else None
+        checks[ledger].append({"item": name, "ledger_total": int(ledger_total), "summary": int(summary),
+                               "share": None if share is None else round(share, 4)})
+
+    if cur and revenue and revenue[1].get(cur):
+        add("AR", revenue[0], sum(t.amount for t in data.sales), revenue[1][cur])
+    by_account: dict[str, int] = {}
+    for t in data.expenses:
+        if t.account_name and is_expense(t, cfg):
+            by_account[t.account_name] = by_account.get(t.account_name, 0) + t.amount
+    for account, total in sorted(by_account.items()):
+        if cur and items.get(account, {}).get(cur):
+            add("AP", account, total, items[account][cur])
+    out = {}
+    for ledger, rows in checks.items():
+        short = [r for r in rows if r["share"] is not None and r["share"] < 1 - tol]
+        status = "unverified" if not rows else ("incomplete" if short else "complete")
+        out[ledger] = {"status": status, "checks": rows, "tolerance": tol,
+                       "short_items": [r["item"] for r in short]}
+    return out
 
 
 def assess_risk(data: NormalizedData, closing: date, cfg: dict[str, Any]) -> RiskAssessment:
     risk_cfg = cfg["risk"]
-    mat = materiality(data, cfg["materiality"])
     prev, cur = _years(data)
     indicators: dict[str, Any] = {"years": [prev, cur]}
     elevated: list[str] = []
@@ -108,6 +153,14 @@ def assess_risk(data: NormalizedData, closing: date, cfg: dict[str, Any]) -> Ris
         if account not in natures:
             notes.append(f"계정 '{account}'의 성격이 설정(account_natures)에 없어 추세 기대치를 정하지 못함")
     indicators["account_growth"] = growth_by_account
+    completeness = ledger_completeness(data, cfg, cur)
+    indicators["ledger_completeness"] = completeness
+    for ledger, c in completeness.items():
+        if c["status"] == "incomplete":
+            notes.append(f"{ledger} 원장 합계가 재무요약보다 작음({', '.join(c['short_items'])}) → 발췌본으로 보고 "
+                         "모집단 전체에 대한 표본 추정을 하지 않음")
+    # 수행중요성은 재무 지표로 높아진 위험을 반영한다 (수익인식 부정위험 가정은 아래에서 따로 더한다)
+    mat = materiality(data, cfg["materiality"], high_risk=list(elevated))
     indicators["materiality"] = mat.model_dump()
     for item in cfg["risk"].get("presumed", []):
         if item.get("rebuttal"):

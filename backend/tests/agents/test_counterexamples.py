@@ -48,8 +48,12 @@ def test_ce1_existing_customer_sale_below_key_item_is_sampled(data, settings, cf
     d = data.model_copy(update={"sales": data.sales + [sale]})
     result, in_cases = _run(d, settings, cfg)
     assert "CE1-1" in in_cases
+    # 원장마다 표본을 뽑았거나(간격 ≤ 수행중요성), 발췌본이라 뽑지 않았다는 기록이 남아야 한다
     sample = [x for x in result.diagnostics["signals"] if x.get("type") == "residual_sample"]
-    assert sample and all(x["interval"] <= perf for x in sample)
+    skipped = [x for x in result.diagnostics["signals"] if x.get("type") == "residual_sample_skipped"]
+    assert sample or skipped
+    assert all(x["interval"] <= perf for x in sample)
+    assert all(x["reason"] == "population_incomplete" for x in skipped)
 
 
 def test_ce2_systematic_closing_quarter_shift_survives_rarity(data, index, cfg):

@@ -11,6 +11,8 @@
 - 금액은 절댓값으로 본다 (취소·반품 같은 음수 전표도 금액에 비례해 뽑힌다).
 - 범위 사유로만 포함된 전표, LLM이 제외한 전표도 모집단에 남는다 (examined_txns).
 - 표본 수 ≈ 나머지 모집단 금액 / J 라서 거래 건수가 아니라 금액과 중요성에 비례한다.
+- 모집단이 불완전한 원장(원장 합계 < 재무요약, 발췌본)에서는 뽑지 않는다 (감사기준서 530 문단 A12). 표본 결과를
+  모집단으로 추정할 수 없기 때문이다. 대신 진단으로 남기고 완전한 모집단 확보를 뒤 단계로 넘긴다 (HP-8).
 """
 
 from __future__ import annotations
@@ -52,7 +54,15 @@ def residual_sample(units: dict[str, Unit], decisions: dict[str, UnitDecision], 
                             key=lambda t: (t.date, t.txn_id))
         if not population:
             continue
-        high = cycle in gaps or any(key.startswith(f"{cycle}.") for key in elevated)
+        completeness = risk.indicators.get("ledger_completeness", {}).get(ledger, {})
+        if completeness.get("status") == "incomplete" and sc.get("incomplete_population", "skip") == "skip":
+            diagnostics.append({"type": "residual_sample_skipped", "ledger": ledger, "cycle": cycle,
+                                "reason": "population_incomplete", "short_items": completeness["short_items"],
+                                "checks": completeness["checks"], "population_rows": len(population),
+                                "population_amount": sum(abs(t.amount) for t in population),
+                                "note": "원장이 발췌본이라 표본 결과를 모집단으로 추정할 수 없음 — 완전한 원장 확보 필요"})
+            continue
+        high =cycle in gaps or any(key.startswith(f"{cycle}.") for key in elevated)
         confidence = float(sc["elevated_confidence"] if high else sc["confidence"])
         factor = factors[confidence]
         interval = risk.materiality.performance / factor

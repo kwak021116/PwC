@@ -18,6 +18,8 @@ class Materiality(BaseModel):
     overall: int
     performance: int
     trivial: int
+    performance_ratio: float | None = None  # 수행중요성 / 전체 중요성 (위험평가로 정함)
+    performance_note: str | None = None  # 그 비율을 고른 이유
 
 
 class RiskAssessment(BaseModel):
