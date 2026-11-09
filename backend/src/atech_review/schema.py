@@ -285,9 +285,49 @@ class NotSelected(BaseModel):
     excluded_by: Literal["AI", "Code"] = "AI"  # Code = 명백히 사소한 금액
 
 
+class ProcedureItem(BaseModel):
+    """범위 절차 목록의 전표 1건. 증빙과 일괄 대조할 수 있도록 원장 주요 필드를 담는다."""
+
+    txn_id: str
+    ledger: Ledger
+    counterparty_code: str
+    counterparty_name: str
+    date: date
+    amount: int
+    ship_date: date | None = None
+    item_name: str | None = None
+    account_name: str | None = None
+    memo: str | None = None
+    source: SourceRef
+    reason_codes: list[str]  # 이 전표를 목록에 넣은 범위 사유 (예: RC-1, XK-1)
+    facts: list[str] = Field(default_factory=list)
+    case_id: str | None = None  # 같은 전표가 이상 Case에도 있으면 그 Case (이미 정밀 검토 대상)
+
+
+class ProcedureList(BaseModel):
+    """범위 절차 1개의 대상 목록 (거래순환 Screening).
+
+    이상 여부와 무관하게 조건만 맞으면 걸리는 범위 사유(Cut-off·계약조건·개별 중요 항목·표본)의 대상이다.
+    거래처마다 따로 조사하는 Case가 아니라, 하나의 절차로 목록 전체를 증빙과 대조한다 (감사 실무의 Cut-off 테스트 등).
+    """
+
+    procedure_id: str  # <순환>.<주장> (예: revenue_collection.cutoff)
+    cycle: Cycle
+    assertion: str
+    name: str
+    reason_codes: list[str]
+    hypothesis: str | None = None
+    docs_to_check: list[str] = Field(default_factory=list)
+    items: list[ProcedureItem]
+    total_amount: int
+    counterparties: int
+
+
 class ScreeningResult(BaseModel):
     closing_date: date
     diagnostics: dict[str, Any] = Field(default_factory=dict)  # 분석 절차별 원장 단위 진단값
     cases: list[Case]  # 우선순위 → 금액 순
     not_selected: list[NotSelected]
     stats: dict[str, int]
+    # 거래순환 Screening: 범위 절차 대상 목록 (Case와 별도로 일괄 대조). 기존 Screening 결과에는 없음
+    procedure_lists: list[ProcedureList] = Field(default_factory=list)

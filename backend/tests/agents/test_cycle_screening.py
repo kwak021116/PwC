@@ -35,6 +35,13 @@ def _cutoff_window(index, cfg):
     return index.closing - timedelta(days=days - 1), index.closing
 
 
+def _selected(result, code=None):
+    """증빙 확인 대상 전표 = Case 전표 ∪ 절차 목록 전표 (code가 있으면 그 사유로 걸린 것만)."""
+    in_cases = {t for c in result.cases if code is None or code in {r.code for r in c.reasons} for t in c.txn_ids}
+    in_lists = {i.txn_id for p in result.procedure_lists for i in p.items if code is None or code in i.reason_codes}
+    return in_cases | in_lists
+
+
 def _codes(case_or_unit):
     return {r.code for r in getattr(case_or_unit, "reasons", [])} or {s.code for s in case_or_unit.signals}
 
@@ -56,15 +63,15 @@ def test_materiality_falls_back_to_revenue_when_loss_making(data, cfg):
 
 
 # ── 매출·수금 절차 ────────────────────────────────────────────────────
-def test_every_material_closing_window_sale_becomes_a_case(data, index, cfg, result_no_llm):
-    """기간귀속 위험은 원장으로 해소되지 않으므로 기준 금액 이상의 결산 직전 매출은 모두 Case가 된다."""
+def test_every_material_closing_window_sale_is_selected(data, index, cfg, result_no_llm):
+    """기간귀속 위험은 원장으로 해소되지 않으므로 기준 금액 이상의 결산 직전 매출은 모두 Cut-off 대상이 된다
+    (이상 사유가 있으면 Case, 범위 사유만 있으면 Cut-off 절차 목록)."""
     result, _, _ = result_no_llm
     risk = RiskAssessment.model_validate(result.diagnostics["risk"])
     start, end = _cutoff_window(index, cfg)
     window = [t for t in data.sales if start <= t.date <= end and t.amount >= risk.materiality.performance]
     assert window
-    in_cases = {t for c in result.cases if any(r.code == "RC-1" for r in c.reasons) for t in c.txn_ids}
-    assert {t.txn_id for t in window} <= in_cases
+    assert {t.txn_id for t in window} <= _selected(result, "RC-1")
 
 
 def test_closing_window_below_key_item_is_not_a_case_by_itself(data, index, cfg):
@@ -189,13 +196,12 @@ def test_expense_quantity_times_price_mismatch(data, index, cfg):
     assert [s.txn_ids for s in signals if s.code == "PA-1"] == [[t.txn_id]]
 
 
-def test_every_key_item_reaches_a_case(data, result_no_llm):
-    """안전망: 수행중요성 이상 전표는 어떤 유형이든 최소 한 Case에 들어간다."""
+def test_every_key_item_is_selected(data, result_no_llm):
+    """안전망: 수행중요성 이상 전표는 어떤 유형이든 Case 또는 절차 목록에 들어간다."""
     result, _, _ = result_no_llm
     risk = RiskAssessment.model_validate(result.diagnostics["risk"])
-    in_cases = {t for c in result.cases for t in c.txn_ids}
     key = {t.txn_id for t in data.sales + data.expenses if t.amount >= risk.materiality.performance}
-    assert key <= in_cases
+    assert key <= _selected(result)
 
 
 def test_key_item_net_covers_llm_excluded_key_items(data, index, cfg):
@@ -261,7 +267,10 @@ def test_fixed_price_signal_survives_small_price_noise(data, settings, cfg):
             t.amount = t.quantity * t.unit_price
     result, _, _ = run_cycle_screening(noisy, settings["closing_date"], cfg, llm=None)
     terms = [c for c in result.cases if c.counterparty_code == code and "terms" in c.assertions]
-    assert terms and {"RT-2", "RT-3"} & {r.code for r in terms[0].reasons}
+    listed = [i for p in result.procedure_lists if p.assertion == "terms" for i in p.items
+              if i.counterparty_code == code]
+    codes = {r.code for c in terms for r in c.reasons} | {r for i in listed for r in i.reason_codes}
+    assert (terms or listed) and {"RT-2", "RT-3"} & codes
 
 
 def test_cutoff_case_survives_added_history(data, settings, cfg, result_no_llm):
@@ -278,9 +287,8 @@ def test_cutoff_case_survives_added_history(data, settings, cfg, result_no_llm):
         day = src.date.replace(month=month, day=15)
         varied.sales.append(src.model_copy(update={"txn_id": f"{src.txn_id}-H{i}", "date": day, "ship_date": day}))
     after, _, _ = run_cycle_screening(varied, settings["closing_date"], cfg, llm=None)
-    kept = [c for c in after.cases if c.counterparty_code == code and "RC-1" in {r.code for r in c.reasons}]
-    assert kept, "이력이 생겨도 기간귀속 위험은 원장으로 해소되지 않는다"
-    assert src.txn_id in kept[0].txn_ids
+    # 이력이 생기면 발생(RO) 이상 사유는 사라질 수 있지만 RC-1 Cut-off 대상에서는 빠지지 않는다
+    assert src.txn_id in _selected(after, "RC-1"), "이력이 생겨도 기간귀속 위험은 원장으로 해소되지 않는다"
 
 
 # ── 희소성 · route ────────────────────────────────────────────────────

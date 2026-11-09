@@ -19,6 +19,8 @@ from ..schema import (
     Finding,
     NormalizedData,
     NotSelected,
+    ProcedureItem,
+    ProcedureList,
     ScreeningResult,
 )
 from .coverage import coverage_report
@@ -63,6 +65,55 @@ def review_depth(case: Case, risk: RiskAssessment, cfg: dict[str, Any]) -> tuple
         return "full", f"이상 사유({', '.join(anomaly)}) · 주장 {len(assertions)}개가 겹침"
     return "check", (f"이상 사유({', '.join(anomaly)}) · 해당 전표 금액 {amount:,}원 < {threshold:,}원 · "
                      f"주장 {len(assertions)}개")
+
+
+def is_scope_only(case: Case, cfg: dict[str, Any]) -> bool:
+    """범위 사유만 걸린 Case인가 (이상 사유도, LLM 판정 실패도 없음)."""
+    scope = set(cfg["review_depth"]["scope_reasons"])
+    return not case.judgment_failed and bool(case.reasons) and all(r.code in scope for r in case.reasons)
+
+
+def build_procedure_lists(units: dict[str, Unit], included: dict[str, UnitDecision], cases: list[Case],
+                          index: LedgerIndex, cfg: dict[str, Any]) -> list[ProcedureList]:
+    """포함된 단위의 범위 사유 전표를 순환 × 주장별 절차 목록으로 모은다.
+
+    목록은 그 절차의 대상 전체다. 이상 Case에도 들어 있는 전표는 case_id로 표시한다 (그 Case에서 이미 정밀 검토).
+    """
+    scope = set(cfg["review_depth"]["scope_reasons"])
+    case_of = {t: c.case_id for c in cases for t in c.txn_ids}
+    lists: dict[tuple[str, str], dict[str, ProcedureItem]] = defaultdict(dict)
+    codes: dict[tuple[str, str], list[str]] = defaultdict(list)
+    for uid in included:
+        u = units[uid]
+        for s in u.signals:
+            if s.code not in scope:
+                continue
+            key = (u.cycle, s.assertion)
+            codes[key].append(s.code)
+            for txn_id in s.txn_ids:
+                item = lists[key].get(txn_id)
+                if item is None:
+                    t = index.by_id[txn_id]
+                    item = lists[key][txn_id] = ProcedureItem(
+                        txn_id=t.txn_id, ledger=t.ledger, counterparty_code=t.counterparty_code,
+                        counterparty_name=t.counterparty_name, date=t.date, amount=t.amount, ship_date=t.ship_date,
+                        item_name=t.item_name, account_name=t.account_name, memo=t.memo, source=t.source,
+                        reason_codes=[], case_id=case_of.get(txn_id))
+                if s.code not in item.reason_codes:
+                    item.reason_codes.append(s.code)
+                    item.facts.append(s.fact)
+    out = []
+    for (cycle, assertion), items in sorted(lists.items()):
+        rows = sorted(items.values(), key=lambda i: (i.date, i.txn_id))
+        reason_codes = list(dict.fromkeys(codes[(cycle, assertion)]))
+        out.append(ProcedureList(
+            procedure_id=f"{cycle}.{assertion}", cycle=cycle, assertion=assertion,
+            name=" · ".join(cfg["reasons"][c]["name"] for c in reason_codes), reason_codes=reason_codes,
+            hypothesis=cfg["hypotheses"].get(cycle, {}).get(assertion),
+            docs_to_check=cfg["assertions"].get(cycle, {}).get(assertion, {}).get("docs", []),
+            items=rows, total_amount=sum(i.amount for i in rows),
+            counterparties=len({(i.ledger, i.counterparty_code) for i in rows})))
+    return out
 
 
 def _case_txn(index: LedgerIndex, txn_id: str) -> CaseTransaction:
@@ -156,8 +207,15 @@ def finalize(data: NormalizedData, index: LedgerIndex, risk: RiskAssessment, uni
     for i, c in enumerate(cases):
         depth, why = review_depth(c, risk, cfg)
         cases[i] = c.model_copy(update={"review_depth": depth, "depth_reason": why})
+    # 범위 사유만 걸린 거래처는 Case가 아니라 절차 목록으로 (설정 review_depth.scope_only)
+    moved = [c for c in cases if is_scope_only(c, cfg)]
+    if cfg["review_depth"].get("scope_only", "procedure_list") == "procedure_list":
+        cases = [c for c in cases if not is_scope_only(c, cfg)]
+    else:
+        moved = []
     cases.sort(key=lambda c: (c.review_depth != "full", PRIORITY_RANK[c.review_priority], -c.total_amount,
                               c.case_id))
+    procedure_lists = build_procedure_lists(units, included, cases, index, cfg)
 
     not_selected = []
     for uid, d in decisions.items():
@@ -190,6 +248,12 @@ def finalize(data: NormalizedData, index: LedgerIndex, risk: RiskAssessment, uni
         "cases_check_list": sum(c.review_depth == "check" for c in cases),
         "cases_safety_net": sum(any(r.code == "XK-1" for r in c.reasons) for c in cases),
         "linked_transactions": len({t for c in cases for t in c.txn_ids}),
+        "scope_only_to_lists": len(moved),
+        "procedure_lists": len(procedure_lists),
+        "procedure_items": sum(len(p.items) for p in procedure_lists),
+        # 증빙 확인 대상 전표 = Case 전표 ∪ 절차 목록 전표
+        "selected_transactions": len({t for c in cases for t in c.txn_ids}
+                                     | {i.txn_id for p in procedure_lists for i in p.items}),
         "llm_calls": len(calls),
         "llm_input_tokens": usage["prompt_tokens"],
         "llm_output_tokens": usage["completion_tokens"],
@@ -198,7 +262,7 @@ def finalize(data: NormalizedData, index: LedgerIndex, risk: RiskAssessment, uni
         closing_date=closing,
         diagnostics={"engine": "cycle", "risk": risk.model_dump(mode="json"), "signals": diagnostics,
                      "coverage": coverage, "handoff": build_handoff(cfg, diagnostics, coverage)},
-        cases=cases, not_selected=not_selected, stats=stats)
+        cases=cases, not_selected=not_selected, stats=stats, procedure_lists=procedure_lists)
     trace = {
         "units": {uid: u.model_dump(mode="json") for uid, u in units.items()},
         "decisions": {uid: d.model_dump(mode="json") for uid, d in decisions.items()},

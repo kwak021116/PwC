@@ -87,6 +87,10 @@ def _run_cycle(data_dir: Path, run_dir: Path, run_id: str, settings: dict[str, A
           f"전표 {st['linked_transactions']}/{st['total_transactions']}건) · LLM 판정 {st['sent_to_ai']}건 · "
           f"제외 {st['pruned_by_ai']}건 · LLM {st['llm_calls']}회 · 입력 토큰 {usage['prompt_tokens']:,} · {seconds}초")
     print(f"    검토 깊이: 정밀 검토 {st['cases_full_review']}건 · 확인 목록 {st['cases_check_list']}건")
+    for p in result.procedure_lists:
+        in_case = sum(i.case_id is not None for i in p.items)
+        print(f"    [절차 목록] {p.procedure_id} ({', '.join(p.reason_codes)}) 전표 {len(p.items)}건 · "
+              f"거래처 {p.counterparties}곳 · {p.total_amount:,}원" + (f" · 이상 Case와 겹침 {in_case}건" if in_case else ""))
     for c in result.cases:
         depth = {"full": "정밀", "check": "확인"}.get(c.review_depth or "", "-")
         print(f"    - [{depth}·{c.review_priority}] {c.case_id} {c.counterparty_name} {len(c.txn_ids)}건 "

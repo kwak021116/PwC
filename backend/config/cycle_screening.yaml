@@ -127,6 +127,10 @@ review_depth:
   scope_reasons: [RC-1, RT-1, RT-2, RT-3, XK-1, XS-1]
   full_at: performance          # 이상 사유가 있고 Case 금액이 이 기준 이상이면 정밀 검토
   full_min_assertions: 2        # 또는 서로 다른 주장이 이만큼 이상 걸리면 정밀 검토 (위험이 겹침)
+  # 범위 사유만 걸린 거래처를 어디로 보낼지. procedure_list = Case로 만들지 않고 절차 목록(procedure_lists)에만 둔다
+  # (Cut-off 테스트처럼 목록 전체를 한 절차로 대조). case = 예전처럼 check Case로도 만든다.
+  # 절차 목록은 두 방식 모두 만들며, 이상 Case에 있는 전표도 목록에 넣고 case_id로 표시한다 (절차 모집단이 완전하도록).
+  scope_only: procedure_list
 
 # ── 사유 코드 (설계 문서 6.4) ───────────────────────────────────────────
 # effect: include = 기준 이상이면 Code가 포함 / llm = LLM 판정 (원장으로 해소 가능) /
