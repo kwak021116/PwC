@@ -20,6 +20,9 @@ fields:
   memo:
     description: 비고·적요 (자유 문구)
     synonyms: [비고, 적요, 메모, 내용, 설명, Remarks, Memo, Description, Note]
+  contract_no:
+    description: 계약번호 (거래가 속한 계약서 번호)
+    synonyms: [계약번호, 계약No, 계약코드, Contract No, Contract Number, Contract ID, Agreement No]
   country:
     description: 거래처 국가 (매출)
     synonyms: [국가, 국가명, Country]
@@ -51,10 +54,10 @@ fields:
 ledgers:
   AR:
     required: [txn_id, date, counterparty_code, counterparty_name, amount]
-    optional: [memo, country, domestic_foreign, item_code, item_name, quantity, unit_price, ship_date]
+    optional: [memo, contract_no, country, domestic_foreign, item_code, item_name, quantity, unit_price, ship_date]
   AP:
     required: [txn_id, date, counterparty_code, counterparty_name, amount]
-    optional: [memo, account_code, account_name]
+    optional: [memo, contract_no, account_code, account_name]
 
 # 국내외구분 값 중 해외를 뜻하는 값
 foreign_labels: [해외, 수출, Foreign, Overseas, Export]

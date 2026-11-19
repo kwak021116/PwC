@@ -26,6 +26,8 @@ class LLMSettings(BaseModel):
     verbosity: Literal["low", "medium", "high"]
     max_output_tokens: int = Field(gt=0)
     timeout_seconds: float = Field(gt=0)
+    overload_retries: int = Field(ge=0)
+    overload_backoff_seconds: float = Field(ge=0)
     budget_usd_per_run: float = Field(gt=0)
     input_per_1m: float = Field(ge=0)
     output_per_1m: float = Field(ge=0)

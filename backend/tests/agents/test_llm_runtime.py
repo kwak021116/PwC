@@ -80,6 +80,30 @@ def test_flex_rejection_falls_back_to_default_once(monkeypatch):
         llm_runtime.ask_json("지시", "질문", SCHEMA, "yes_no", client=FakeClient(FakeError(400)))
 
 
+def test_overload_retries_with_backoff_then_succeeds(monkeypatch):
+    s = llm_runtime.load_llm_settings().model_copy(
+        update={"service_tier": "flex", "overload_retries": 2, "overload_backoff_seconds": 5})
+    monkeypatch.setattr(client_mod, "load_llm_settings", lambda profile=None: s)
+    waits = []
+    monkeypatch.setattr(client_mod.time, "sleep", waits.append)
+    # 1차 시도: flex 503 → default 503, 2차 시도: flex 503 → default 성공
+    fake = FakeClient(FakeError(503), FakeError(503), FakeError(503), _resp(tier="default"))
+    data, _ = llm_runtime.ask_json("지시", "질문", SCHEMA, "n", client=fake)
+    assert data["answer"] == "예"
+    assert [c["service_tier"] for c in fake.calls] == ["flex", "default", "flex", "default"]
+    assert waits == [1, 5, 1]  # 등급 전환 1초, 시도 사이 5초(다음은 10초)
+
+
+def test_overload_gives_up_after_configured_retries(monkeypatch):
+    s = llm_runtime.load_llm_settings().model_copy(
+        update={"service_tier": "default", "overload_retries": 1, "overload_backoff_seconds": 0})
+    monkeypatch.setattr(client_mod, "load_llm_settings", lambda profile=None: s)
+    fake = FakeClient(FakeError(503), FakeError(503))
+    with pytest.raises(FakeError):
+        llm_runtime.ask_json("지시", "질문", SCHEMA, "n", client=fake)
+    assert len(fake.calls) == 2
+
+
 def test_cost_uses_flex_discount_and_budget_blocks_next_call(monkeypatch):
     s = llm_runtime.load_llm_settings().model_copy(update={"budget_usd_per_run": 0.05})
     monkeypatch.setattr(client_mod, "load_llm_settings", lambda profile=None: s)

@@ -54,6 +54,28 @@ def _transient(exc: BaseException) -> bool:
     return type(exc).__name__ in ("APITimeoutError", "APIConnectionError")
 
 
+def _create_with_retry(api: Any, kwargs: dict[str, Any], s: Any) -> tuple[Any, str]:
+    """한 번의 시도 = 설정 등급(flex) → 거절되면 default 1회. 일시 오류(429·5xx·타임아웃)로 시도 전체가
+    실패하면 overload_backoff_seconds × 2^n 기다렸다가 overload_retries번까지 다시 시도한다.
+    일시 오류가 아니면(잘못된 요청 등) 재시도하지 않고 바로 올린다."""
+    last: BaseException | None = None
+    for attempt in range(1 + s.overload_retries):
+        tiers = [kwargs["service_tier"]] + (["default"] if kwargs["service_tier"] == "flex" else [])
+        for i, tier in enumerate(tiers):
+            try:
+                return api.responses.create(**{**kwargs, "service_tier": tier}), tier
+            except Exception as exc:
+                if not _transient(exc):
+                    raise
+                last = exc
+                if i + 1 < len(tiers):
+                    time.sleep(1)  # flex 거절 → 기본 등급으로
+        if attempt < s.overload_retries:
+            time.sleep(s.overload_backoff_seconds * 2**attempt)
+    assert last is not None
+    raise last
+
+
 def first_json_object(text: str) -> dict[str, Any] | None:
     """본문이 순수 JSON이 아닐 때(두 번 이어 붙음, 앞에 메모)를 대비해 처음 온전한 객체를 읽는다."""
     dec, i = json.JSONDecoder(), text.find("{")
@@ -106,21 +128,8 @@ def ask_json(
     if s.sends_temperature:
         kwargs["temperature"] = s.temperature
 
-    api = client or _get_client()
-    for _ in range(2):
-        try:
-            resp = api.responses.create(**kwargs)
-            break
-        except Exception as exc:
-            if kwargs.get("service_tier") == "flex" and _transient(exc):
-                kwargs["service_tier"] = "default"  # flex 거절 → 기본 등급으로 한 번 더
-                time.sleep(1)
-                continue
-            raise
-    else:
-        raise RuntimeError("flex·default 모두 실패")
-
-    tier = getattr(resp, "service_tier", None) or kwargs["service_tier"]
+    resp, sent_tier = _create_with_retry(client or _get_client(), kwargs, s)
+    tier = getattr(resp, "service_tier", None) or sent_tier
     usage = resp.usage
     usd = s.cost_usd(usage.input_tokens, usage.output_tokens, tier)
     with _lock:
