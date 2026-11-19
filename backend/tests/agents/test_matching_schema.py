@@ -7,7 +7,6 @@ from pydantic import ValidationError
 
 from atech_review.config import PROJECT_ROOT, load_yaml
 from atech_review.matching_schema import (
-    Conflict,
     ContractBundle,
     DocumentRef,
     MatchBasis,
@@ -20,7 +19,7 @@ from atech_review.schema import SourceRef, Transaction
 CONTRACT = DocumentRef(file_name="c.pdf", page=1, role="contract", document_no="K-1")
 EVIDENCE = DocumentRef(file_name="e.pdf", page=1, role="evidence")
 POLICY = DocumentRef(file_name="p.pdf", page=1, role="policy")
-BASIS = [MatchBasis(method="link_table", detail="연결표 2행")]
+BASIS = [MatchBasis(method="txn_id", detail="원문에 전표번호")]
 
 
 def _txn(txn_id: str, contract_no: str | None = "K-1") -> Transaction:
@@ -65,15 +64,6 @@ def test_missing_allows_only_policy_documents():
         _match("T1", "missing", docs=[CONTRACT], basis=[])
 
 
-def test_conflict_requires_conflict_items_and_vice_versa():
-    c = Conflict(field="contract_no", ledger_value="K-1", document_value="K-2", source="연결표 2행")
-    assert _match("T1", "conflict", conflicts=[c]).needs_data_request
-    with pytest.raises(ValidationError, match="상충 항목이 필요"):
-        _match("T1", "conflict")
-    with pytest.raises(ValidationError, match="conflict여야"):
-        _match("T1", "linked", conflicts=[c])
-
-
 def test_linked_requires_basis():
     with pytest.raises(ValidationError, match="매칭 근거"):
         _match("T1", "linked", basis=[])
@@ -100,7 +90,7 @@ def test_result_covers_every_transaction_once():
     missing = _match("T3", "missing", docs=[], basis=[])
     result = MatchingResult(bundles=[_bundle("T1", "T2")], data_requests=[missing],
                             common_documents=[POLICY], total_transactions=3)
-    assert result.stats == {"연결됨": 2, "일부만": 0, "없음": 1, "상충": 0}
+    assert result.stats == {"연결됨": 2, "일부만": 0, "없음": 1}
 
     with pytest.raises(ValidationError, match="원장 4건"):
         MatchingResult(bundles=[_bundle("T1", "T2")], data_requests=[missing], total_transactions=4)

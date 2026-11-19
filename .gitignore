@@ -41,8 +41,7 @@ Thumbs.db
 __MACOSX/
 .vscode/
 
-# Shared course documents, originals and local replay results
-/docs/
+# Course originals and local replay results (docs/ holds team design docs and is tracked)
 /data/*
 !/data/raw/
 /data/raw/*
