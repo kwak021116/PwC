@@ -2,6 +2,10 @@
 
 삼일PwC 회계사의 결산검토를 지원하는 수업용 프로토타입입니다. FastAPI 서버에 HTML·CSS·JavaScript SPA를 연결하고, CrewAI 기반 분석으로 원장과 계약서·증빙을 검토합니다. 화면용 목업 모드는 제거했고 실제 API만 사용합니다.
 
+> **구조 개편 중:** 이 README는 현재 실행되는 구버전 파이프라인(원장 스크리닝 → CrewAI 증빙 검토)을 설명합니다.
+> 새 구조(계약서 ↔ 원장 매칭 → 계약 단위 전수 검토, LangGraph 기반)는 [docs/architecture.md](docs/architecture.md),
+> 개발 방식은 [docs/development.md](docs/development.md)를 참고하세요.
+
 ## 설치 및 실행
 
 프로젝트 루트에서 **Python 3.12**로 실행하세요. 웹 화면 실행에는 Node.js 설치나 프론트 빌드가 필요하지 않습니다.
@@ -72,8 +76,9 @@ Case 수·계산값·판단은 실제 분석 결과를 사용합니다. 자료 �
 | `backend/tests/`, `frontend/tests/` | 자동 테스트; 프론트 fixture는 테스트에만 사용 |
 | `tools/evaluation/` | 평가·결과 추적·입력 변형 도구 |
 | `scripts/` | 로컬 실행 스크립트 |
+| `docs/` | 팀 설계 문서 (아키텍처·개발 방식) |
 
-`data/raw/`의 수업용 입력 13개는 포함합니다. `docs/`, 그 밖의 `data/` 자료, 강사용 자료, 실행 스냅샷, 스크린샷, 결과물, DB, `.env`, `.venv`, `node_modules`는 Git에서 제외합니다. 로컬 파일은 삭제하지 않습니다. 웹 API 문서는 서버의 `/docs`에서 확인할 수 있습니다.
+`data/raw/`의 수업용 입력 13개는 포함합니다. 그 밖의 `data/` 자료, 강사용 자료, 실행 스냅샷, 스크린샷, 결과물, DB, `.env`, `.venv`, `node_modules`는 Git에서 제외합니다. 로컬 파일은 삭제하지 않습니다. 웹 API 문서는 서버의 `/docs`에서 확인할 수 있습니다.
 
 ## 결과 저장과 재시작
 
