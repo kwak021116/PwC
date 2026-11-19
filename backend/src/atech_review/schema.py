@@ -37,6 +37,7 @@ class Transaction(BaseModel):
     counterparty_name: str
     amount: int  # 공급가액 (원)
     memo: str | None = None
+    contract_no: str | None = None  # 원장에 계약번호 열이 있을 때만 (1번 매칭의 근거)
     # 매출원장 전용
     country: str | None = None
     is_foreign: bool | None = None

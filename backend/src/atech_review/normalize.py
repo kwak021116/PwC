@@ -204,6 +204,7 @@ def load_ledger(
             "counterparty_name": _to_str(raw["counterparty_name"]),
             "amount": _to_int(raw["amount"]),
             "memo": _to_str(raw.get("memo")),
+            "contract_no": _to_str(raw.get("contract_no")),
             "source": SourceRef(file=path.name, sheet=ws.title, row=header_row + 1 + offset),
         }
         if ledger == "AR":
