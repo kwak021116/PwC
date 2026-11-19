@@ -28,7 +28,10 @@ if not os.getenv("OPENAI_API_KEY"):
     raise SystemExit("통합본 .env에 OPENAI_API_KEY가 없습니다.")
 
 print(f"프로젝트 .env 적용: {project_root / '.env'}", flush=True)
-print(f"모델: {os.getenv('OPENAI_MODEL', 'gpt-4.1-mini')}", flush=True)
+import sys
+sys.path.insert(0, str(project_root / "backend" / "src"))
+from llm_runtime import load_llm_settings
+print(f"모델: {load_llm_settings().model} (backend/config/llm.yaml)", flush=True)
 
 import uvicorn
 

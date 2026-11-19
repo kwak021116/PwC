@@ -1,6 +1,6 @@
 """To-Be 1·2 결과 캐시 — 같은 입력이면 다시 실행하지 않고(LLM 호출 0회) 저장된 결과를 쓴다.
 
-캐시 키 = 입력 Excel 3개 + 설정·프롬프트(config/*.yaml) + 1·2단계 코드 + 모델명의 해시.
+캐시 키 = 입력 Excel 3개 + 설정·프롬프트(config/*.yaml, LLM 설정 llm.yaml 포함) + 1·2단계 코드의 해시.
 이 중 하나라도 바뀌면 키가 달라져 다시 실행한다. schema.py·main.py는 키에 넣지 않는다
 (다음 단계가 고칠 수 있는 파일). 대신 읽을 때 형식 검증에 실패하면 캐시가 없는 것으로 본다.
 
@@ -16,20 +16,20 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from pydantic import ValidationError
 
+from llm_runtime import load_llm_settings
+
 from .config import CONFIG_DIR, PROJECT_ROOT
 from .schema import NormalizedData, ScreeningResult
 
 CACHE_DIR = PROJECT_ROOT / "cache" / "stage12"
-CONFIG_FILES = ("settings.yaml", "columns.yaml", "checklist.yaml", "tasks.yaml", "agents.yaml")
-STAGE_MODULES = ("normalize.py", "column_mapping.py", "facts.py", "analytics.py", "claims.py",
-                 "screening.py", "llm.py")
+CONFIG_FILES = ("settings.yaml", "columns.yaml", "checklist.yaml", "tasks.yaml", "agents.yaml", "llm.yaml")
+STAGE_MODULES = ("normalize.py", "column_mapping.py", "facts.py", "analytics.py", "claims.py", "screening.py")
 SRC_DIR = Path(__file__).resolve().parent
 
 
@@ -42,7 +42,7 @@ def key_parts(data_dir: Path, files: dict[str, str]) -> dict[str, str]:
     parts = {f"input/{name}": _sha(data_dir / name) for name in sorted(files.values())}
     parts |= {f"config/{name}": _sha(CONFIG_DIR / name) for name in CONFIG_FILES}
     parts |= {f"code/{name}": _sha(SRC_DIR / name) for name in STAGE_MODULES}
-    parts["model"] = os.environ.get("OPENAI_MODEL", "gpt-4.1-mini")
+    parts["model"] = load_llm_settings().model  # 키는 llm.yaml 해시로 이미 바뀐다. manifest 표시용
     return parts
 
 

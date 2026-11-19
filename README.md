@@ -31,7 +31,7 @@ Copy-Item .env.example .env
 - 화면: [http://localhost:8080](http://localhost:8080)
 - 실제 HTTP API 명세: [http://localhost:8080/docs](http://localhost:8080/docs)
 
-`.env.example`의 `OPENAI_MODEL` 기본값은 `gpt-4.1-mini`입니다. `CREWAI_DISABLE_TELEMETRY=true`, `CREWAI_TRACING_ENABLED=false`, `OTEL_SDK_DISABLED=true`는 외부 통계·추적 기능을 끄는 옵션이며 로컬 검토 결과·토큰 집계는 유지됩니다. 분석 워커의 추적은 기본 비활성화이며, `.env`에 `CREWAI_TRACING_ENABLED=true`를 명시하면 tracing과 OpenTelemetry를 활성화합니다. API 키는 서버에서만 사용하고 Git에 올리지 않습니다. 실제 분석은 LLM API 비용이 발생합니다.
+모델·추론 강도·처리 등급·예산 등 모든 LLM 설정은 [`backend/config/llm.yaml`](backend/config/llm.yaml) 한 곳에서 관리하며, 코드는 `backend/src/llm_runtime`을 통해서만 LLM을 호출합니다. `.env`에는 `OPENAI_API_KEY`만 둡니다. `CREWAI_DISABLE_TELEMETRY=true`, `CREWAI_TRACING_ENABLED=false`, `OTEL_SDK_DISABLED=true`는 외부 통계·추적 기능을 끄는 옵션이며 로컬 검토 결과·토큰 집계는 유지됩니다. 분석 워커의 추적은 기본 비활성화이며, `.env`에 `CREWAI_TRACING_ENABLED=true`를 명시하면 tracing과 OpenTelemetry를 활성화합니다. API 키는 서버에서만 사용하고 Git에 올리지 않습니다. 실제 분석은 LLM API 비용이 발생합니다.
 
 ## 자료 준비와 사용 순서
 

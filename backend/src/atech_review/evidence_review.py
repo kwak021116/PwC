@@ -14,9 +14,12 @@ from typing import Any
 from crewai import Agent, Crew, Process, Task
 from pydantic import ValidationError
 
+from llm_runtime import crewai_max_iter, make_crewai_llm
+
 from .config import load_yaml
 from .document_reader import format_document_bundle
 from .evidence_schema import (
+    REQUIRED_REQUIREMENTS,
     CalculationParameter,
     CalculationRequest,
     DocumentRecord,
@@ -25,9 +28,7 @@ from .evidence_schema import (
     EvidenceFinding,
     EvidenceRequirement,
     EvidenceReviewResult,
-    REQUIRED_REQUIREMENTS,
 )
-from .llm import make_llm
 from .schema import Case
 
 ReviewRunner = Callable[[dict[str, Any]], tuple[EvidenceBatchDraft, dict[str, int]]]
@@ -631,14 +632,14 @@ def validate_batch(batch: EvidenceBatchDraft, cases: list[Case], documents: list
     return errors
 
 
-def _make_runner(llm_cfg: dict[str, Any], verbose: bool) -> ReviewRunner:
+def _make_runner(verbose: bool) -> ReviewRunner:
     def run(inputs: dict[str, Any]) -> tuple[EvidenceBatchDraft, dict[str, int]]:
         agent = Agent(
             config=load_yaml("evidence_agents.yaml")["evidence_review_agent"],
-            llm=make_llm(llm_cfg),
+            llm=make_crewai_llm(),
             tools=[],
             allow_delegation=False,
-            max_iter=llm_cfg.get("max_iter", 12),
+            max_iter=crewai_max_iter(),
             verbose=verbose,
         )
         task = Task(config=load_yaml("evidence_tasks.yaml")["evidence_review_task"], agent=agent)
@@ -654,11 +655,10 @@ def review_case_group(
     cases: list[Case],
     documents: list[DocumentRecord],
     closing_date: Any,
-    llm_cfg: dict[str, Any],
     verbose: bool = False,
     runner: ReviewRunner | None = None,
 ) -> tuple[list[EvidenceReviewResult], dict[str, int]]:
-    call = runner or _make_runner(llm_cfg, verbose)
+    call = runner or _make_runner(verbose)
     feedback, usage, last_errors, batch = "(없음)", {}, [], None
     review_cues = document_review_cues(documents)
     policies = load_yaml("evidence_rules.yaml").get("review_policies", {})
