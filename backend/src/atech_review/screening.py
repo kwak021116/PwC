@@ -16,11 +16,12 @@ from typing import Any
 from crewai import Agent, Crew, Process, Task
 from pydantic import BaseModel
 
+from llm_runtime import crewai_max_iter, make_crewai_llm
+
 from .analytics import build_population
 from .claims import fact_check, verify_claim
 from .config import load_yaml
 from .facts import LedgerIndex
-from .llm import make_llm
 from .schema import (
     CLAIM_TYPES,
     PERSPECTIVE_CODES,
@@ -55,13 +56,13 @@ class Usage:
                 self.totals[k] = self.totals.get(k, 0) + v
 
 
-def _run_task(task_key: str, output_model: type[BaseModel], inputs: dict[str, Any], llm_cfg: dict[str, Any],
+def _run_task(task_key: str, output_model: type[BaseModel], inputs: dict[str, Any],
               usage: Usage, verbose: bool) -> BaseModel:
     agent = Agent(
         config=load_yaml("agents.yaml")["transaction_screening_agent"],
-        llm=make_llm(llm_cfg),
+        llm=make_crewai_llm(),
         allow_delegation=False,
-        max_iter=llm_cfg.get("max_iter", 12),
+        max_iter=crewai_max_iter(),
         verbose=verbose,
     )
     task = Task(config=load_yaml("tasks.yaml")[task_key], agent=agent, output_pydantic=output_model)
@@ -142,7 +143,7 @@ def check_row(d: RowDecision, row: ScopeRow, index: LedgerIndex) -> list[str]:
     return errors
 
 
-def run_triage(rows: list[ScopeRow], ctx: ScreeningContext, index: LedgerIndex, llm_cfg: dict[str, Any],
+def run_triage(rows: list[ScopeRow], ctx: ScreeningContext, index: LedgerIndex,
                scr_cfg: dict[str, Any], usage: Usage, verbose: bool) -> list[RowRecord]:
     """가지치기 대상 행을 chunk_size행씩 묻고, 검산에 실패한 행만 다시 묻는다."""
     by_id = {r.row_id: r for r in rows}
@@ -157,7 +158,7 @@ def run_triage(rows: list[ScopeRow], ctx: ScreeningContext, index: LedgerIndex, 
             inputs = {"closing_date": ctx.closing_date.isoformat(), "claim_types": claim_types,
                       "table": "\n".join(by_id[rid].text for rid in ids), "feedback": feedback or "(없음)"}
             try:
-                draft = _run_task("triage_task", TriageDraft, inputs, llm_cfg, usage, verbose)
+                draft = _run_task("triage_task", TriageDraft, inputs, usage, verbose)
             except Exception as e:  # noqa: BLE001
                 for rid in ids:
                     last_errors[rid] = [f"출력 형식 오류: {str(e)[:200]}"]
@@ -303,7 +304,7 @@ def run_population(ctx: ScreeningContext, data: NormalizedData, scr_cfg: dict[st
     return build_population(data, LedgerIndex(data, ctx), scr_cfg["procedures"])
 
 
-def run_screening(ctx: ScreeningContext, data: NormalizedData, llm_cfg: dict[str, Any], scr_cfg: dict[str, Any],
+def run_screening(ctx: ScreeningContext, data: NormalizedData, scr_cfg: dict[str, Any],
                   verbose: bool = False):
     index = LedgerIndex(data, ctx)
     usage = Usage()
@@ -317,7 +318,7 @@ def run_screening(ctx: ScreeningContext, data: NormalizedData, llm_cfg: dict[str
 
     records = [RowRecord(row=r, decided_by="Code") for r in code_rows]
     if ai_rows:
-        records += run_triage(ai_rows, ctx, index, llm_cfg, scr_cfg, usage, verbose)
+        records += run_triage(ai_rows, ctx, index, scr_cfg, usage, verbose)
     pruned = sum(1 for r in records if r.decision and r.decision.normal)
     failed = sum(1 for r in records if r.decided_by == "AI" and r.decision is None)
     print(f"    [가지치기] {len(ai_rows)}곳 중 제외 {pruned}곳" + (f" · 검산 실패로 남김 {failed}곳" if failed else ""),

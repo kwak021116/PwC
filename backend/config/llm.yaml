@@ -1,0 +1,25 @@
+# 모든 LLM 호출의 단일 설정. 코드 어디서든 llm_runtime.load_llm_settings()로만 읽는다.
+# 모델·추론 강도·처리 등급을 바꾸려면 이 파일만 고친다 (.env의 OPENAI_MODEL은 쓰지 않는다).
+
+model: gpt-6-luna
+effort: none              # reasoning.effort. none이면 추론 토큰을 거의 쓰지 않음
+temperature: 0            # effort가 none일 때만 전송
+service_tier: flex        # 단가 50%. 거절(429·5xx·타임아웃)되면 default로 한 번 더
+verbosity: low
+max_output_tokens: 16000  # 잘림 방지용 넉넉한 상한. 비용은 실제 출력 토큰만큼만 든다
+timeout_seconds: 60
+budget_usd_per_run: 0.05  # 실행(프로세스) 단위 상한. 넘으면 다음 호출을 막는다
+
+# 비용 계산용 단가 (USD / 100만 토큰). 공식 가격표에서 다시 확인해야 한다.
+input_per_1m: 0.10
+output_per_1m: 0.50
+flex_discount: 0.5
+
+# CrewAI Agent에만 쓰는 값
+crewai:
+  max_iter: 12            # Task당 Agent의 추론 반복 상한
+
+# 호출처별로 위 기본값 일부만 바꾼다. 적지 않은 값은 기본값을 그대로 쓴다.
+profiles:
+  subgraph:               # 3·4번 CrewAI 서브그래프 (changhoon_review)
+    service_tier: default # CrewAI 경로는 flex 거절 시 재시도가 없어서 기본 등급으로 돌린다

@@ -74,7 +74,7 @@ def run_integrated(
     if on_progress:
         on_progress("stage_3", "3단계 Evidence Review 실행 중")
     catalog, evidence_results, evidence_stats = run_stage3(
-        stage12.result, data_path, settings["llm"], verbose=verbose
+        stage12.result, data_path, verbose=verbose
     )
     _write(run_dir / "03_document_catalog.json", catalog)
     _write(run_dir / "03_evidence_results.json", evidence_results)

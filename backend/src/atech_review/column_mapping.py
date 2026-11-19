@@ -11,8 +11,9 @@ from typing import Any
 from crewai import Agent, Crew, Process, Task
 from pydantic import BaseModel, Field
 
+from llm_runtime import make_crewai_llm
+
 from .config import load_yaml
-from .llm import make_llm
 
 
 class FieldMatch(BaseModel):
@@ -24,7 +25,7 @@ class ColumnMappingDraft(BaseModel):
     matches: list[FieldMatch]
 
 
-def make_ai_mapper(llm_cfg: dict[str, Any], usage: dict[str, int] | None = None):
+def make_ai_mapper(usage: dict[str, int] | None = None):
     agents_cfg = load_yaml("agents.yaml")
     tasks_cfg = load_yaml("tasks.yaml")
 
@@ -36,7 +37,7 @@ def make_ai_mapper(llm_cfg: dict[str, Any], usage: dict[str, int] | None = None)
         descriptions: dict[str, str],
         feedback: str | None,
     ) -> dict[str, str]:
-        agent = Agent(config=agents_cfg["column_mapping_agent"], llm=make_llm(llm_cfg), allow_delegation=False)
+        agent = Agent(config=agents_cfg["column_mapping_agent"], llm=make_crewai_llm(), allow_delegation=False)
         task = Task(config=tasks_cfg["column_mapping_task"], agent=agent, output_pydantic=ColumnMappingDraft)
         crew = Crew(agents=[agent], tasks=[task], process=Process.sequential)
         out = crew.kickoff(inputs={

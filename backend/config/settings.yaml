@@ -40,6 +40,4 @@ screening:
 
   # 2-2: 사실 점검(config/checklist.yaml, Code) → 설명할 수 없는 사실이 없는 행만 AI가 가지치기
 
-llm:
-  temperature: 0
-  max_iter: 12             # Task당 Agent의 추론 반복 상한
+# LLM 설정은 config/llm.yaml 한 곳에서만 관리한다.
