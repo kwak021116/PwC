@@ -7,6 +7,7 @@ from atech_review.analytics import build_population
 from atech_review.config import PROJECT_ROOT
 from atech_review.schema import RowRecord
 from atech_review.screening import build_rows, finalize
+from llm_runtime import load_llm_settings
 
 
 def test_key_is_stable_and_tracks_inputs(settings, tmp_path, monkeypatch):
@@ -24,7 +25,9 @@ def test_key_is_stable_and_tracks_inputs(settings, tmp_path, monkeypatch):
     (copy / name).write_bytes((copy / name).read_bytes() + b"\0")  # 원장이 바뀌면 키가 바뀐다
     assert cache.cache_key(cache.key_parts(copy, settings["files"])) != cache.cache_key(parts)
 
-    monkeypatch.setenv("OPENAI_MODEL", "other-model")  # 모델이 바뀌어도 키가 바뀐다
+    assert "config/llm.yaml" in parts  # LLM 설정 파일이 바뀌면 키가 바뀐다
+    other = load_llm_settings().model_copy(update={"model": "other-model"})
+    monkeypatch.setattr(cache, "load_llm_settings", lambda: other)  # 모델이 바뀌어도 키가 바뀐다
     assert cache.cache_key(cache.key_parts(raw, settings["files"])) != cache.cache_key(parts)
 
 

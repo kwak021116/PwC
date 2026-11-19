@@ -78,7 +78,7 @@ def main(argv: list[str] | None = None) -> int:
     t0 = time.perf_counter()
     mapping_usage: dict[str, int] = {}
     data = normalize(data_dir, settings["files"], closing.year, load_yaml("columns.yaml"),
-                     mapper=make_ai_mapper(settings["llm"], mapping_usage))
+                     mapper=make_ai_mapper(mapping_usage))
     ctx = build_context(data, closing)
     _write(run_dir / "01_sales.json", data.sales)
     _write(run_dir / "01_expenses.json", data.expenses)
@@ -117,7 +117,7 @@ def main(argv: list[str] | None = None) -> int:
 
         t0 = time.perf_counter()
         result, population, records, usage = run_screening(
-            ctx, data, settings["llm"], settings["screening"], args.verbose)
+            ctx, data, settings["screening"], args.verbose)
         _write(run_dir / "02_screening_result.json", result)  # ← 3단계(Evidence Review) 입력
         _write(run_dir / "02_population.json", population)
         _write(run_dir / "02_triage.json", records)

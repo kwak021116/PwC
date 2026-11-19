@@ -60,7 +60,6 @@ def make_pending_requests(results: list[EvidenceReviewResult]) -> list[PendingRe
 def run_stage3(
     screening: ScreeningResult,
     data_dir: Path,
-    llm_cfg: dict[str, Any],
     verbose: bool = False,
     reviewer: ReviewRunner | None = None,
 ) -> tuple[list[DocumentRecord], list[EvidenceReviewResult], dict[str, Any]]:
@@ -83,7 +82,7 @@ def run_stage3(
             continue
         try:
             reviewed, group_usage = review_case_group(
-                cases, documents, screening.closing_date, llm_cfg, verbose, reviewer
+                cases, documents, screening.closing_date, verbose, reviewer
             )
         except Exception as exc:  # noqa: BLE001
             reviewed, group_usage = (
@@ -148,7 +147,7 @@ def main(argv: list[str] | None = None) -> int:
     stage12 = load_stage12(args.data_dir, source=args.source, pick=args.pick, seed=args.seed)
     run_dir = _prepare_run_dir(stage12, args.run_dir)
     data_dir = (PROJECT_ROOT / (args.data_dir or settings["data_dir"])).resolve()
-    catalog, results, stats = run_stage3(stage12.result, data_dir, settings["llm"], args.verbose)
+    catalog, results, stats = run_stage3(stage12.result, data_dir, args.verbose)
     pending = [item for item in results if item.workflow_status == "Pending"]
     _write(run_dir / "03_document_catalog.json", catalog)
     _write(run_dir / "03_evidence_results.json", results)

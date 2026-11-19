@@ -2,7 +2,6 @@
 
 import hashlib
 import json
-import os
 import unicodedata
 from datetime import date
 from pathlib import Path, PurePosixPath
@@ -15,6 +14,7 @@ from pydantic import BaseModel, Field
 
 from backend.services import analysis, store
 from backend.services.result_adapter import transaction
+from llm_runtime import load_llm_settings  # backend/src는 analysis 모듈이 sys.path에 넣는다
 
 router = APIRouter(prefix="/api/v1", tags=["review"])
 
@@ -217,7 +217,7 @@ def create_manifest(dataset_id: str, body: ManifestInput):
             "excluded_files": [],
             "rule_version": "to-be-1-6",
             "prompt_version": "week-4",
-            "model": os.environ.get("OPENAI_MODEL", "gpt-4.1-mini"),
+            "model": load_llm_settings().model,
             "created_at": analysis.now(),
         }
         return store.put("manifest", manifest["manifest_id"], manifest)

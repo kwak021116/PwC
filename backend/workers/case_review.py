@@ -10,7 +10,6 @@ from backend.workers.full_review import atomic_write  # noqa: E402
 def main(directory):
     from dotenv import load_dotenv
 
-    from atech_review.config import load_settings
     from atech_review.evidence_schema import EvidenceReviewResult
     from atech_review.integration_handoff import build_review_packages
     from atech_review.schema import NormalizedData, ScreeningResult
@@ -35,7 +34,7 @@ def main(directory):
             if inputs["return_stage"] == "Calculation" and inputs.get("evidence_native"):
                 evidence = [EvidenceReviewResult.model_validate(inputs["evidence_native"])]
             else:
-                _, evidence, _ = run_stage3(screening, directory / "inputs", load_settings()["llm"])
+                _, evidence, _ = run_stage3(screening, directory / "inputs")
             calculations, _ = run_stage4(screening, evidence, normalized)
             package = build_review_packages(screening, evidence, calculations, inputs["backend_run_id"])[0]
         package.case_version = inputs["case_version"]
