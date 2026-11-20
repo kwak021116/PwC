@@ -50,7 +50,7 @@ def evaluate(data_dir: Path) -> dict:
         "data_dir": str(data_dir),
         "transactions": len(txns),
         "status": got.stats,
-        "bundles": len(got.bundles),
+        "bundles": got.bundle_stats,
         "agent": {"ambiguous": report.ambiguous, "resolved": report.resolved_by_agent,
                   "unresolved": len(report.unresolved), "failed_documents": report.failed_documents},
         "unlinked_documents": [d.file_name for d in got.unlinked_documents],  # 사람 검토로 보고된 문서

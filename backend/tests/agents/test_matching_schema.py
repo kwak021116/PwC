@@ -73,7 +73,8 @@ def test_bundle_rejects_other_contract_and_data_request_txns():
     b = _bundle("T1", "T2")
     assert b.txn_ids == ["T1", "T2"] and b.total_amount == 200
     with pytest.raises(ValidationError, match="다른 계약"):
-        ContractBundle(contract_no="K-2", counterparty_names=["거래처"], contract_documents=[CONTRACT],
+        other = DocumentRef(file_name="c2.pdf", page=1, role="contract", document_no="K-2")
+        ContractBundle(contract_no="K-2", counterparty_names=["거래처"], contract_documents=[other],
                        transactions=[_txn("T1")], matches=[_match("T1", "linked")])
     with pytest.raises(ValidationError, match="자료요청"):
         ContractBundle(contract_no="K-1", counterparty_names=["거래처"], contract_documents=[CONTRACT],

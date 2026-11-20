@@ -146,13 +146,14 @@ def test_line_without_amount_links_by_unique_date():
     assert [lk.txn_id for lk in out.links] == ["T1"] and not out.ambiguous
 
 
-def test_zero_amount_line_with_counterparty_goes_to_agent():
-    """'장려금 미반영 / 0' 같은 줄은 금액으로 못 잇지만, 관련 거래인지는 에이전트가 판단한다."""
+def test_zero_amount_line_is_not_verifiable():
+    """'장려금 미반영 / 0' 같은 줄은 금액으로 못 잇고, 고른 답을 검증할 수도 없어 에이전트에게 고르게 하지 않는다."""
     txns = [txn("T1", 100, date(2026, 1, 20), contract_no=None), txn("T2", 100, date(2026, 2, 20), contract_no=None)]
     note = DocumentLine(counterparty=PARTY_A, amount=0, description="장려금 미반영")
     blank = DocumentLine(amount=0, description="거래처 없는 기록 없음 확인")
     out = link_by_code(txns, {"s.pdf": doc("s.pdf", kind="summary", lines=[note, blank])})
     assert not out.links and len(out.ambiguous) == 1 and sorted(out.ambiguous[0].candidates) == ["T1", "T2"]
+    assert not out.ambiguous[0].checkable
     by_id = {t.txn_id: t for t in txns}
     assert check_choice(out.ambiguous[0], ["T1", "T2"], by_id) is None  # 금액 0은 합계를 따지지 않는다
 
@@ -167,10 +168,10 @@ def test_summary_period_sum_and_zero_lines():
     assert [a.line.amount for a in out.ambiguous] == [0]  # 금액 0인 줄은 금액으로 잇지 않고 에이전트 판단으로
 
 
-def test_counterparty_only_document_goes_to_agent():
+def test_counterparty_only_document_is_not_verifiable():
     txns = [txn("T1", 100, date(2026, 1, 5), contract_no=None), txn("T2", 200, date(2026, 2, 5), contract_no=None)]
     out = link_by_code(txns, {f"{PARTY_A}_검수확인서.pdf": doc(f"{PARTY_A}_검수확인서.pdf", counterparties=[PARTY_A])})
-    assert not out.links and sorted(out.ambiguous[0].candidates) == ["T1", "T2"]
+    assert not out.links and sorted(out.ambiguous[0].candidates) == ["T1", "T2"] and not out.ambiguous[0].checkable
 
 
 # ── 이름 찾기 · 수량·날짜 범위 · 계약 기간 · 연결 안 된 문서 보고 ──────────
@@ -315,3 +316,100 @@ def test_documents_only_matching_covers_every_transaction(input_dir):
     result, report = run_matching(data.sales + data.expenses, data_dir, ask=_fake_extract, cache_dir=None)
     assert result.total_transactions == len(data.sales) + len(data.expenses) == sum(result.stats.values())
     assert all(Path(d.file_name).suffix == ".pdf" for d in result.common_documents)
+
+
+# ── 줄 기간·줄 종류 · 검증할 수 없는 항목 ─────────────────────────────
+def test_month_period_kept_when_month_is_written():
+    from atech_review.matching.documents import verify_facts
+
+    raw = {"kind": "evidence", "title": None, "document_no": None, "issued_date": None, "counterparties": [PARTY_A],
+           "contract_nos": [], "term_from": None, "term_to": None,
+           "lines": [{"kind": "transaction", "counterparty": PARTY_A, "description": "1월 당월 제공", "amount": 18000000,
+                      "quantity": None, "date": None, "period_from": "2026-01-01", "period_to": "2026-01-31"},
+                     {"kind": "transaction", "counterparty": PARTY_A, "description": "5월", "amount": 18000000,
+                      "quantity": None, "date": None, "period_from": "2026-05-01", "period_to": "2026-05-31"},
+                     {"kind": "other", "counterparty": PARTY_A, "description": "충당금", "amount": 5000000,
+                      "quantity": None, "date": None, "period_from": None, "period_to": None}]}
+    text = f"{PARTY_A} 1월 당월 제공 18,000,000 / 충당금 5,000,000"
+    facts = verify_facts(raw, text, "x.pdf", [])
+    assert facts.lines[0].is_period and facts.lines[0].period_to == date(2026, 1, 31)
+    assert not facts.lines[1].is_period  # 원문에 5월이 없으면 기간을 버린다
+    assert facts.lines[2].kind == "other"
+
+
+def test_same_amount_monthly_lines_link_by_period():
+    txns = [txn(f"T{m}", 18_000_000, date(2026, m, 28), contract_no=None) for m in range(1, 13)]
+    lines = [DocumentLine(counterparty=PARTY_A, amount=18_000_000, period_from=date(2026, m, 1),
+                          period_to=date(2026, m, 28 if m == 2 else 30 if m in (4, 6, 9, 11) else 31)) for m in (1, 5)]
+    out = link_by_code(txns, {"m.pdf": doc("m.pdf", lines=lines)})
+    assert sorted(lk.txn_id for lk in out.links) == ["T1", "T5"] and not out.ambiguous
+
+
+def test_other_lines_are_not_matched_by_amount():
+    """충당금 500만이 우연히 어떤 거래 금액과 같아도 그 거래와 잇지 않는다 (거래처 거래가 여럿이면 문서 단위로 미해결)."""
+    txns = [txn("T1", 5_000_000, date(2026, 5, 31), contract_no=None), txn("T2", 9_000_000, date(2026, 6, 30), contract_no=None)]
+    line = DocumentLine(counterparty=PARTY_A, amount=5_000_000, kind="other", description="손실충당금")
+    out = link_by_code(txns, {"r.pdf": doc("r.pdf", counterparties=[PARTY_A], lines=[line])})
+    assert not out.links and [a.checkable for a in out.ambiguous] == [False]
+
+
+def test_unverifiable_items_are_not_sent_to_agent():
+    txns = [txn("T1", 100, date(2026, 1, 20), contract_no=None), txn("T2", 100, date(2026, 2, 20), contract_no=None)]
+    same = doc("s.pdf", lines=[DocumentLine(counterparty=PARTY_A, amount=100)])  # 같은 금액 2건, 날짜·기간 없음
+    out = link_by_code(txns, {"s.pdf": same})
+    assert [a.checkable for a in out.ambiguous] == [False]
+
+    def never(*a, **k):
+        raise AssertionError("검증할 수 없는 항목을 에이전트에게 물음")
+
+    links, unresolved, _ = resolve_ambiguous(out.ambiguous, {"s.pdf": same}, {}, txns,
+                                             {"resolve_batch_size": 10, "resolve_workers": 2, "max_candidates": 80,
+                                              "resolve_retries": 1, "prompts": {"resolve": ""}}, never)
+    assert not links and "검증할 단서" in unresolved[0]["reason"]
+
+
+def test_check_choice_rejects_wrong_date():
+    txns = {t.txn_id: t for t in [txn("T1", 100, date(2026, 1, 5)), txn("T2", 100, date(2026, 5, 5))]}
+    item = Ambiguous("s.pdf", DocumentLine(amount=100, date=date(2026, 1, 10)), ["T1", "T2"], "")
+    assert check_choice(item, ["T1"], txns) is None
+    assert "날짜" in check_choice(item, ["T2"], txns)
+
+
+def test_document_with_only_other_lines_still_links():
+    """잔액·충당금만 적힌 평가 문서도 계약번호나 거래처의 유일한 거래로는 잇는다 (금액 비교에만 안 쓴다)."""
+    txns = [txn("T1", 150, date(2026, 5, 31))]
+    by_no = doc("a.pdf", contract_nos=["K-1"], lines=[DocumentLine(amount=150, kind="other"),
+                                                      DocumentLine(amount=45, date=date(2027, 1, 31))])
+    out = link_by_code(txns, {"a.pdf": by_no})
+    assert [(lk.txn_id, lk.method) for lk in out.links] == [("T1", "contract_no")] and not out.ambiguous
+    one = [txn("T2", 300, date(2026, 6, 1), contract_no=None)]
+    by_party = doc("b.pdf", counterparties=[PARTY_A], lines=[DocumentLine(amount=30, kind="other")])
+    out = link_by_code(one, {"b.pdf": by_party})
+    assert [lk.txn_id for lk in out.links] == ["T2"]
+
+
+def test_contract_with_amount_line_links_by_contract_number():
+    """계약서에 계약금액 줄이 있고 그 금액이 원장 거래와 같아도, 계약서는 계약 단위로 잇는다."""
+    txns = [txn("T1", 360, date(2026, 12, 28))]
+    c = doc("c.pdf", kind="contract", document_no="K-1", lines=[DocumentLine(amount=360, description="계약금액")])
+    out = link_by_code(txns, {"c.pdf": c})
+    assert [(lk.txn_id, lk.method) for lk in out.links] == [("T1", "contract_no")] and not out.ambiguous
+
+
+def test_one_bundle_per_contract_with_empty_and_shared():
+    """계약 = 묶음. 거래 0건 계약도 묶음, 변경계약은 원계약과 한 묶음, 두 계약에 걸린 거래는 두 묶음에 모두."""
+    txns = [txn("T1", 100, date(2026, 1, 5)), txn("T2", 200, date(2026, 2, 5), contract_no=None)]
+    facts = {"k1.pdf": doc("k1.pdf", kind="contract", document_no="K-1"),
+             "k1r.pdf": doc("k1r.pdf", kind="contract", document_no="K-1-R", contract_nos=["K-1", "K-1-R"]),
+             "r.pdf": doc("r.pdf", kind="contract", document_no="R-9"),
+             "z.pdf": doc("z.pdf", kind="contract", document_no="Z-0"),
+             "e.pdf": doc("e.pdf")}
+    links = [Link("T1", "k1.pdf", None, "contract_no", "K-1"), Link("T1", "r.pdf", None, "contract_term", "기간"),
+             Link("T2", "r.pdf", None, "contract_term", "기간"), Link("T1", "e.pdf", None, "txn_id", "id")]
+    result = assemble(txns, links, facts)
+    by_no = {b.contract_no: b for b in result.bundles}
+    assert sorted(by_no) == ["K-1", "R-9", "Z-0"]  # 계약 3건 (K-1과 변경계약 K-1-R은 하나)
+    assert [d.file_name for d in by_no["K-1"].contract_documents] == ["k1.pdf", "k1r.pdf"]
+    assert by_no["K-1"].txn_ids == ["T1"] and by_no["R-9"].txn_ids == ["T1", "T2"] and by_no["Z-0"].txn_ids == []
+    assert result.bundle_stats == {"묶음": 3, "거래 0건 묶음": 1, "여러 묶음에 든 거래": 1}
+    assert result.stats == {"연결됨": 1, "일부만": 1, "없음": 0} and not result.unlinked_documents

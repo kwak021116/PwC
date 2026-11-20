@@ -33,6 +33,7 @@ class Ambiguous:
     line: DocumentLine | None
     candidates: list[str]
     reason: str
+    checkable: bool = True  # 에이전트가 고른 답을 Code가 검증할 단서(금액 + 날짜·기간, 또는 유일한 금액)가 있는가
 
 
 @dataclass
@@ -103,11 +104,23 @@ def _match_line(line: DocumentLine, cands: list[Transaction],
     return None, "금액이 같은 거래가 없음" if not same else f"금액이 같은 거래 {len(same)}건"
 
 
+def checkable(line: DocumentLine | None, cands: list[Transaction]) -> bool:
+    """고른 답을 검증할 수 있는가. 금액이 있고, 날짜·기간이 있거나 같은 금액의 후보가 둘 이상이 아니어야 한다.
+    검증할 수 없는 항목은 에이전트에게 고르게 하지 않는다 (같은 금액 중 아무거나 골라도 통과하므로)."""
+    if line is None or not line.amount:
+        return False
+    if line.is_period or line.date:
+        return True
+    return sum(t.amount == line.amount for t in cands) <= 1
+
+
 def _link_lines(doc: DocumentFacts, cands: list[Transaction], method: MatchMethod, prefix: str,
                 out: CodeLinks, window: int = DATE_WINDOW_DAYS) -> int:
     """줄마다 후보와 맞춘다. 확정한 줄 수를 돌려준다 (못 정한 줄은 out.ambiguous로)."""
     hits = 0
     for line in doc.lines:
+        if line.kind == "other":
+            continue  # 잔액·충당금·이자처럼 거래 금액이 아닌 숫자는 연결에 쓰지 않는다 (2번이 판단 근거로 읽는다)
         if not line.amount and not line.counterparty and not line.date:
             continue  # 금액·거래처·날짜가 모두 없는 줄은 어떤 거래인지 가릴 단서가 없다
         line_cands = [t for t in cands if same_party(line.counterparty, t.counterparty_name)] \
@@ -120,7 +133,8 @@ def _link_lines(doc: DocumentFacts, cands: list[Transaction], method: MatchMetho
             line_method: MatchMethod = "period_sum" if line.is_period else method
             out.links += [Link(t.txn_id, doc.file_name, None, line_method, f"{prefix}{why}") for t in hit]
         elif line_cands:
-            out.ambiguous.append(Ambiguous(doc.file_name, line, [t.txn_id for t in line_cands], why))
+            out.ambiguous.append(Ambiguous(doc.file_name, line, [t.txn_id for t in line_cands], why,
+                                           checkable(line, line_cands)))
     return hits
 
 
@@ -147,7 +161,7 @@ def link_by_code(txns: list[Transaction], facts: dict[str, DocumentFacts],
             out.links += [Link(i, doc.file_name, None, "txn_id", "원문에 전표번호") for i in ids]
             id_txns = [by_id[i] for i in doc.txn_ids if i in by_id]
             # 전표번호로 이미 이은 거래와 금액(·거래처)이 같은 줄은 그 거래의 줄이다 → 줄 단위로 다시 잇지 않는다
-            extra = [ln for ln in doc.lines if not any(
+            extra = [ln for ln in doc.lines if ln.kind != "other" and not any(
                 t.amount == ln.amount and (not ln.counterparty or same_party(ln.counterparty, t.counterparty_name))
                 for t in id_txns)]
             if extra:
@@ -160,14 +174,15 @@ def link_by_code(txns: list[Transaction], facts: dict[str, DocumentFacts],
         keys = set(doc.contract_nos) | ({doc.document_no} if doc.kind == "contract" and doc.document_no else set())
         by_contract = [t for t in scope if t.contract_no and t.contract_no in keys]
         if by_contract:
-            amount_lines = [ln for ln in doc.lines if ln.amount]
+            amount_lines = [ln for ln in doc.lines if ln.amount and ln.kind != "other"]  # 기타 숫자는 금액 비교에 쓰지 않는다
             trial = CodeLinks()
             if doc.kind != "contract" and amount_lines:
                 _link_lines(doc.model_copy(update={"lines": amount_lines}), by_contract, "contract_no",
                             "계약번호 + ", trial, window)
             amounts = {t.amount for t in by_contract}
-            if trial.links or any(ln.amount in amounts for ln in amount_lines):
-                out.links += trial.links  # 금액이 맞는 거래로 좁힌다. 같은 금액이 여럿이면 에이전트 판단으로
+            # 계약서는 금액 줄(계약금액 등)이 있어도 계약 단위로 잇는다. 증빙은 금액이 맞는 거래로 좁힌다
+            if doc.kind != "contract" and (trial.links or any(ln.amount in amounts for ln in amount_lines)):
+                out.links += trial.links  # 같은 금액이 여럿이면 에이전트 판단으로
                 out.ambiguous += trial.ambiguous
             else:  # 계약서이거나, 적힌 금액이 어느 거래금액과도 다르면(원가·재고 등) 계약 단위로 잇는다
                 why = "문서 계약번호" if doc.kind == "contract" or not amount_lines else \
@@ -184,12 +199,14 @@ def link_by_code(txns: list[Transaction], facts: dict[str, DocumentFacts],
                 out.links += [Link(t.txn_id, doc.file_name, None, "contract_term",
                                    f"계약 기간 {doc.term_from}~{doc.term_to} 안의 거래") for t in inside]
                 continue
-        if doc.lines:
-            _link_lines(doc, cands, "counterparty_amount_date", "거래처 + ", out, window)
-        elif len(cands) == 1:
+        tx_lines = [ln for ln in doc.lines if ln.kind != "other"]
+        if tx_lines:
+            _link_lines(doc.model_copy(update={"lines": tx_lines}), cands, "counterparty_amount_date", "거래처 + ", out,
+                        window)
+        elif len(cands) == 1:  # 줄이 없거나 기타 숫자(잔액·충당금 등)뿐이면 문서 단위로
             out.links.append(Link(cands[0].txn_id, doc.file_name, None, "counterparty_amount_date",
                                   "거래처의 유일한 거래"))
         else:
             out.ambiguous.append(Ambiguous(doc.file_name, None, [t.txn_id for t in cands],
-                                           "거래처는 맞지만 어느 거래인지 문서에 구분 정보가 없음"))
+                                           "거래처는 맞지만 어느 거래인지 문서에 구분 정보가 없음", False))
     return out

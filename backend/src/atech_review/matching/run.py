@@ -81,7 +81,7 @@ def main(argv: list[str] | None = None) -> int:
     out.mkdir(parents=True, exist_ok=True)
     (out / "matching_result.json").write_text(result.model_dump_json(indent=2), encoding="utf-8")
     (out / "matching_report.json").write_text(report.model_dump_json(indent=2), encoding="utf-8")
-    print(json.dumps({"stats": result.stats, "bundles": len(result.bundles), "ambiguous": report.ambiguous,
+    print(json.dumps({"stats": result.stats, "bundles": result.bundle_stats, "ambiguous": report.ambiguous,
                       "resolved_by_agent": report.resolved_by_agent, "unresolved": len(report.unresolved),
                       "llm_usd": report.llm_usd, "output": str(out)}, ensure_ascii=False, indent=2))
     return 0
