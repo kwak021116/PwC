@@ -4,7 +4,7 @@
 data_dir: data/raw
 output_dir: outputs/runs
 
-# 입력 파일 (data_dir 기준)
+# 입력 파일 (data_dir 기준). 구버전 파이프라인 전용 — 0번 원장 정규화는 파일 이름을 쓰지 않고 에이전트가 역할을 정한다 (intake.yaml)
 files:
   sales_ledger: 2026_매출원장.xlsx
   expense_ledger: 2026_비용원장.xlsx
