@@ -88,7 +88,7 @@ def run_contract_review(
         recognition = recognition_terms(terms, [])
         tol = cfg["amount_tolerance"]
         # 계약 조건이 없으면 일반 원칙으로 판정한다
-        cutoff = check_cutoff(u, recognition, readings, closing, contract_amount(terms), tol)
+        cutoff = check_cutoff(u, recognition, readings, closing, contract_amount(terms), tol, terms)
         if not recognition:
             # 일반 원칙으로 정하지 못한 거래는, 회계정책에 인식 조건이 있으면 적용 여부부터 에이전트가 판단한다
             recognition = recognition_terms([], common_terms)
@@ -108,7 +108,8 @@ def run_contract_review(
         if not targets and not valuation:
             return [], None, 0.0
         context = usable + [c for c in common_terms if c not in usable]  # 회계정책은 모든 판단의 근거로 함께 준다
-        return judge_unit(u, targets, context, readings, code, cfg, ask, closing, valuation=valuation)
+        return judge_unit(u, targets, context, readings, code, cfg, ask, closing, valuation=valuation,
+                          pages=pages)
 
     t2 = time.perf_counter()
     with ThreadPoolExecutor(max_workers=cfg["workers"]) as pool:

@@ -7,7 +7,7 @@ Code로 판정할 수 없는 조건(권리·의무, 기간 안분 등)은 judgme
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 
 from ..contract_review_schema import TRIGGER_LABELS, ContractTerm, DocumentReading, EvidenceEvent, Finding
 from ..matching_schema import TxnMatch
@@ -77,7 +77,8 @@ def check_accuracy(unit: ReviewUnit, pages: dict[str, dict[int, str]], readings:
                                summary=f"원장 단가 {t.unit_price:,}원이 계약 단가 "
                                        f"{', '.join(f'{p.amount:,}' for p in prices)}원과 다름",
                                values={"ledger_unit_price": t.unit_price, "contract_unit_price": prices[0].amount,
-                                       "quantity": t.quantity or 0}))
+                                       "quantity": t.quantity or 0},
+                               calc="unit_price_diff", sources={"contract_unit_price": prices[0].term_id}))
         files = _evidence_of(unit, t)
         if not files:
             continue  # 발생에서 이미 자료 부족
@@ -105,10 +106,12 @@ def check_accuracy(unit: ReviewUnit, pages: dict[str, dict[int, str]], readings:
         if priced:
             shown = sorted({e.amount for e in priced})
             listed = ", ".join(f"{a:,}" for a in shown)
+            src = next(e.quote.file_name for e in priced if e.amount == shown[0])
             out.append(Finding(assertion="accuracy", status="issue", txn_ids=[t.txn_id], decided_by="code",
                                evidence=[e.quote for e in priced][:3],
                                summary=f"원장 금액 {t.amount:,}원이 증빙 금액 {listed}원과 다름",
-                               values={"ledger_amount": t.amount, "evidence_amount": shown[0]}))
+                               values={"ledger_amount": t.amount, "evidence_amount": shown[0]},
+                               calc="amount_diff", sources={"evidence_amount": src}))
         else:
             out.append(Finding(assertion="accuracy", status="insufficient", txn_ids=[t.txn_id], decided_by="code",
                                summary=f"원장 금액 {t.amount:,}원이 연결된 증빙에 적혀 있지 않음",
@@ -166,8 +169,57 @@ def contract_amount(terms: list[ContractTerm]) -> int | None:
     return amounts.pop() if len(amounts) == 1 else None
 
 
+def _amount_term(terms: list[ContractTerm], amount: int | None) -> str | None:
+    """그 금액이 적힌 대가 조건의 번호 (계산 노드가 값의 출처를 다시 찾을 수 있게)."""
+    return next((t.term_id for t in terms if t.category == "consideration" and t.amount == amount), None)
+
+
+def _months(start: date, end: date) -> int | None:
+    """월 초에 시작해 월말에 끝나는 기간의 개월 수. 아니면 None (일할 대상)."""
+    if start.day != 1 or (end + timedelta(days=1)).day != 1:
+        return None
+    return (end.year - start.year) * 12 + end.month - start.month + 1
+
+
+def period_values(t: Transaction, all_terms: list[ContractTerm], periods: list[EvidenceEvent],
+                  crossing: list[EvidenceEvent], closing: date,
+                  tolerance: int = 0) -> tuple[dict[str, str | int], dict[str, str]]:
+    """기간 안분 이연에 필요한 값과 출처. → (values, sources).
+
+    증빙의 기간은 결산일 후 남은 부분만 적혀 있기도 하므로, 전체 기간은 이 거래일을 덮는 계약 조건의 기간에서 정한다
+    (인식 조건의 기간이 계약 기간보다 우선). 없으면 증빙 기간의 처음과 끝을 쓴다.
+    기간 단가는 '단가 × 기간 수 = 거래 금액'이 맞는 대가 조건이 있을 때만 적는다 (검산용).
+    """
+    covering = [x for x in all_terms if x.period_from and x.period_to and x.period_from <= t.date <= x.period_to]
+    covering.sort(key=lambda x: (x.category != "recognition", x.period_from))
+    values: dict[str, str | int] = {}
+    sources: dict[str, str] = {}
+    if covering:
+        start, end = covering[0].period_from, covering[0].period_to
+        sources |= {"period_from": covering[0].term_id, "period_to": covering[0].term_id}
+    else:
+        start = min(e.period_from or e.date for e in periods)
+        end = max(e.period_to for e in periods)  # type: ignore[type-var]
+        sources |= {"period_from": periods[0].quote.file_name, "period_to": periods[0].quote.file_name}
+    values |= {"period_from": start.isoformat(), "period_to": end.isoformat()}  # type: ignore[union-attr]
+    if crossing:
+        after = max(closing + timedelta(days=1), min(e.period_from or e.date for e in crossing))
+        values |= {"after_from": after.isoformat(), "after_to": max(e.period_to for e in crossing).isoformat()}  # type: ignore[type-var]
+        sources |= {"after_from": crossing[0].quote.file_name, "after_to": crossing[0].quote.file_name}
+    counts = {"month": _months(start, end), "day": (end - start).days + 1}  # type: ignore[operator]
+    for unit, n in counts.items():
+        price = next((x for x in all_terms if x.category == "consideration" and x.amount and n
+                      and x.amount < t.amount and abs(x.amount * n - t.amount) <= tolerance), None)
+        if price:
+            values |= {"period_price": price.amount, "period_unit": unit}  # type: ignore[dict-item]
+            sources["period_price"] = price.term_id
+            break
+    return values, sources
+
+
 def _cutoff_by_progress(unit: ReviewUnit, terms: list[ContractTerm], readings: dict[str, DocumentReading],
-                        closing: date, total: int | None, tolerance: int = 0) -> list[Finding]:
+                        closing: date, total: int | None, tolerance: int = 0,
+                        all_terms: list[ContractTerm] | None = None) -> list[Finding]:
     """진행 정도에 따라 기간에 걸쳐 인식하는 계약: 결산일까지 기록한 금액을 계약 총액 × 진행률과 비교한다.
 
     금액 계산 자체는 계산 노드가 한다. 여기서는 기록액이 진행률로 인식할 수 있는 금액을 넘는지만 본다.
@@ -195,6 +247,9 @@ def _cutoff_by_progress(unit: ReviewUnit, terms: list[ContractTerm], readings: d
     rate = last.progress_rate or 0.0
     allowed = round(total * rate)
     values = {**base, "progress_rate": rate, "contract_amount": total, "condition_date": last.date.isoformat()}
+    sources = {"progress_rate": last.quote.file_name, "condition_date": last.quote.file_name}
+    if src := _amount_term(all_terms or terms, total):
+        sources["contract_amount"] = src
     if to_date - allowed > tolerance:
         status = "issue"
         summary = (f"결산일까지 {to_date:,}원을 기록했으나 진행률 {rate:.0%} 기준 인식 가능액은 "
@@ -202,7 +257,8 @@ def _cutoff_by_progress(unit: ReviewUnit, terms: list[ContractTerm], readings: d
     else:
         status, summary = "ok", f"기록액 {to_date:,}원이 진행률 {rate:.0%} 기준 인식 가능액 이내"
     return [Finding(assertion="cutoff", status=status, txn_ids=ids, decided_by="code", term_ids=term_ids,
-                    evidence=[last.quote], summary=summary, values=values)]
+                    evidence=[last.quote], summary=summary, values=values, sources=sources,
+                    calc="progress_excess" if status == "issue" else None)]
 
 
 def _cutoff_without_condition(unit: ReviewUnit, readings: dict[str, DocumentReading],
@@ -227,7 +283,9 @@ def _cutoff_without_condition(unit: ReviewUnit, readings: dict[str, DocumentRead
             out.append(Finding(assertion="cutoff", status="issue", txn_ids=[t.txn_id], decided_by="code",
                                evidence=quotes, summary=f"{t.date}에 기록했으나 이행 사건이 모두 결산일 후({day}~)",
                                values={"recorded_date": t.date.isoformat(), "closing_date": closing.isoformat(),
-                                       "amount": t.amount, "condition_date": day.isoformat()}))
+                                       "amount": t.amount, "condition_date": day.isoformat()},
+                               calc="full", sources={"condition_date": min(events, key=lambda e: e.date)
+                                                     .quote.file_name}))
         else:
             seen = sorted({(e.date, TRIGGER_LABELS[e.event]) for e in events})
             facts = ", ".join(f"{label} {d}" for d, label in seen) or "이행 사건 없음"
@@ -239,7 +297,8 @@ def _cutoff_without_condition(unit: ReviewUnit, readings: dict[str, DocumentRead
 
 
 def check_cutoff(unit: ReviewUnit, terms: list[ContractTerm], readings: dict[str, DocumentReading],
-                 closing: date, total: int | None = None, tolerance: int = 0) -> list[Finding]:
+                 closing: date, total: int | None = None, tolerance: int = 0,
+                 all_terms: list[ContractTerm] | None = None) -> list[Finding]:
     """인식 조건이 충족된 날(또는 용역 기간 끝)을 결산일·기록일과 비교한다.
 
     조건이 여러 단계(인도 후 검수 등)면 가장 뒤 단계가 충족돼야 인식한다. 앞 단계 사건이 이미 결산일 후라면
@@ -251,7 +310,7 @@ def check_cutoff(unit: ReviewUnit, terms: list[ContractTerm], readings: dict[str
     points = triggers & POINT_TRIGGERS
     service = "service_period" in triggers
     if "progress" in triggers and not points:
-        return _cutoff_by_progress(unit, terms, readings, closing, total, tolerance)
+        return _cutoff_by_progress(unit, terms, readings, closing, total, tolerance, all_terms)
     if not points and not service:
         return []  # 'other'만 있으면 에이전트 판단으로
     required = max(STAGE[p] for p in points) if points else None
@@ -259,12 +318,21 @@ def check_cutoff(unit: ReviewUnit, terms: list[ContractTerm], readings: dict[str
     term_ids = [t.term_id for t in terms]
     out = []
 
+    every = all_terms or terms
+
     def add(t: Transaction, status: str, summary: str, events: list[EvidenceEvent], missing: str | None = None,
-            **extra: str | int) -> None:
-        values = {"recorded_date": t.date.isoformat(), "closing_date": closing.isoformat(), "amount": t.amount}
+            extra: dict[str, str | int] | None = None, sources: dict[str, str] | None = None) -> None:
+        values = {"recorded_date": t.date.isoformat(), "closing_date": closing.isoformat(), "amount": t.amount,
+                  **(extra or {})} if status != "insufficient" else {}
+        if status == "issue" and "condition_date" in values and not sources:
+            sources = {"condition_date": next((e.quote.file_name for e in events
+                                                if e.date.isoformat() == values["condition_date"]),
+                                               events[0].quote.file_name)}
+        calc = ("prorate" if "period_to" in values else "full") if status == "issue" else None
         out.append(Finding(assertion="cutoff", status=status, txn_ids=[t.txn_id], decided_by="code",
                            term_ids=term_ids, evidence=[e.quote for e in events][:3], summary=summary,
-                           missing_item=missing, values={**values, **extra} if status != "insufficient" else {}))
+                           missing_item=missing, values=values, calc=calc,
+                           sources={k: v for k, v in (sources or {}).items() if k in values}))
 
     for t in unit.txns:
         events = txn_events(unit, t, readings)
@@ -274,9 +342,9 @@ def check_cutoff(unit: ReviewUnit, terms: list[ContractTerm], readings: dict[str
         if crossing and t.date <= closing:  # 조건과 무관하게, 대가의 기간이 결산일을 넘으면 그 뒤 기간분은 다음 해 몫
             start = min(e.period_from or e.date for e in crossing)
             end = max(e.period_to for e in crossing)  # type: ignore[type-var]
+            values, sources = period_values(t, every, periods, crossing, closing, tolerance)
             add(t, "issue", f"{t.date}에 기록했으나 증빙상 대가의 기간이 결산일 후 {end}까지 걸침 ({start}~) "
-                            "→ 결산일 후 기간분 이연 검토", crossing, period_from=start.isoformat(),
-                period_to=end.isoformat())
+                            "→ 결산일 후 기간분 이연 검토", crossing, extra=values, sources=sources)
             continue
         if service and periods:
             start = min(e.period_from or e.period_to for e in periods)
@@ -284,9 +352,10 @@ def check_cutoff(unit: ReviewUnit, terms: list[ContractTerm], readings: dict[str
             if end <= closing:
                 add(t, "ok", f"용역·이용 기간 {start}~{end}이 결산일 전에 끝남", periods)
             elif t.date <= closing:
+                values, sources = period_values(t, every, periods, [e for e in periods if e.period_to > closing],  # type: ignore[operator]
+                                                closing, tolerance)
                 add(t, "issue", f"{t.date}에 전액 기록했으나 용역·이용 기간이 결산일 후 {end}까지 이어짐 "
-                             "→ 결산일 후 기간분 이연 검토",
-                    periods, period_from=start.isoformat(), period_to=end.isoformat())
+                             "→ 결산일 후 기간분 이연 검토", periods, extra=values, sources=sources)
             continue
         if required is None:
             # 기간 경과 조건인데 증빙에 기간 없이 제공 사실(완료·수령 등)만 있으면, 그 날짜까지 제공된 것으로 본다
@@ -296,7 +365,7 @@ def check_cutoff(unit: ReviewUnit, terms: list[ContractTerm], readings: dict[str
             elif provided and t.date <= closing and min(e.date for e in provided) > closing:
                 day = min(e.date for e in provided)
                 add(t, "issue", f"{t.date}에 기록했으나 용역 제공 확인은 결산일 후 {day}", provided,
-                    condition_date=day.isoformat())
+                    extra={"condition_date": day.isoformat()})
             continue  # 그 밖에 기간이 문장으로만 적혀 있으면 에이전트가 판단한다 (run에서 판단 대상으로 넘김)
         # 작업 완료 조건이면, 용역을 제공했다는 확인(월별·연간 이행 확인 등)도 그 날(기간이면 기간 끝)의 완료로 본다
         by_period = "completion" in points and "acceptance" not in points
@@ -310,7 +379,7 @@ def check_cutoff(unit: ReviewUnit, terms: list[ContractTerm], readings: dict[str
                 add(t, "ok", f"{label} 조건 충족일 {day}이 결산일 {closing} 이전", done)
             else:
                 add(t, "issue", f"{t.date}에 기록했으나 인식 조건인 {label}은 결산일 후 {day}에 충족", done,
-                    condition_date=day.isoformat())
+                    extra={"condition_date": day.isoformat()})
             continue
         before = [e for e in events if 0 < STAGE.get(e.event, 0) < required]
         # 결산일 이후 날짜에 아직 끝나지 않았다고 적힌 진행 보고도, 조건이 결산일 후에 충족된다는 근거다
@@ -319,7 +388,7 @@ def check_cutoff(unit: ReviewUnit, terms: list[ContractTerm], readings: dict[str
             day = min(e.date for e in before)
             first = TRIGGER_LABELS[min(before, key=lambda e: e.date).event]
             add(t, "issue", f"{t.date}에 기록했으나 {label}의 앞 단계({first})부터 결산일 후 {day}",
-                before, condition_date=day.isoformat())
+                before, extra={"condition_date": day.isoformat()})
         elif unfinished and t.date <= closing:
             day = min(e.date for e in unfinished)
             add(t, "issue", f"{t.date}에 기록했으나 {day} 진행 보고에서도 아직 {label} 전", unfinished)
@@ -360,7 +429,8 @@ def check_consideration(unit: ReviewUnit, terms: list[ContractTerm]) -> list[Fin
                 out.append(Finding(assertion="completeness", status="issue", txn_ids=[t.txn_id for t in inside],
                                    decided_by="code", term_ids=[term.term_id], evidence=[term.quote],
                                    summary=f"계약 기간 거래 합계 {total:,}원이 한도 {term.amount:,}원을 넘음",
-                                   values={**base, "limit": term.amount, "excess": total - term.amount}))
+                                   values={**base, "limit": term.amount, "excess": total - term.amount},
+                                   calc="limit_excess", sources={"limit": term.term_id}))
             else:
                 out.append(Finding(assertion="completeness", status="ok", txn_ids=ids, decided_by="code",
                                    term_ids=[term.term_id], evidence=[term.quote],
@@ -388,7 +458,8 @@ def check_consideration(unit: ReviewUnit, terms: list[ContractTerm]) -> list[Fin
                      f"약 {obligation:,}원의 의무가 생긴 것으로 보임. "
                      "회계 반영(부채·매출 차감) 여부 확인 필요"),
             values={**base, "threshold": term.amount, "rate": term.rate, "base": term.base or "total",
-                    "obligation": obligation}))
+                    "obligation": obligation},
+            calc="incentive", sources={"threshold": term.term_id, "rate": term.term_id}))
     return out
 
 
