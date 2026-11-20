@@ -42,7 +42,7 @@ fields:
     description: 단가 (매출)
     synonyms: [단가, Unit Price, Price]
   ship_date:
-    description: 출고일·선적일 (매출)
+    description: 물품을 출고·선적한 날 (매출). 서비스 개시일·계약일 같은 다른 날짜는 해당하지 않음
     synonyms: [출고일, 출고일자, 선적일, 납품일, Ship Date, Shipment Date, Delivery Date]
   account_code:
     description: 계정 코드 (비용)
