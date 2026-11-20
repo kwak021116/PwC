@@ -13,6 +13,7 @@ from typing import Any
 from ..contract_review_schema import TREATMENT_LABELS, VALUE_KEYS, ContractTerm, DocumentReading, Finding
 from ..matching.documents import Ask
 from .checks import ReviewUnit, txn_event_sources
+from .reading import has_value
 
 LEDGER_LABELS = {"AR": "매출원장", "AP": "비용원장"}
 
@@ -33,11 +34,14 @@ _ITEM = {
         "expected_treatment": {"type": ["string", "null"], "enum": [*TREATMENT_LABELS, None]},
         "recorded_treatment": {"type": ["string", "null"], "enum": [*TREATMENT_LABELS, None]},
         "split_required": {"type": ["boolean", "null"]},
+        # 수행의무 분리: 의무별 가격이 적힌 조건 (없으면 빈 목록)
+        "price_term_ids": {"type": "array", "items": {"type": "string"}},
         # 평가: 충당금·충당부채·감액이 필요한가 (적정·오류는 Code가 이 값으로 정한다)
         "adjustment_required": {"type": ["boolean", "null"]},
     },
     "required": ["assertion", "status", "txn_ids", "summary", "term_ids", "evidence_files", "values", "missing_item",
-                 "expected_treatment", "recorded_treatment", "split_required", "adjustment_required"],
+                 "expected_treatment", "recorded_treatment", "split_required", "price_term_ids",
+                 "adjustment_required"],
 }
 JUDGE_SCHEMA: dict[str, Any] = {
     "type": "object", "additionalProperties": False,
@@ -157,6 +161,15 @@ def _cutoff_status(item: dict[str, Any], values: dict[str, Any], unit: ReviewUni
     return [(ids, status) for ids, status in ((late, "issue"), (fine, "ok")) if ids], None
 
 
+def date_source(day: date, unit: ReviewUnit, terms: list[ContractTerm],
+                readings: dict[str, DocumentReading]) -> str | None:
+    """에이전트가 고른 날짜가 나온 곳: 그 날짜의 증빙 사건 파일, 없으면 그 날짜가 기간 끝점인 조건."""
+    for f, e in _unit_events(unit, readings):
+        if day in (e.date, e.period_from, e.period_to):
+            return f
+    return next((t.term_id for t in terms if day in (t.period_from, t.period_to)), None)
+
+
 def _classification_status(item: dict[str, Any], unit: ReviewUnit) -> tuple[str, str | None, dict[str, Any]]:
     """성격·분류는 에이전트가 답한 기대 처리와 원장 처리를 Code가 비교해 정한다. → (상태, 문제, values)."""
     expected, recorded = item.get("expected_treatment"), item.get("recorded_treatment")
@@ -168,13 +181,18 @@ def _classification_status(item: dict[str, Any], unit: ReviewUnit) -> tuple[str,
     # 수행의무 분리는 수익 인식 개념이다. 비용 거래의 선급분은 기간귀속이 따로 판정한다
     split = bool(item.get("split_required")) and "AR" in ledgers
     status = "issue" if expected != recorded or split else "ok"
-    return status, None, {"expected_treatment": expected, "recorded_treatment": recorded, "split_required": int(split)}
+    return status, None, {"expected_treatment": expected, "recorded_treatment": recorded, "split_required": split}
+
+
+MONEY_KEYS = {"amount", "contract_amount", "estimated_amount", "expected_recovery"}
 
 
 def _number(value: str) -> str | int | float:
-    for cast in (lambda v: int(v.replace(",", "")), float):
+    """'45,000,000원'처럼 단위·쉼표가 붙은 숫자도 숫자로 읽는다."""
+    text = str(value).replace(",", "").replace("원", "").strip()
+    for cast in (int, float):
         try:
-            return cast(value)
+            return cast(text)
         except ValueError:
             pass
     return value
@@ -182,11 +200,13 @@ def _number(value: str) -> str | int | float:
 
 def check_judgment(raw: dict[str, Any], unit: ReviewUnit, terms: list[ContractTerm],
                    allowed: set[str] | None = None, readings: dict[str, DocumentReading] | None = None,
-                   closing: date | None = None) -> tuple[list[Finding], list[str]]:
+                   closing: date | None = None,
+                   pages: dict[str, dict[int, str]] | None = None) -> tuple[list[Finding], list[str]]:
     """에이전트 판정을 Code로 확인한다. 맡기지 않은 주장의 판정은 버린다. → (통과한 판정, 실패 사유).
 
     적정·오류는 에이전트가 정하지 않는다. 기간귀속은 에이전트가 고른 충족일을 결산일과, 성격·분류는 에이전트가 답한
     기대 처리를 원장 처리와 Code가 비교해 정한다. 에이전트가 직접 정하는 상태는 자료 부족뿐이다.
+    금액 값은 숫자로 읽히고, pages가 주어지면 근거 문서 원문에 있을 때만 남긴다.
     """
     ids = {t.txn_id for t in unit.txns}
     by_term = {t.term_id: t for t in terms}
@@ -196,7 +216,8 @@ def check_judgment(raw: dict[str, Any], unit: ReviewUnit, terms: list[ContractTe
     for i, item in enumerate(raw.get("findings") or [], start=1):
         if allowed is not None and item["assertion"] not in allowed:
             continue
-        item = {**item, "term_ids": [short.get(t, t) for t in item["term_ids"]]}  # 짧은 ID → 실제 term_id
+        item = {**item, "term_ids": [short.get(t, t) for t in item["term_ids"]],  # 짧은 ID → 실제 term_id
+                "price_term_ids": [short.get(t, t) for t in item.get("price_term_ids") or []]}
         problems = []
         if not item["txn_ids"] or not set(item["txn_ids"]) <= ids:
             problems.append(f"거래 {sorted(set(item['txn_ids']) - ids) or '없음'}은 이 검토 단위에 없음")
@@ -215,20 +236,33 @@ def check_judgment(raw: dict[str, Any], unit: ReviewUnit, terms: list[ContractTe
         elif not missing:
             problems.append("자료 부족이면 missing_item이 필요함")
         values = {v["name"]: _number(v["value"]) for v in item["values"] if v["name"] in VALUE_KEYS}
+        text = "\n".join("\n".join((pages or {}).get(f, {}).values())
+                         for f in [*item["evidence_files"], *unit.contract_files])
+        for k in [k for k in values if k in MONEY_KEYS]:  # 숫자가 아니거나 원문에 없는 금액은 버린다
+            if not isinstance(values[k], int) or (pages is not None and not has_value(text, values[k])):
+                del values[k]
+        calc = None
         groups = [(list(dict.fromkeys(item["txn_ids"])), item["status"])]
         decided = not problems and item["status"] != "insufficient"
         if decided and item["assertion"] == "cutoff" and closing:
             groups, problem = _cutoff_status(item, values, unit, terms, readings or {}, closing)
             problems += [problem] if problem else []
+            calc = "full"
         elif decided and item["assertion"] == "classification":
             status, problem, treatment = _classification_status(item, unit)
             problems += [problem] if problem else []
             groups, values = [(groups[0][0], status)], {**values, **treatment}
+            same = treatment.get("expected_treatment") == treatment.get("recorded_treatment")
+            calc = "allocate" if treatment.get("split_required") and same else "reclassify"
         elif decided and item["assertion"] == "valuation":
             if item.get("adjustment_required") is None:
                 problems.append("평가에는 adjustment_required가 필요함")
             need = bool(item.get("adjustment_required"))
-            groups, values = [(groups[0][0], "issue" if need else "ok")], {**values, "adjustment_required": int(need)}
+            groups, values = [(groups[0][0], "issue" if need else "ok")], {**values, "adjustment_required": need}
+            calc = "allowance"
+            by_id = {t.txn_id: t for t in unit.txns}
+            if all(by_id[i].ledger == "AR" for i in groups[0][0] if i in by_id):
+                values["receivable_amount"] = sum(by_id[i].amount for i in groups[0][0] if i in by_id)
         if problems:
             errors.append(f"판정 {i}: " + "; ".join(problems))
             continue
@@ -240,12 +274,19 @@ def check_judgment(raw: dict[str, Any], unit: ReviewUnit, terms: list[ContractTe
         if "adjustment_required" in values and item["assertion"] == "valuation":
             head = "충당·감액 반영 검토 필요" if values["adjustment_required"] else "충당·감액 불필요"
             summary = f"{head} — {summary}"
+        sources: dict[str, str] = {}
+        if (day := _iso(values.get("condition_date"))) and (src := date_source(day, unit, terms, readings or {})):
+            sources["condition_date"] = src
+        # 배분 가격 조건은 금액이 적힌 대가 조건만 (없으면 계산 노드가 개별 판매가격을 자료요청한다)
+        prices = [t for t in item["price_term_ids"] if t in by_term and by_term[t].category == "consideration"
+                  and by_term[t].amount] if calc == "allocate" else []
+        term_ids = list(dict.fromkeys([t for t in item["term_ids"] if t in by_term] + prices))
         for txn_ids, status in groups:
             findings.append(Finding(
                 assertion=item["assertion"], status=status, txn_ids=txn_ids, summary=summary,
-                decided_by="agent", term_ids=[t for t in item["term_ids"] if t in by_term],
-                evidence=[by_term[t].quote for t in item["term_ids"] if t in by_term],
+                decided_by="agent", term_ids=term_ids, evidence=[by_term[t].quote for t in term_ids],
                 documents=item["evidence_files"], values=values, missing_item=missing or None,
+                calc=calc if status == "issue" else None, sources=sources, price_term_ids=prices,
             ))
     return findings, errors
 
@@ -253,7 +294,8 @@ def check_judgment(raw: dict[str, Any], unit: ReviewUnit, terms: list[ContractTe
 def judge_unit(unit: ReviewUnit, targets: list[ContractTerm], terms: list[ContractTerm],
                readings: dict[str, DocumentReading], code_findings: list[Finding], cfg: dict[str, Any],
                ask: Ask, closing: date | None = None, references: list[str] | None = None,
-               valuation: bool = False) -> tuple[list[Finding], str | None, float]:
+               valuation: bool = False,
+               pages: dict[str, dict[int, str]] | None = None) -> tuple[list[Finding], str | None, float]:
     """→ (통과한 판정, 사람 검토 사유 또는 None, 비용). 검증 실패분만 다시 묻는다.
 
     references: 감사 기준 등 외부 근거(RAG). 아직 연결하지 않았고, 주어지면 프롬프트에 함께 넣는다.
@@ -268,7 +310,7 @@ def judge_unit(unit: ReviewUnit, targets: list[ContractTerm], terms: list[Contra
         usd += cost
         # 매번 전체를 다시 답하므로 마지막 답만 쓴다
         findings, errors = check_judgment(raw, unit, terms, allowed_assertions(targets, valuation), readings,
-                                          closing)
+                                          closing, pages)
         if not errors:
             return findings, None, usd
     return findings, "성격 판단 일부가 Code 검증을 통과하지 못함: " + " / ".join(errors[:3]), usd

@@ -85,6 +85,8 @@ prompts:
       revenue_deduction(매출 차감).
       아직 제공되지 않은 기간·용역의 대가는, 회사가 낸 대가(비용원장)면 asset(선급), 회사가 받은 대가(매출원장)면 liability(선수)다.
       split_required: 한 번에 기록한 금액을 서로 다른 수행의무·구성요소로 나눠 각각의 시점에 인식해야 하면 true.
+      price_term_ids: split_required가 true이면 의무·구성요소별 가격(개별 판매가격·구성요소 대가)이 적힌 조건의 term_id.
+      그런 조건이 없거나 split_required가 아니면 빈 목록.
     - valuation(평가)은 [평가 대상 사실]이 있을 때만 판정한다. 결산일 기준으로 채권의 회수 가능성(대손충당금),
       보증·반품 등으로 생길 의무(충당부채), 재고의 가치 하락(감액)을 따로 인식해야 하는지 본다.
       결산일 후에 알게 된 사실도 결산일에 이미 있던 상황을 보여 주면 근거로 쓴다.
@@ -102,5 +104,6 @@ prompts:
     - txn_ids: 그 판정이 해당하는 거래. 반드시 [거래]에 있는 txn_id만 쓴다.
     - term_ids: 근거 조건의 term_id. evidence_files: 근거 증빙 파일명 (없으면 빈 목록). 조건 없이 판단한 성격·분류는 근거 증빙이 있어야 한다.
     - values: 계산에 필요한 값이 원문에 있으면 이름과 값. 이름은 condition_date, period_from, period_to, progress_rate,
-      contract_amount, amount, rate 중에서 쓴다. 없으면 빈 목록.
+      contract_amount, amount, rate, estimated_amount, expected_recovery 중에서 쓴다. 없으면 빈 목록.
+      금액은 원 단위 숫자만 (쉼표·단위 없이, 예: 45000000), 날짜는 YYYY-MM-DD, 율은 소수.
     - summary: 판정 이유를 한두 문장으로. 확정 표현 대신 "~로 보인다", "~확인이 필요하다"처럼 쓴다.

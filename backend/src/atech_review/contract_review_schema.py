@@ -47,7 +47,18 @@ VALUE_KEYS: dict[str, str] = {
     "threshold": "장려금 기준금액", "rate": "율", "base": "장려금 기준 (total|excess)", "obligation": "장려금 의무액",
     "expected_treatment": "기대 처리", "recorded_treatment": "원장 처리", "split_required": "수행의무별 분리 필요",
     "adjustment_required": "충당·감액 필요", "estimated_amount": "충당·감액 추정 기준 금액",
-    "expected_recovery": "회수 예상액",
+    "expected_recovery": "회수 예상액", "receivable_amount": "판정 거래의 채권 금액(원장 합계)",
+    "after_from": "결산일 후 몫의 시작", "after_to": "결산일 후 몫의 끝",
+    "period_price": "기간 단가 (월·일 대가)", "period_unit": "기간 단가의 단위 (month|day)",
+}
+# 오류 의심 판정에 붙이는 계산 종류. 계산 노드는 이것으로 식을 고른다
+Calc = Literal["full", "prorate", "progress_excess", "limit_excess", "incentive", "amount_diff", "unit_price_diff",
+               "reclassify", "allocate", "allowance"]
+CALC_LABELS: dict[str, str] = {
+    "full": "전액 이연·취소", "prorate": "기간 안분 이연", "progress_excess": "진행률 초과 인식액",
+    "limit_excess": "한도 초과액", "incentive": "장려금 의무액", "amount_diff": "금액 차이",
+    "unit_price_diff": "단가 차이", "reclassify": "재분류", "allocate": "수행의무별 배분",
+    "allowance": "충당·감액",
 }
 TermCategory = Literal["recognition", "consideration", "period", "right_obligation", "other"]
 ConsiderationKind = Literal["unit_price", "limit", "volume_incentive", "discount", "return", "other"]
@@ -115,7 +126,10 @@ class Finding(BaseModel):
     term_ids: list[str] = Field(default_factory=list)
     evidence: list[Quote] = Field(default_factory=list)  # 원문 대조를 통과한 인용
     documents: list[str] = Field(default_factory=list)  # 근거 문서 파일명
-    values: dict[str, str | int | float] = Field(default_factory=dict)  # 계산 노드에 넘길 값
+    values: dict[str, bool | int | float | str] = Field(default_factory=dict)  # 계산 노드에 넘길 값
+    calc: Calc | None = None  # 오류 의심일 때 계산 노드가 쓸 식
+    sources: dict[str, str] = Field(default_factory=dict)  # 값 이름 → 그 값을 가져온 조건 번호 또는 증빙 파일명
+    price_term_ids: list[str] = Field(default_factory=list)  # 수행의무 배분: 의무별 가격이 적힌 조건
     missing_item: str | None = None  # 자료 부족일 때 무엇이 필요한가
 
     @model_validator(mode="after")
@@ -126,6 +140,12 @@ class Finding(BaseModel):
             raise ValueError("missing_item은 자료 부족에만 둡니다.")
         if unknown := set(self.values) - set(VALUE_KEYS):
             raise ValueError(f"values에 정해지지 않은 이름이 있습니다: {sorted(unknown)}")
+        if (self.status == "issue") != (self.calc is not None):
+            raise ValueError("계산 종류(calc)는 오류 의심에만, 오류 의심에는 반드시 둡니다.")
+        if unknown := set(self.sources) - set(self.values):
+            raise ValueError(f"sources에 values에 없는 이름이 있습니다: {sorted(unknown)}")
+        if not set(self.price_term_ids) <= set(self.term_ids):
+            raise ValueError("price_term_ids는 term_ids 안에 있어야 합니다.")
         return self
 
 

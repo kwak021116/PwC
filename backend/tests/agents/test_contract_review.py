@@ -492,7 +492,7 @@ def test_valuation_status_is_decided_by_code_and_needs_evidence():
                         base | {"adjustment_required": None}]}
     findings, errors = check_judgment(raw, unit([t1]), [], {"valuation"}, readings, CLOSING)
     assert [f.status for f in findings] == ["issue", "ok"] and len(errors) == 2
-    assert findings[0].values["adjustment_required"] == 1 and findings[0].summary.startswith("충당·감액 반영")
+    assert findings[0].values["adjustment_required"] is True and findings[0].summary.startswith("충당·감액 반영")
 
 
 def test_total_misread_as_unit_price_is_not_compared():
@@ -545,7 +545,7 @@ def test_split_counts_only_for_revenue():
     u = unit([txn("T1", 1, date(2026, 1, 1), ledger="AP")])
     raw = {"findings": [_item(expected_treatment="expense", recorded_treatment="expense", split_required=True)]}
     findings, _ = check_judgment(raw, u, [term(1, "right_obligation", right="lease")])
-    assert findings[0].status == "ok" and findings[0].values["split_required"] == 0
+    assert findings[0].status == "ok" and findings[0].values["split_required"] is False
 
 
 def test_judge_uses_short_term_ids():
@@ -556,3 +556,75 @@ def test_judge_uses_short_term_ids():
     assert '"term_id": "t1"' in judge_prompt(u, terms, terms, {}, [], [])
     findings, errors = check_judgment({"findings": [_item(term_ids=["t1"])]}, u, terms)
     assert not errors and findings[0].term_ids == ["c.pdf#1"]
+
+
+# ── 계산 노드에 넘기는 형식 ───────────────────────────────────────────
+def test_prorate_finding_carries_full_period_after_part_and_period_price():
+    """남은 기간만 적힌 증빙이어도 전체 기간은 거래일을 덮는 계약 조건에서, 기간 단가는 단가 × 개월 = 금액에서."""
+    terms = [term(1, "recognition", trigger="service_period", period_from=date(2026, 10, 1),
+                  period_to=date(2027, 9, 30)),
+             term(2, "consideration", amount=1_200), term(3, "consideration", amount=100)]
+    remaining = {"e.pdf": DocumentReading(file_name="e.pdf", events=[event(
+        "service_period", date(2027, 9, 30), period_from=date(2027, 1, 1), period_to=date(2027, 9, 30))])}
+    f = check_cutoff(unit([txn("T1", 1_200, date(2026, 10, 1), ledger="AP")]), terms[:1], remaining, CLOSING,
+                     all_terms=terms)[0]
+    assert f.status == "issue" and f.calc == "prorate"
+    assert (f.values["period_from"], f.values["period_to"]) == ("2026-10-01", "2027-09-30")
+    assert (f.values["after_from"], f.values["after_to"]) == ("2027-01-01", "2027-09-30")
+    assert (f.values["period_price"], f.values["period_unit"]) == (100, "month")
+    assert f.sources["period_from"] == "c.pdf#1" and f.sources["period_price"] == "c.pdf#3"
+    assert f.sources["after_from"] == "e.pdf"
+
+
+def test_prorate_without_covering_term_uses_evidence_period():
+    crossing = {"e.pdf": DocumentReading(file_name="e.pdf", events=[event(
+        "service_period", date(2026, 12, 1), period_from=date(2026, 12, 1), period_to=date(2027, 11, 30))])}
+    f = check_cutoff(unit([txn("T1", 1_200, date(2026, 12, 1), ledger="AP")]),
+                     [term(1, "recognition", trigger="service_period")], crossing, CLOSING)[0]
+    assert f.values["period_from"] == "2026-12-01" and f.sources["period_from"] == "e.pdf"
+    assert "period_price" not in f.values  # 단가 조건이 없으면 적지 않는다
+
+
+def test_issue_findings_always_carry_calc_kind():
+    from atech_review.contract_review_schema import Finding
+
+    t1 = txn("T1", 1_000, date(2026, 12, 29))
+    late = {"e.pdf": DocumentReading(file_name="e.pdf", events=[event("acceptance", date(2027, 1, 4))])}
+    f = check_cutoff(unit([t1]), [term(1, "recognition", trigger="acceptance")], late, CLOSING)[0]
+    assert f.calc == "full" and f.sources["condition_date"] == "e.pdf"
+    limit = term(2, "consideration", consideration="limit", amount=500)
+    f = check_consideration(unit([t1]), [limit])[0]
+    assert f.calc == "limit_excess" and f.sources["limit"] == "c.pdf#2"
+    with pytest.raises(ValueError):  # 오류 의심에 계산 종류가 없으면 거절
+        Finding(assertion="cutoff", status="issue", txn_ids=["T1"], summary="s", decided_by="code")
+    with pytest.raises(ValueError):  # 적정에는 계산 종류를 두지 않는다
+        Finding(assertion="cutoff", status="ok", txn_ids=["T1"], summary="s", decided_by="code", calc="full")
+
+
+def test_agent_values_are_typed_and_money_must_be_in_source():
+    t1 = txn("T1", 1_000, date(2026, 6, 1))
+    readings = {"e.pdf": DocumentReading(file_name="e.pdf", events=[event("other", date(2026, 12, 15))])}
+    pages = {"e.pdf": {1: "배분 회수액 450원 확정"}}
+    base = _item(assertion="valuation", term_ids=[], expected_treatment=None, recorded_treatment=None,
+                 evidence_files=["e.pdf"], adjustment_required=True)
+    raw = {"findings": [base | {"values": [{"name": "expected_recovery", "value": "450원"}]},
+                        base | {"values": [{"name": "expected_recovery", "value": "999"}]}]}
+    findings, errors = check_judgment(raw, unit([t1]), [], {"valuation"}, readings, CLOSING, pages)
+    assert not errors and findings[0].calc == "allowance"
+    assert findings[0].values["expected_recovery"] == 450 and findings[0].values["adjustment_required"] is True
+    assert findings[0].values["receivable_amount"] == 1_000
+    assert "expected_recovery" not in findings[1].values  # 원문에 없는 금액은 버린다
+
+
+def test_split_keeps_only_priced_consideration_terms():
+    u = unit([txn("T1", 1_000, date(2026, 6, 1))])
+    terms = [term(1, "right_obligation", right="multiple_obligations"),
+             term(2, "consideration", amount=700), term(3, "consideration")]
+    raw = {"findings": [_item(term_ids=["t1"], expected_treatment="revenue", recorded_treatment="revenue",
+                              split_required=True, price_term_ids=["t2", "t3"])]}
+    f = check_judgment(raw, u, terms)[0][0]
+    assert f.calc == "allocate" and f.price_term_ids == ["c.pdf#2"] and "c.pdf#2" in f.term_ids
+    assert f.values["split_required"] is True
+    raw = {"findings": [_item(term_ids=["t1"], price_term_ids=["t2"])]}  # 재분류에는 배분 가격을 두지 않는다
+    f = check_judgment(raw, u, terms)[0][0]
+    assert f.calc == "reclassify" and f.price_term_ids == []
