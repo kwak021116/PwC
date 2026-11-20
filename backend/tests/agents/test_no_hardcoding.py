@@ -6,6 +6,7 @@
 import re
 
 from atech_review.config import PROJECT_ROOT
+from conftest import cached_intake
 
 
 def _runtime_text() -> str:
@@ -19,10 +20,10 @@ def _norm(s: str) -> str:
     return re.sub(r"[\s㈜()]|Ltd\.?|Inc\.?|Co\.,?", "", s)
 
 
-def test_no_counterparty_names_or_codes(data):
+def test_no_counterparty_names_or_codes(raw_dir):
     text = _runtime_text()
     norm_text = _norm(text)
-    for t in data.sales + data.expenses:
+    for t in cached_intake(raw_dir):
         assert _norm(t.counterparty_name) not in norm_text, t.counterparty_name
         assert not re.search(rf"\b{re.escape(t.counterparty_code)}\b", text), t.counterparty_code
         assert t.txn_id not in text, t.txn_id

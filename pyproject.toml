@@ -1,7 +1,7 @@
 [project]
 name = "atech-review"
 version = "0.1.0"
-description = "A테크 2026 결산검토 통합 앱 — To-Be 1~6 end-to-end workflow"
+description = "A테크 2026 결산검토 — 원장 정규화 · 계약 매칭 · 계약·증빙 검토 · 3·4번 의견·검수"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
@@ -17,11 +17,8 @@ dependencies = [
 ]
 
 [project.scripts]
-atech-review = "atech_review.main:main"
-atech-evidence-review = "atech_review.stage3:main"
-atech-calculation = "atech_review.stage4:main"
-atech-prepare-handoffs = "atech_review.integration_handoff:main"
-atech-full-review = "atech_review.integrated_run:main"
+atech-matching = "atech_review.matching.run:main"
+atech-contract-review = "atech_review.contract_review.run:main"
 changhoon-review = "changhoon_review.cli:main"
 changhoon-api = "changhoon_review.server:main"
 
