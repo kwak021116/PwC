@@ -42,10 +42,12 @@ EXTRACT_SCHEMA: dict[str, Any] = {
                 "type": "object",
                 "additionalProperties": False,
                 "properties": {
+                    "kind": {"type": "string", "enum": ["transaction", "other"]},
                     "counterparty": _NULL_STR, "description": _NULL_STR, "amount": _NULL_INT,
                     "quantity": _NULL_INT, "date": _NULL_STR, "period_from": _NULL_STR, "period_to": _NULL_STR,
                 },
-                "required": ["counterparty", "description", "amount", "quantity", "date", "period_from", "period_to"],
+                "required": ["kind", "counterparty", "description", "amount", "quantity", "date", "period_from",
+                             "period_to"],
             },
         },
     },
@@ -78,6 +80,24 @@ def has_date(text: str, value: date) -> bool:
     forms = {f"{y}{sep}{mm}{sep}{dd}" for sep in "-./" for mm in (f"{m:02d}", str(m)) for dd in (f"{d:02d}", str(d))}
     forms |= {f"{y}년{mm}월{dd}일" for mm in (f"{m:02d}", str(m)) for dd in (f"{d:02d}", str(d))}
     return any(f in body for f in forms)
+
+
+_MONTH_EN = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
+             "november", "december"]
+
+
+def has_month(text: str, value: date) -> bool:
+    """원문에 그 달이 적혀 있는가 ("3월", "2026년 3월", "2026-03", "2026.3", "March", "Mar")."""
+    body = unicodedata.normalize("NFC", text)
+    y, m = value.year, value.month
+    patterns = [rf"(?<!\d){m}\s*월", rf"(?<!\d){y}\s*[-./]\s*0?{m}(?!\d)",
+                r"(?i)(?<![a-z])" + _MONTH_EN[m - 1][:3] + r"(?![a-z])", r"(?i)(?<![a-z])" + _MONTH_EN[m - 1] + r"(?![a-z])"]
+    return any(re.search(p, body) for p in patterns)
+
+
+def _whole_months(start: date, end: date) -> bool:
+    nxt = date(end.year + end.month // 12, end.month % 12 + 1, 1)
+    return start.day == 1 and (nxt - end).days == 1 and start <= end
 
 
 def has_name(text: str, name: str) -> bool:
@@ -123,6 +143,13 @@ def verify_facts(raw: dict[str, Any], text: str, file_name: str, txn_ids: list[s
             return None
         return parsed
 
+    def keep_period(item: dict[str, Any], i: int) -> tuple[date | None, date | None]:
+        """기간: 날짜가 원문에 그대로 있거나, 달 단위 기간이면 시작·끝 달이 원문에 적혀 있어야 한다 ("1월분" → 1월 1일~31일)."""
+        start, end = _parse_date(item.get("period_from")), _parse_date(item.get("period_to"))
+        if start and end and _whole_months(start, end) and has_month(source, start) and has_month(source, end):
+            return start, end
+        return keep_date(start, f"{i}행 기간 시작"), keep_date(end, f"{i}행 기간 끝")
+
     contract_nos = [c for c in dict.fromkeys(raw.get("contract_nos") or []) if keep_id(c, "계약번호")]
     parties = []
     for name in dict.fromkeys(raw.get("counterparties") or []):
@@ -144,11 +171,11 @@ def verify_facts(raw: dict[str, Any], text: str, file_name: str, txn_ids: list[s
         if party and not has_name(source, party):
             warnings.append(f"{i}행 거래처 '{party}' 원문에 없음")
             party = None
+        period_from, period_to = keep_period(item, i)
         lines.append(DocumentLine(
             counterparty=party, description=item.get("description"), amount=amount, quantity=quantity,
-            date=keep_date(item.get("date"), f"{i}행 날짜"),
-            period_from=keep_date(item.get("period_from"), f"{i}행 기간 시작"),
-            period_to=keep_date(item.get("period_to"), f"{i}행 기간 끝"),
+            date=keep_date(item.get("date"), f"{i}행 날짜"), period_from=period_from, period_to=period_to,
+            kind=item.get("kind") or "transaction",
         ))
 
     return DocumentFacts(

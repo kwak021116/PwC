@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 from ..matching_schema import (
     ContractBundle,
@@ -37,6 +37,43 @@ def _contract_no(t: Transaction, refs: list[DocumentRef], facts: dict[str, Docum
     if contracts:
         return contracts[0].document_no or contracts[0].file_name
     return None
+
+
+def _contract_groups(files: list[str], facts: dict[str, DocumentFacts]) -> list[set[str]]:
+    """계약번호(본문의 계약번호, 문서 자신의 번호)를 하나라도 함께 가진 계약 문서끼리 한 계약으로 묶는다."""
+    parent = {f: f for f in files}
+
+    def root(f: str) -> str:
+        while parent[f] != f:
+            parent[f] = parent[parent[f]]
+            f = parent[f]
+        return f
+
+    owner: dict[str, str] = {}
+    for f in files:
+        d = facts.get(f)
+        for no in set(d.contract_nos if d else []) | ({d.document_no} if d and d.document_no else set()):
+            if no in owner:
+                parent[root(f)] = root(owner[no])
+            else:
+                owner[no] = f
+    groups: dict[str, set[str]] = defaultdict(set)
+    for f in files:
+        groups[root(f)].add(f)
+    return list(groups.values())
+
+
+def _group_no(files: set[str], group: list[Transaction], facts: dict[str, DocumentFacts]) -> str:
+    """묶음의 계약번호: 원장 거래에 적힌 계약번호 → 계약 문서의 번호 → 파일명."""
+    numbers = {no for f in files if f in facts for no in [*facts[f].contract_nos, facts[f].document_no] if no}
+    ledger = Counter(t.contract_no for t in group if t.contract_no in numbers)
+    if ledger:
+        return ledger.most_common(1)[0][0]
+    for f in sorted(files):
+        d = facts.get(f)
+        if d and (d.document_no or d.contract_nos):
+            return d.document_no or d.contract_nos[0]
+    return sorted(files)[0]
 
 
 def assemble(
@@ -74,31 +111,31 @@ def assemble(
             status=status, basis=list(basis.values()) if status != "missing" else [], note=note,
         )
 
-    groups: dict[str, list[Transaction]] = defaultdict(list)
-    unbundled, requests = [], []
-    for t in txns:
-        m = matches[t.txn_id]
-        if m.needs_data_request:
-            requests.append(m)
-        elif m.has_contract:
-            groups[m.contract_no or ""].append(t)
-        else:
-            unbundled.append(m)
+    unbundled = [matches[t.txn_id] for t in txns
+                 if not matches[t.txn_id].needs_data_request and not matches[t.txn_id].has_contract]
+    requests = [matches[t.txn_id] for t in txns if matches[t.txn_id].needs_data_request]
 
+    # 계약 1건 = 계약번호가 이어지는 계약 문서들 (원계약 + 변경계약). 계약마다 묶음이 하나씩 생긴다 (거래 0건이어도).
+    contract_files = [f for f in sorted(facts) if f not in policy_files
+                      and document_ref(f, None, facts, ledger_contracts).role == "contract"]
     bundles = []
-    for contract_no, group in groups.items():
+    for files in _contract_groups(contract_files, facts):
+        group = [t for t in txns if any(d.role == "contract" and d.file_name in files
+                                        for d in matches[t.txn_id].documents)]
         ms = [matches[t.txn_id] for t in group]
-        docs = {(d.file_name, d.page): d for m in ms for d in m.documents}.values()
+        evidence = {(d.file_name, d.page): d for m in ms for d in m.documents if d.role == "evidence"}
+        names = sorted({t.counterparty_name for t in group}) or sorted(
+            {n for f in files for n in facts[f].counterparties})
         bundles.append(ContractBundle(
-            contract_no=contract_no, counterparty_names=sorted({t.counterparty_name for t in group}),
-            contract_documents=[d for d in docs if d.role == "contract"],
-            evidence_documents=[d for d in docs if d.role == "evidence"],
-            transactions=group, matches=ms,
+            contract_no=_group_no(files, group, facts), counterparty_names=names,
+            contract_documents=[document_ref(f, None, facts, ledger_contracts) for f in sorted(files)],
+            evidence_documents=list(evidence.values()), transactions=group, matches=ms,
         ))
+    bundles.sort(key=lambda b: b.contract_no)
     linked_files = {link.file_name for link in links}
-    # 어느 거래에도 연결되지 않은 문서는 조용히 버리지 않고 사람 검토로 올린다
+    # 어느 거래에도 연결되지 않은 문서는 조용히 버리지 않고 사람 검토로 올린다 (계약 문서는 거래 0건 묶음으로 보인다)
     unlinked = [document_ref(f, None, facts, ledger_contracts) for f in sorted(facts)
-                if f not in linked_files and f not in policy_files]
+                if f not in linked_files and f not in policy_files and f not in contract_files]
     return MatchingResult(
         bundles=bundles, data_requests=requests, unbundled=unbundled, unlinked_documents=unlinked,
         common_documents=[document_ref(f, None, facts) for f in policy_files],

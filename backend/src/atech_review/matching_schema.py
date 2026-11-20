@@ -57,6 +57,8 @@ class DocumentLine(BaseModel):
     date: dt.date | None = None  # 필드 이름이 date라 타입은 dt.date로 쓴다
     period_from: dt.date | None = None
     period_to: dt.date | None = None
+    # transaction: 거래·이행 한 건 또는 기간 합계. other: 잔액·충당금·이자·회수 예정액처럼 거래 금액이 아닌 숫자
+    kind: Literal["transaction", "other"] = "transaction"
 
     @property
     def is_period(self) -> bool:
@@ -148,14 +150,18 @@ class TxnMatch(BaseModel):
 
 
 class ContractBundle(BaseModel):
-    """2번이 한 번에 검토하는 단위 = 계약서 1건 + 그 계약에 연결된 모든 거래·증빙."""
+    """2번이 한 번에 검토하는 단위 = 계약 1건 + 그 계약에 이어진 모든 거래·증빙.
+
+    계약 1건 = 계약번호가 이어지는 계약 문서들 (원계약 + 변경계약). 계약 수 = 묶음 수.
+    거래가 0건인 묶음도 만든다 (매칭 실패 또는 미계상 의심). 여러 계약에 걸린 거래는 각 묶음에 모두 들어간다.
+    """
 
     contract_no: str = Field(min_length=1)
-    counterparty_names: list[str] = Field(min_length=1)
+    counterparty_names: list[str] = Field(default_factory=list)
     contract_documents: list[DocumentRef] = Field(min_length=1)
     evidence_documents: list[DocumentRef] = Field(default_factory=list)
-    transactions: list[Transaction] = Field(min_length=1)
-    matches: list[TxnMatch] = Field(min_length=1)
+    transactions: list[Transaction] = Field(default_factory=list)
+    matches: list[TxnMatch] = Field(default_factory=list)
 
     @property
     def txn_ids(self) -> list[str]:
@@ -173,11 +179,12 @@ class ContractBundle(BaseModel):
             raise ValueError(f"{self.contract_no}: evidence_documents에는 이행 증빙만 둡니다.")
         if [m.txn_id for m in self.matches] != self.txn_ids:
             raise ValueError(f"{self.contract_no}: matches와 transactions의 거래 순서가 같아야 합니다.")
+        files = {d.file_name for d in self.contract_documents}
         for m in self.matches:
-            if m.contract_no != self.contract_no:
-                raise ValueError(f"{m.txn_id}: 다른 계약({m.contract_no})의 거래가 묶였습니다.")
             if m.needs_data_request:
                 raise ValueError(f"{m.txn_id}: {m.status} 거래는 묶음이 아니라 자료요청으로 보냅니다.")
+            if not any(d.role == "contract" and d.file_name in files for d in m.documents):
+                raise ValueError(f"{m.txn_id}: 이 묶음의 계약 문서와 이어지지 않은 거래(다른 계약)가 묶였습니다.")
         return self
 
 
@@ -193,21 +200,35 @@ class MatchingResult(BaseModel):
 
     @property
     def all_matches(self) -> list[TxnMatch]:
-        return [m for b in self.bundles for m in b.matches] + self.unbundled + self.data_requests
+        """거래마다 한 번씩 (여러 묶음에 든 거래도 한 번)."""
+        seen: dict[str, TxnMatch] = {}
+        for m in [m for b in self.bundles for m in b.matches] + self.unbundled + self.data_requests:
+            seen.setdefault(m.txn_id, m)
+        return list(seen.values())
 
     @property
     def stats(self) -> dict[str, int]:
         counts = Counter(m.status for m in self.all_matches)
         return {MATCH_STATUS_LABELS[s]: counts.get(s, 0) for s in MATCH_STATUS_LABELS}
 
+    @property
+    def bundle_stats(self) -> dict[str, int]:
+        ids = Counter(i for b in self.bundles for i in b.txn_ids)
+        return {"묶음": len(self.bundles), "거래 0건 묶음": sum(not b.transactions for b in self.bundles),
+                "여러 묶음에 든 거래": sum(n > 1 for n in ids.values())}
+
     @model_validator(mode="after")
     def validate_coverage(self) -> MatchingResult:
-        ids = [m.txn_id for m in self.all_matches]
-        dup = sorted(t for t, n in Counter(ids).items() if n > 1)
+        in_bundles = {i for b in self.bundles for i in b.txn_ids}
+        outside = [m.txn_id for m in self.unbundled + self.data_requests]
+        dup = sorted({t for t, n in Counter(outside).items() if n > 1} | (set(outside) & in_bundles))
         if dup:
-            raise ValueError(f"한 거래가 여러 곳에 들어갔습니다: {dup[:5]}")
-        if len(ids) != self.total_transactions:
-            raise ValueError(f"매칭 결과 {len(ids)}건 ≠ 원장 {self.total_transactions}건 (누락 없이 전수여야 합니다).")
+            raise ValueError(f"묶음 밖 거래가 여러 곳에 들어갔습니다: {dup[:5]}")
+        if any(len(set(b.txn_ids)) != len(b.txn_ids) for b in self.bundles):
+            raise ValueError("한 묶음에 같은 거래가 두 번 들어갔습니다.")
+        n = len(in_bundles | set(outside))
+        if n != self.total_transactions:
+            raise ValueError(f"매칭 결과 {n}건 ≠ 원장 {self.total_transactions}건 (누락 없이 전수여야 합니다).")
         if any(not m.needs_data_request for m in self.data_requests):
             raise ValueError("data_requests에는 missing만 둡니다.")
         if any(m.status != "partial" or m.has_contract for m in self.unbundled):

@@ -22,8 +22,8 @@ RESOLVE_SCHEMA: dict[str, Any] = {
 }
 
 
-def check_choice(item: Ambiguous, chosen: list[str], by_id: dict[str, Transaction]) -> str | None:
-    """에이전트 선택이 맞는지 Code로 확인한다. 문제가 없으면 None, 있으면 사유."""
+def check_choice(item: Ambiguous, chosen: list[str], by_id: dict[str, Transaction], window: int = 14) -> str | None:
+    """에이전트 선택이 맞는지 Code로 확인한다: 후보 안, 금액 합, 기간 안, 날짜(거래일부터 window일 안). 문제가 없으면 None."""
     if not chosen:
         return None  # 해당 없음도 정당한 답이다
     outside = [i for i in chosen if i not in item.candidates]
@@ -39,6 +39,11 @@ def check_choice(item: Ambiguous, chosen: list[str], by_id: dict[str, Transactio
         return f"고른 거래 합계 {sum(t.amount for t in picked):,} ≠ 문서 금액 {line.amount:,}"
     if line.is_period and any(not (line.period_from <= t.date <= line.period_to) for t in picked):  # type: ignore[operator]
         return "기간 밖의 거래를 골랐음"
+    if line.date and not line.is_period:
+        far = [t.txn_id for t in picked
+               if line.date not in (t.date, t.ship_date) and not 0 <= (line.date - t.date).days <= window]
+        if far:
+            return f"문서 날짜 {line.date}와 맞지 않는 거래 {far} (거래일부터 {window}일 안이어야 함)"
     return None
 
 
@@ -101,9 +106,12 @@ def resolve_ambiguous(
     """
     by_id = {t.txn_id: t for t in txns}
     size, workers, limit = cfg["resolve_batch_size"], cfg["resolve_workers"], cfg["max_candidates"]
+    window = cfg.get("date_window_days", 14)
     links: list[Link] = []
     total = 0.0
-    pending: dict[int, tuple[Ambiguous, str | None]] = {i: (item, None) for i, item in enumerate(items)}
+    # 검증할 단서가 없는 항목은 고르게 하지 않는다 (아무거나 골라도 통과하므로) → 미해결로 보고
+    skipped = [item for item in items if not item.checkable]
+    pending: dict[int, tuple[Ambiguous, str | None]] = {i: (item, None) for i, item in enumerate(items) if item.checkable}
 
     for round_no in range(1 + cfg["resolve_retries"]):
         if not pending:
@@ -136,7 +144,7 @@ def resolve_ambiguous(
                     next_pending[i] = (item, error or "이 항목의 답이 없음")
                     continue
                 chosen = [str(t) for t in got.get("txn_ids") or []]
-                problem = check_choice(item, chosen, by_id)
+                problem = check_choice(item, chosen, by_id, window)
                 if problem:
                     next_pending[i] = (item, problem)
                     continue
@@ -149,5 +157,9 @@ def resolve_ambiguous(
         {"file_name": item.file_name, "line": item.line.model_dump(mode="json") if item.line else None,
          "reason": f"{item.reason}; 에이전트 답 검증 실패: {feedback}"}
         for item, feedback in pending.values()
+    ] + [
+        {"file_name": item.file_name, "line": item.line.model_dump(mode="json") if item.line else None,
+         "reason": f"{item.reason}; 고른 답을 검증할 단서(금액과 날짜·기간)가 없어 고르지 않음"}
+        for item in skipped
     ]
     return links, unresolved, total
