@@ -2,7 +2,7 @@
 
 근거 순서: 원문의 전표번호 > 계약번호(+금액·날짜) > 계약 기간 > 거래처+금액·수량·품목·날짜 > 거래처+기간 합계.
 거래처 후보는 에이전트가 뽑은 이름과 Code가 원문·파일명에서 찾은 원장 거래처 이름을 함께 쓴다.
-확정하지 못한 것은 Ambiguous로 남겨 에이전트 판단(resolve)으로 넘긴다.
+확정하지 못한 것은 Ambiguous로 남겨 에이전트 검색(resolve)으로 넘긴다.
 거래-증빙 연결표는 쓰지 않는다 (실제 자료에는 없다). 평가 도구가 비교 기준으로만 읽는다.
 """
 
@@ -33,7 +33,6 @@ class Ambiguous:
     line: DocumentLine | None
     candidates: list[str]
     reason: str
-    checkable: bool = True  # 에이전트가 고른 답을 Code가 검증할 단서(금액 + 날짜·기간, 또는 유일한 금액)가 있는가
 
 
 @dataclass
@@ -104,16 +103,6 @@ def _match_line(line: DocumentLine, cands: list[Transaction],
     return None, "금액이 같은 거래가 없음" if not same else f"금액이 같은 거래 {len(same)}건"
 
 
-def checkable(line: DocumentLine | None, cands: list[Transaction]) -> bool:
-    """고른 답을 검증할 수 있는가. 금액이 있고, 날짜·기간이 있거나 같은 금액의 후보가 둘 이상이 아니어야 한다.
-    검증할 수 없는 항목은 에이전트에게 고르게 하지 않는다 (같은 금액 중 아무거나 골라도 통과하므로)."""
-    if line is None or not line.amount:
-        return False
-    if line.is_period or line.date:
-        return True
-    return sum(t.amount == line.amount for t in cands) <= 1
-
-
 def _link_lines(doc: DocumentFacts, cands: list[Transaction], method: MatchMethod, prefix: str,
                 out: CodeLinks, window: int = DATE_WINDOW_DAYS) -> int:
     """줄마다 후보와 맞춘다. 확정한 줄 수를 돌려준다 (못 정한 줄은 out.ambiguous로)."""
@@ -133,8 +122,7 @@ def _link_lines(doc: DocumentFacts, cands: list[Transaction], method: MatchMetho
             line_method: MatchMethod = "period_sum" if line.is_period else method
             out.links += [Link(t.txn_id, doc.file_name, None, line_method, f"{prefix}{why}") for t in hit]
         elif line_cands:
-            out.ambiguous.append(Ambiguous(doc.file_name, line, [t.txn_id for t in line_cands], why,
-                                           checkable(line, line_cands)))
+            out.ambiguous.append(Ambiguous(doc.file_name, line, [t.txn_id for t in line_cands], why))
     return hits
 
 
@@ -208,5 +196,5 @@ def link_by_code(txns: list[Transaction], facts: dict[str, DocumentFacts],
                                   "거래처의 유일한 거래"))
         else:
             out.ambiguous.append(Ambiguous(doc.file_name, None, [t.txn_id for t in cands],
-                                           "거래처는 맞지만 어느 거래인지 문서에 구분 정보가 없음", False))
+                                           "거래처는 맞지만 어느 거래인지 문서에 구분 정보가 없음"))
     return out

@@ -9,7 +9,7 @@ from atech_review.config import PROJECT_ROOT, load_settings, load_yaml
 from atech_review.matching.assemble import assemble
 from atech_review.matching.documents import find_txn_ids, has_date, has_number, verify_facts
 from atech_review.matching.link import Ambiguous, Link, _match_line, link_by_code
-from atech_review.matching.resolve import check_choice, resolve_ambiguous
+from atech_review.matching.resolve import check_choice, resolve_by_search, search_ledger, search_result, verifiable
 from atech_review.matching_schema import DocumentFacts, DocumentLine
 from atech_review.schema import SourceRef, Transaction
 
@@ -147,13 +147,13 @@ def test_line_without_amount_links_by_unique_date():
 
 
 def test_zero_amount_line_is_not_verifiable():
-    """'장려금 미반영 / 0' 같은 줄은 금액으로 못 잇고, 고른 답을 검증할 수도 없어 에이전트에게 고르게 하지 않는다."""
+    """'장려금 미반영 / 0' 같은 줄은 금액으로 못 잇고, 고른 답을 검증할 수도 없다 (에이전트 답은 제안으로만)."""
     txns = [txn("T1", 100, date(2026, 1, 20), contract_no=None), txn("T2", 100, date(2026, 2, 20), contract_no=None)]
     note = DocumentLine(counterparty=PARTY_A, amount=0, description="장려금 미반영")
     blank = DocumentLine(amount=0, description="거래처 없는 기록 없음 확인")
     out = link_by_code(txns, {"s.pdf": doc("s.pdf", kind="summary", lines=[note, blank])})
     assert not out.links and len(out.ambiguous) == 1 and sorted(out.ambiguous[0].candidates) == ["T1", "T2"]
-    assert not out.ambiguous[0].checkable
+    assert not verifiable(out.ambiguous[0].line, txns[:1], txns)
     by_id = {t.txn_id: t for t in txns}
     assert check_choice(out.ambiguous[0], ["T1", "T2"], by_id) is None  # 금액 0은 합계를 따지지 않는다
 
@@ -171,7 +171,7 @@ def test_summary_period_sum_and_zero_lines():
 def test_counterparty_only_document_is_not_verifiable():
     txns = [txn("T1", 100, date(2026, 1, 5), contract_no=None), txn("T2", 200, date(2026, 2, 5), contract_no=None)]
     out = link_by_code(txns, {f"{PARTY_A}_검수확인서.pdf": doc(f"{PARTY_A}_검수확인서.pdf", counterparties=[PARTY_A])})
-    assert not out.links and sorted(out.ambiguous[0].candidates) == ["T1", "T2"] and not out.ambiguous[0].checkable
+    assert not out.links and sorted(out.ambiguous[0].candidates) == ["T1", "T2"] and out.ambiguous[0].line is None
 
 
 # ── 이름 찾기 · 수량·날짜 범위 · 계약 기간 · 연결 안 된 문서 보고 ──────────
@@ -218,58 +218,84 @@ def test_check_choice_enforces_candidates_sum_and_period():
                      ["T1", "T2"], "")
     assert "합계" in check_choice(item, ["T1"], txns)
     assert "기간" in check_choice(item, ["T1", "T2"], txns)
-    assert "후보" in check_choice(item, ["T9"], txns)
+    assert "보지 않은" in check_choice(item, ["T9"], txns)
     assert check_choice(item, [], txns) is None
 
 
-def _answers(*pairs):
-    return {"answers": [{"item_id": i, "txn_ids": ids, "reason": "r"} for i, ids in pairs]}
+def _steps(*steps):
+    """에이전트 답을 차례로 돌려주는 가짜 ask. 받은 프롬프트를 기록한다."""
+    calls, queue = [], list(steps)
 
-
-def test_resolve_batches_per_document_and_retries_only_failed_items():
-    txns = [txn("T1", 60, date(2026, 1, 5)), txn("T2", 40, date(2026, 1, 9)), txn("T3", 70, date(2026, 1, 9))]
-    a = Ambiguous("s.pdf", DocumentLine(amount=100), ["T1", "T2"], "금액이 같은 거래가 없음")
-    b = Ambiguous("s.pdf", DocumentLine(amount=70), ["T3"], "x")
-    c = Ambiguous("o.pdf", DocumentLine(amount=70), ["T3"], "x")
-    facts = {"s.pdf": doc("s.pdf"), "o.pdf": doc("o.pdf")}
-    calls = []
-
-    def fake_ask(instructions, prompt, schema, name):
+    def ask(instructions, prompt, schema, name):
         calls.append(prompt)
-        if "previous_answer_failed" in prompt:  # 재시도: 실패한 a만 한 건씩
-            return _answers((0, ["T1", "T2"])), 0.001
-        if "s.pdf" in prompt.splitlines()[0]:  # 같은 문서의 a·b는 한 묶음 (a는 합계가 틀림)
-            return _answers((0, ["T1"]), (1, ["T3"])), 0.001
-        return _answers((2, ["T3"])), 0.001
-
-    links, unresolved, usd = resolve_ambiguous([a, b, c], facts, {}, txns, CFG, fake_ask)
-    assert sorted((lk.file_name, lk.txn_id) for lk in links) == [
-        ("o.pdf", "T3"), ("s.pdf", "T1"), ("s.pdf", "T2"), ("s.pdf", "T3")]
-    assert not unresolved and len(calls) == 3 and usd == pytest.approx(0.003)  # 묶음 2번 + 재시도 1번
-    assert "합계" in next(p for p in calls if "previous_answer_failed" in p)
+        step = queue.pop(0)
+        if isinstance(step, Exception):
+            raise step
+        return {"query": None, "txn_ids": [], "reason": "r", **step}, 0.001
+    return ask, calls
 
 
-def test_resolve_failures_do_not_stop_the_run():
+def _q(**kw):
+    return {"action": "search", "query": kw}
+
+
+def test_search_ledger_runs_conditions_as_given():
+    txns = [txn("T1", 100, date(2026, 1, 5)), txn("T2", 200, date(2026, 2, 5), party=PARTY_B),
+            txn("T3", 300, date(2026, 3, 5), ledger="AP")]
+    assert [t.txn_id for t in search_ledger({"counterparty": "거래처A ㈜"}, txns)] == ["T1", "T3"]  # 법인 표기만 정리
+    assert [t.txn_id for t in search_ledger({"counterparty": "거래처"}, txns)] == []  # 포함으로는 찾지 않는다
+    assert [t.txn_id for t in search_ledger({"date_from": "2026-02-01", "amount_max": 250}, txns)] == ["T2"]
+    assert [t.txn_id for t in search_ledger({"ledger": "AP", "contract_no": None}, txns)] == ["T3"]
+
+
+def test_many_results_show_only_count_distribution_and_sum():
+    txns = [txn(f"T{i}", 10, date(2026, 1 + i % 12, 1)) for i in range(30)]
+    many, few = search_result(txns, 20), search_result(txns[:3], 20)
+    assert many["count"] == 30 and many["sum"] == 300 and "rows" not in many and many["by_month"]
+    assert [r["txn_id"] for r in few["rows"]] == ["T0", "T1", "T2"] and few["sum"] == 30
+
+
+def test_search_then_answer_links_after_code_check():
+    txns = [txn(f"T{m}", 10, date(2026, m, 28), party=PARTY_B, contract_no=None) for m in range(1, 13)]
+    line = DocumentLine(counterparty=PARTY_B, amount=110, period_from=date(2026, 1, 1), period_to=date(2026, 11, 30))
+    item = Ambiguous("s.pdf", line, [], "기간 합계가 원장과 바로 맞지 않음")
+    ask, calls = _steps(_q(counterparty=PARTY_B, date_from="2026-01-01", date_to="2026-11-30"),
+                        {"action": "answer", "txn_ids": [f"T{m}" for m in range(1, 12)]})
+    links, review, usd = resolve_by_search([item], {"s.pdf": doc("s.pdf")}, {}, txns, CFG, ask)
+    assert sorted(lk.txn_id for lk in links) == sorted(f"T{m}" for m in range(1, 12)) and not review
+    assert '"sum": 110' in calls[1] and usd == pytest.approx(0.002)
+
+
+def test_answer_outside_seen_results_or_wrong_sum_is_rejected():
+    txns = [txn("T1", 60, date(2026, 1, 5)), txn("T2", 40, date(2026, 1, 9))]
+    item = Ambiguous("s.pdf", DocumentLine(amount=100, date=date(2026, 1, 10)), [], "x")
+    ask, _ = _steps({"action": "answer", "txn_ids": ["T1", "T2"]})  # 검색 없이 고름
+    links, review, _ = resolve_by_search([item], {"s.pdf": doc("s.pdf")}, {}, txns, CFG, ask)
+    assert not links and "보지 않은" in review[0]["reason"]
+    ask, _ = _steps(_q(counterparty=PARTY_A), {"action": "answer", "txn_ids": ["T1"]})
+    links, review, _ = resolve_by_search([item], {"s.pdf": doc("s.pdf")}, {}, txns, CFG, ask)
+    assert not links and "합계" in review[0]["reason"] and not review[0]["suggested_txn_ids"]
+
+
+def test_unverifiable_answer_becomes_suggestion_not_link():
+    txns = [txn("T1", 100, date(2026, 1, 20), contract_no=None), txn("T2", 100, date(2026, 2, 20), contract_no=None)]
+    item = Ambiguous("s.pdf", DocumentLine(counterparty=PARTY_A, amount=100), [], "금액이 같은 거래 2건")  # 날짜·기간 없음
+    ask, _ = _steps(_q(counterparty=PARTY_A), {"action": "answer", "txn_ids": ["T1"]})
+    links, review, _ = resolve_by_search([item], {"s.pdf": doc("s.pdf")}, {}, txns, CFG, ask)
+    assert not links and review[0]["suggested_txn_ids"] == ["T1"] and "제안" in review[0]["reason"]
+
+
+def test_search_limit_none_and_failures_go_to_review():
     txns = [txn("T1", 60, date(2026, 1, 5))]
-    item = Ambiguous("s.pdf", DocumentLine(amount=60), ["T1"], "x")
-
-    def always_wrong(*_):
-        return _answers((0, ["T9"])), 0.0
-
-    links, unresolved, _ = resolve_ambiguous([item], {"s.pdf": doc("s.pdf")}, {}, txns, CFG, always_wrong)
-    assert not links and "후보" in unresolved[0]["reason"]
-
-    def overloaded(*_):
-        raise RuntimeError("503")
-
-    links, unresolved, _ = resolve_ambiguous([item, item], {"s.pdf": doc("s.pdf")}, {}, txns, CFG, overloaded)
-    assert not links and len(unresolved) == 2 and "호출 실패" in unresolved[0]["reason"]
-
-    def missing_answer(*_):
-        return {"answers": []}, 0.0
-
-    _, unresolved, _ = resolve_ambiguous([item], {"s.pdf": doc("s.pdf")}, {}, txns, CFG, missing_answer)
-    assert "답이 없음" in unresolved[0]["reason"]
+    item = Ambiguous("s.pdf", DocumentLine(amount=70, date=date(2026, 1, 5)), [], "금액이 같은 거래가 없음")
+    limit = CFG["search_max"]
+    ask, calls = _steps(*[_q(counterparty=PARTY_A)] * (limit + 1), {"action": "none"})
+    links, review, _ = resolve_by_search([item], {"s.pdf": doc("s.pdf")}, {}, txns, CFG, ask)
+    assert not links and "없음" in review[0]["reason"] and len(review[0]["searches"]) == limit + 1  # 넘긴 요청은 실행 안 함
+    assert "검색 횟수를 다 썼다" in calls[-1]
+    ask, _ = _steps(RuntimeError("503"))
+    links, review, _ = resolve_by_search([item], {"s.pdf": doc("s.pdf")}, {}, txns, CFG, ask)
+    assert not links and "호출 실패" in review[0]["reason"]
 
 
 # ── 결과 조립 ─────────────────────────────────────────────────────────
@@ -350,22 +376,16 @@ def test_other_lines_are_not_matched_by_amount():
     txns = [txn("T1", 5_000_000, date(2026, 5, 31), contract_no=None), txn("T2", 9_000_000, date(2026, 6, 30), contract_no=None)]
     line = DocumentLine(counterparty=PARTY_A, amount=5_000_000, kind="other", description="손실충당금")
     out = link_by_code(txns, {"r.pdf": doc("r.pdf", counterparties=[PARTY_A], lines=[line])})
-    assert not out.links and [a.checkable for a in out.ambiguous] == [False]
+    assert not out.links and [a.line for a in out.ambiguous] == [None]
 
 
-def test_unverifiable_items_are_not_sent_to_agent():
+def test_same_amount_without_date_is_not_verifiable():
     txns = [txn("T1", 100, date(2026, 1, 20), contract_no=None), txn("T2", 100, date(2026, 2, 20), contract_no=None)]
     same = doc("s.pdf", lines=[DocumentLine(counterparty=PARTY_A, amount=100)])  # 같은 금액 2건, 날짜·기간 없음
     out = link_by_code(txns, {"s.pdf": same})
-    assert [a.checkable for a in out.ambiguous] == [False]
-
-    def never(*a, **k):
-        raise AssertionError("검증할 수 없는 항목을 에이전트에게 물음")
-
-    links, unresolved, _ = resolve_ambiguous(out.ambiguous, {"s.pdf": same}, {}, txns,
-                                             {"resolve_batch_size": 10, "resolve_workers": 2, "max_candidates": 80,
-                                              "resolve_retries": 1, "prompts": {"resolve": ""}}, never)
-    assert not links and "검증할 단서" in unresolved[0]["reason"]
+    assert len(out.ambiguous) == 1 and not verifiable(out.ambiguous[0].line, txns[:1], txns)
+    dated = DocumentLine(counterparty=PARTY_A, amount=100, date=date(2026, 1, 25))
+    assert verifiable(dated, txns[:1], txns)
 
 
 def test_check_choice_rejects_wrong_date():

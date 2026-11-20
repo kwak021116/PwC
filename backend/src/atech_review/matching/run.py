@@ -19,7 +19,8 @@ from ..schema import Transaction
 from .assemble import assemble
 from .documents import CACHE_DIR, Ask, interpret_documents
 from .link import link_by_code
-from .resolve import resolve_ambiguous
+from .link import Ambiguous
+from .resolve import resolve_by_search
 
 
 class MatchingReport(BaseModel):
@@ -45,7 +46,14 @@ def run_matching(
                                                  party_names=[t.counterparty_name for t in txns])
 
     code = link_by_code(txns, facts, cfg["date_window_days"])
-    agent_links, unresolved, usd_resolve = resolve_ambiguous(code.ambiguous, facts, texts, txns, cfg, ask)
+    # 에이전트 검색 대상: 코드가 못 정한 줄 + 어느 거래에도 안 이어진 문서 (공통 정책·읽기 실패 문서 제외)
+    already: dict[str, list[str]] = {}
+    for link in code.links:
+        already.setdefault(link.file_name, []).append(link.txn_id)
+    pending = {a.file_name for a in code.ambiguous}
+    items = code.ambiguous + [Ambiguous(f, None, [], "어느 거래에도 연결되지 않은 문서") for f, d in sorted(facts.items())
+                              if f not in already and f not in pending and d.kind != "policy" and not d.read_error]
+    agent_links, unresolved, usd_resolve = resolve_by_search(items, facts, texts, txns, cfg, ask, already)
     result = assemble(txns, code.links + agent_links, facts)
 
     warnings = [f"{f.file_name}: {w}" for f in facts.values() for w in f.warnings]
@@ -55,7 +63,7 @@ def run_matching(
         documents=list(facts.values()),
         failed_documents=sorted(f.file_name for f in facts.values() if f.read_error or f.agent_error),
         code_links=len(code.links),
-        ambiguous=len(code.ambiguous), resolved_by_agent=len(code.ambiguous) - len(unresolved),
+        ambiguous=len(items), resolved_by_agent=len(items) - len(unresolved),
         unresolved=unresolved, warnings=warnings, llm_usd=round(usd_docs + usd_resolve, 6),
     )
     return result, report
