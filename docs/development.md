@@ -20,9 +20,8 @@ main
 | --- | --- | --- |
 | 0 원장 정규화 | 완료 | [0-원장정규화](nodes/0-원장정규화.md) |
 | 1 매칭 | 완료 | [1-매칭](nodes/1-매칭.md) |
-| 2 계약·증빙 검토 (판정 검증 포함) | 재작업 | [2-계약증빙검토](nodes/2-계약증빙검토.md) (재작업 전 내용) |
-| 계산 (수정 금액) | 재작업 | — |
-| LangGraph 연결, 3·4번 인계, HITL·저장 | 남음 | [architecture.md](architecture.md) |
+| 2 계약·증빙 검토 (판정 검증, 수정 금액 계산 포함) | 재작업 | [2-계약증빙검토](nodes/2-계약증빙검토.md) (재작업 전 내용) |
+| LangGraph 연결, 인계, HITL·저장 | 남음 | [architecture.md](architecture.md) |
 
 ## 작업 방식
 
@@ -47,5 +46,5 @@ main
 
 ```powershell
 cd backend
-..\.venv\Scripts\python.exe -m pytest -q tests
+uv run --no-sync python -m pytest -q tests
 ```

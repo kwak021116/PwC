@@ -2,7 +2,7 @@
 
 | 문서 | 내용 |
 | --- | --- |
-| [architecture.md](architecture.md) | 전체 아키텍처(LangGraph), 단계별 입력·처리·출력, 기존 코드와의 관계 |
+| [architecture.md](architecture.md) | 전체 구조(LangGraph), 단계별 역할과 상태, 정해야 할 것 |
 | [development.md](development.md) | 브랜치 전략과 작업 순서, 지켜야 할 제약 |
 | [nodes/0-원장정규화.md](nodes/0-원장정규화.md) | 0번: 정형 파일 분류, 원장 읽기, 대사 |
 | [nodes/1-매칭.md](nodes/1-매칭.md) | 1번: 거래 ↔ 계약서·증빙 연결, 계약 묶음 |
