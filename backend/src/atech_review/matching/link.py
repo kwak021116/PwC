@@ -31,7 +31,6 @@ class Ambiguous:
 
     file_name: str
     line: DocumentLine | None
-    candidates: list[str]
     reason: str
 
 
@@ -122,7 +121,7 @@ def _link_lines(doc: DocumentFacts, cands: list[Transaction], method: MatchMetho
             line_method: MatchMethod = "period_sum" if line.is_period else method
             out.links += [Link(t.txn_id, doc.file_name, None, line_method, f"{prefix}{why}") for t in hit]
         elif line_cands:
-            out.ambiguous.append(Ambiguous(doc.file_name, line, [t.txn_id for t in line_cands], why))
+            out.ambiguous.append(Ambiguous(doc.file_name, line, why))
     return hits
 
 
@@ -195,6 +194,6 @@ def link_by_code(txns: list[Transaction], facts: dict[str, DocumentFacts],
             out.links.append(Link(cands[0].txn_id, doc.file_name, None, "counterparty_amount_date",
                                   "거래처의 유일한 거래"))
         else:
-            out.ambiguous.append(Ambiguous(doc.file_name, None, [t.txn_id for t in cands],
+            out.ambiguous.append(Ambiguous(doc.file_name, None,
                                            "거래처는 맞지만 어느 거래인지 문서에 구분 정보가 없음"))
     return out

@@ -51,7 +51,7 @@ def run_matching(
     for link in code.links:
         already.setdefault(link.file_name, []).append(link.txn_id)
     pending = {a.file_name for a in code.ambiguous}
-    items = code.ambiguous + [Ambiguous(f, None, [], "어느 거래에도 연결되지 않은 문서") for f, d in sorted(facts.items())
+    items = code.ambiguous + [Ambiguous(f, None, "어느 거래에도 연결되지 않은 문서") for f, d in sorted(facts.items())
                               if f not in already and f not in pending and d.kind != "policy" and not d.read_error]
     agent_links, unresolved, usd_resolve = resolve_by_search(items, facts, texts, txns, cfg, ask, already)
     result = assemble(txns, code.links + agent_links, facts)
@@ -70,7 +70,7 @@ def run_matching(
 
 
 def main(argv: list[str] | None = None) -> int:
-    from ..normalize import normalize
+    from ..intake import run_intake
 
     p = argparse.ArgumentParser(description="1번 매칭: 거래 ↔ 계약서·증빙")
     p.add_argument("--data-dir", required=True, help="원장·PDF가 있는 입력 폴더 (평가자 전용 폴더는 넣지 않는다)")
@@ -79,9 +79,11 @@ def main(argv: list[str] | None = None) -> int:
 
     data_dir = Path(args.data_dir).resolve()
     settings = load_settings()
-    data = normalize(data_dir, settings["files"], settings["closing_date"].year, load_yaml("columns.yaml"))
     reset_budget()
-    result, report = run_matching(data.sales + data.expenses, data_dir,
+    intake = run_intake(data_dir, settings["closing_date"].year)  # 0번 원장 정규화
+    for issue in intake.issues:
+        print(f"[0번 사람 검토] {issue}")
+    result, report = run_matching(intake.txns, data_dir,
                                   cache_dir=None if args.no_cache else CACHE_DIR)
 
     name = data_dir.parent.name if data_dir.name == "INPUT" else data_dir.name

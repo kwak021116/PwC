@@ -4,7 +4,7 @@ from datetime import date
 
 import pytest
 
-from atech_review.config import PROJECT_ROOT, load_settings, load_yaml
+from atech_review.config import PROJECT_ROOT, load_yaml
 from atech_review.contract_review.checks import (
     ReviewUnit,
     check_accuracy,
@@ -359,14 +359,10 @@ def _empty_ask(instructions, prompt, schema, name):
 def test_review_runs_on_raw_inputs_without_llm():
     from atech_review.contract_review.run import run_contract_review
     from atech_review.matching.run import run_matching
-    from atech_review.normalize import normalize
+    from conftest import cached_intake
 
     data_dir = PROJECT_ROOT / "data" / "raw"
-    settings = load_settings()
-    if not all((data_dir / name).is_file() for name in settings["files"].values()):
-        pytest.skip("Shared course inputs are not included in Git.")
-    data = normalize(data_dir, settings["files"], settings["closing_date"].year, load_yaml("columns.yaml"))
-    txns = data.sales + data.expenses
+    txns = cached_intake(data_dir)
     matching, _ = run_matching(txns, data_dir, ask=_empty_ask, cache_dir=None)
     result, report = run_contract_review(txns, matching, data_dir, CLOSING, ask=_empty_ask, cache_dir=None)
     reviewed = {t for r in result.reviews for t in r.txn_ids}

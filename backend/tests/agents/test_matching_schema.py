@@ -5,7 +5,7 @@ from datetime import date
 import pytest
 from pydantic import ValidationError
 
-from atech_review.config import PROJECT_ROOT, load_yaml
+from atech_review.config import PROJECT_ROOT
 from atech_review.matching_schema import (
     ContractBundle,
     DocumentRef,
@@ -13,8 +13,8 @@ from atech_review.matching_schema import (
     MatchingResult,
     TxnMatch,
 )
-from atech_review.normalize import load_ledger
 from atech_review.schema import SourceRef, Transaction
+from conftest import cached_intake
 
 CONTRACT = DocumentRef(file_name="c.pdf", page=1, role="contract", document_no="K-1")
 EVIDENCE = DocumentRef(file_name="e.pdf", page=1, role="evidence")
@@ -108,12 +108,8 @@ def test_result_bucket_rules():
     MatchingResult(bundles=[], unbundled=[_match("T1", "partial", docs=[EVIDENCE])], total_transactions=1)
 
 
-@pytest.mark.parametrize("ledger,file", [("AR", "2026_매출원장.xlsx"), ("AP", "2026_비용원장.xlsx")])
-def test_ledger_contract_no_column_is_read(ledger, file):
-    sets = sorted(p for p in (PROJECT_ROOT / "data").glob("set_*/INPUT") if (p / file).is_file())
-    if not sets:
-        pytest.skip("Shared course inputs are not included in Git.")
-    for path in sets:
-        txns, info = load_ledger(path / file, ledger, load_yaml("columns.yaml"))
-        assert "contract_no" in info.mapping, path
-        assert all(t.contract_no for t in txns), path
+@pytest.mark.parametrize("input_dir", sorted(p.name for p in (PROJECT_ROOT / "data").glob("set_*")) or ["(none)"])
+def test_ledger_contract_no_is_read(input_dir):
+    """0번이 읽은 거래에 계약번호가 채워진다 (1번 연결의 근거)."""
+    txns = cached_intake(PROJECT_ROOT / "data" / input_dir / "INPUT")
+    assert txns and all(t.contract_no for t in txns)

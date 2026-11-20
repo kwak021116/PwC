@@ -20,7 +20,7 @@ sys.path.insert(0, str(ROOT / "backend" / "src"))
 
 from atech_review.config import load_settings, load_yaml  # noqa: E402
 from atech_review.matching.run import run_matching  # noqa: E402
-from atech_review.normalize import normalize  # noqa: E402
+from atech_review.intake import run_intake  # noqa: E402
 from llm_runtime import reset_budget  # noqa: E402
 
 
@@ -39,9 +39,8 @@ def _reference(data_dir: Path, policy_files: set[str]) -> dict[str, set[str]] | 
 
 def evaluate(data_dir: Path) -> dict:
     settings = load_settings()
-    data = normalize(data_dir, settings["files"], settings["closing_date"].year, load_yaml("columns.yaml"))
-    txns = data.sales + data.expenses
     reset_budget()
+    txns = run_intake(data_dir, settings["closing_date"].year).txns  # 0번 원장 정규화 (계획은 캐시)
     t0 = time.perf_counter()
     got, report = run_matching(txns, data_dir)
     seconds = round(time.perf_counter() - t0, 1)

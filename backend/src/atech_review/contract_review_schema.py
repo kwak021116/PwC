@@ -54,12 +54,6 @@ VALUE_KEYS: dict[str, str] = {
 # 오류 의심 판정에 붙이는 계산 종류. 계산 노드는 이것으로 식을 고른다
 Calc = Literal["full", "prorate", "progress_excess", "limit_excess", "incentive", "amount_diff", "unit_price_diff",
                "reclassify", "allocate", "allowance"]
-CALC_LABELS: dict[str, str] = {
-    "full": "전액 이연·취소", "prorate": "기간 안분 이연", "progress_excess": "진행률 초과 인식액",
-    "limit_excess": "한도 초과액", "incentive": "장려금 의무액", "amount_diff": "금액 차이",
-    "unit_price_diff": "단가 차이", "reclassify": "재분류", "allocate": "수행의무별 배분",
-    "allowance": "충당·감액",
-}
 TermCategory = Literal["recognition", "consideration", "period", "right_obligation", "other"]
 ConsiderationKind = Literal["unit_price", "limit", "volume_incentive", "discount", "return", "other"]
 RightKind = Literal["consignment", "repurchase", "lease", "deposit", "warranty", "multiple_obligations",

@@ -82,11 +82,12 @@ def search_result(hits: list[Transaction], show_rows: int) -> dict[str, Any]:
 
 
 # ── 검증 (Code) ──────────────────────────────────────────────────────
-def check_choice(item: Ambiguous, chosen: list[str], by_id: dict[str, Transaction], window: int = 14) -> str | None:
-    """에이전트 선택이 맞는지 Code로 확인한다: 후보(검색 결과로 본 거래) 안, 금액 합, 기간 안, 날짜. 문제가 없으면 None."""
+def check_choice(item: Ambiguous, chosen: list[str], seen: set[str], by_id: dict[str, Transaction],
+                 window: int = 14) -> str | None:
+    """에이전트 선택이 맞는지 Code로 확인한다: 검색 결과로 본 거래 안, 금액 합, 기간 안, 날짜. 문제가 없으면 None."""
     if not chosen:
         return None
-    outside = [i for i in chosen if i not in item.candidates]
+    outside = [i for i in chosen if i not in seen]
     if outside:
         return f"검색 결과로 보지 않은 전표 {outside}"
     if len(set(chosen)) != len(chosen):
@@ -190,8 +191,7 @@ def resolve_by_search(
         chosen = r["txn_ids"]
         suggested: list[str] = []
         if r["action"] == "answer" and chosen:
-            problem = check_choice(Ambiguous(item.file_name, item.line, sorted(r["seen"]), item.reason),
-                                   chosen, by_id, window)
+            problem = check_choice(item, chosen, r["seen"], by_id, window)
             if problem is None and verifiable(item.line, [by_id[i] for i in chosen], txns):
                 links += [Link(t, item.file_name, None, "llm", f"에이전트 검색: {r['reason']} (Code 검증 통과)")
                           for t in chosen]

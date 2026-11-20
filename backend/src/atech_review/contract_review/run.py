@@ -159,7 +159,7 @@ def run_contract_review(
 
 def main(argv: list[str] | None = None) -> int:
     from ..matching.run import run_matching
-    from ..normalize import normalize
+    from ..intake import run_intake
 
     sys.stdout.reconfigure(encoding="utf-8")
     p = argparse.ArgumentParser(description="2번 계약·증빙 검토 (1번 매칭부터 실행)")
@@ -170,9 +170,11 @@ def main(argv: list[str] | None = None) -> int:
 
     data_dir = Path(args.data_dir).resolve()
     settings = load_settings()
-    data = normalize(data_dir, settings["files"], settings["closing_date"].year, load_yaml("columns.yaml"))
-    txns = data.sales + data.expenses
     reset_budget()
+    intake = run_intake(data_dir, settings["closing_date"].year)  # 0번 원장 정규화
+    for issue in intake.issues:
+        print(f"[0번 사람 검토] {issue}")
+    txns = intake.txns
     cache = None if args.no_cache else args.cache_dir
     # 문서 읽기는 매칭 결과와 무관하므로 매칭과 동시에 시작해 캐시에 올려 둔다 (캐시가 없으면 미리 읽을 수 없다)
     started = time.perf_counter()

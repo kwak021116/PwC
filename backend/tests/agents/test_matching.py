@@ -5,13 +5,14 @@ from pathlib import Path
 
 import pytest
 
-from atech_review.config import PROJECT_ROOT, load_settings, load_yaml
+from atech_review.config import PROJECT_ROOT, load_yaml
 from atech_review.matching.assemble import assemble
 from atech_review.matching.documents import find_txn_ids, has_date, has_number, verify_facts
 from atech_review.matching.link import Ambiguous, Link, _match_line, link_by_code
 from atech_review.matching.resolve import check_choice, resolve_by_search, search_ledger, search_result, verifiable
 from atech_review.matching_schema import DocumentFacts, DocumentLine
 from atech_review.schema import SourceRef, Transaction
+from conftest import cached_intake
 
 CFG = load_yaml("matching.yaml")
 
@@ -128,7 +129,7 @@ def test_same_amount_lines_are_split_by_date_or_left_ambiguous():
     undated = doc("w2.pdf", contract_nos=["K-1"], lines=[DocumentLine(amount=18_000_000)])
     out = link_by_code(txns, {"w1.pdf": dated, "w2.pdf": undated})
     assert [(lk.txn_id, lk.file_name) for lk in out.links] == [("T2", "w1.pdf")]
-    assert [(a.file_name, sorted(a.candidates)) for a in out.ambiguous] == [("w2.pdf", ["T1", "T2"])]
+    assert [a.file_name for a in out.ambiguous] == ["w2.pdf"]
 
 
 def test_contract_document_with_non_transaction_amounts_links_whole_contract():
@@ -152,10 +153,10 @@ def test_zero_amount_line_is_not_verifiable():
     note = DocumentLine(counterparty=PARTY_A, amount=0, description="장려금 미반영")
     blank = DocumentLine(amount=0, description="거래처 없는 기록 없음 확인")
     out = link_by_code(txns, {"s.pdf": doc("s.pdf", kind="summary", lines=[note, blank])})
-    assert not out.links and len(out.ambiguous) == 1 and sorted(out.ambiguous[0].candidates) == ["T1", "T2"]
+    assert not out.links and len(out.ambiguous) == 1  # 거래처 없는 줄은 가릴 단서가 없어 빠짐
     assert not verifiable(out.ambiguous[0].line, txns[:1], txns)
     by_id = {t.txn_id: t for t in txns}
-    assert check_choice(out.ambiguous[0], ["T1", "T2"], by_id) is None  # 금액 0은 합계를 따지지 않는다
+    assert check_choice(out.ambiguous[0], ["T1", "T2"], {"T1", "T2"}, by_id) is None  # 금액 0은 합계를 따지지 않는다
 
 
 def test_summary_period_sum_and_zero_lines():
@@ -171,7 +172,7 @@ def test_summary_period_sum_and_zero_lines():
 def test_counterparty_only_document_is_not_verifiable():
     txns = [txn("T1", 100, date(2026, 1, 5), contract_no=None), txn("T2", 200, date(2026, 2, 5), contract_no=None)]
     out = link_by_code(txns, {f"{PARTY_A}_검수확인서.pdf": doc(f"{PARTY_A}_검수확인서.pdf", counterparties=[PARTY_A])})
-    assert not out.links and sorted(out.ambiguous[0].candidates) == ["T1", "T2"] and out.ambiguous[0].line is None
+    assert not out.links and len(out.ambiguous) == 1 and out.ambiguous[0].line is None
 
 
 # ── 이름 찾기 · 수량·날짜 범위 · 계약 기간 · 연결 안 된 문서 보고 ──────────
@@ -184,7 +185,7 @@ def test_ledger_names_found_by_code_become_candidates():
     d = doc("x.pdf", counterparties=["우리회사"], ledger_parties=[PARTY_A],
             lines=[DocumentLine(counterparty="우리회사", description="보수")])
     out = link_by_code(txns, {"x.pdf": d})
-    assert sorted(out.ambiguous[0].candidates) == ["T1", "T2"]
+    assert len(out.ambiguous) == 1  # 원장 거래처 후보가 없으면 애매한 항목도 생기지 않는다
 
 
 def test_quantity_and_date_window_narrow_candidates():
@@ -212,14 +213,15 @@ def test_unlinked_documents_are_reported():
 
 
 # ── 에이전트 판단 + Code 검증 ─────────────────────────────────────────
-def test_check_choice_enforces_candidates_sum_and_period():
+def test_check_choice_enforces_seen_sum_and_period():
     txns = {t.txn_id: t for t in [txn("T1", 60, date(2026, 1, 5)), txn("T2", 40, date(2026, 2, 5))]}
     item = Ambiguous("s.pdf", DocumentLine(amount=100, period_from=date(2026, 1, 1), period_to=date(2026, 1, 31)),
-                     ["T1", "T2"], "")
-    assert "합계" in check_choice(item, ["T1"], txns)
-    assert "기간" in check_choice(item, ["T1", "T2"], txns)
-    assert "보지 않은" in check_choice(item, ["T9"], txns)
-    assert check_choice(item, [], txns) is None
+                     "")
+    seen = {"T1", "T2"}
+    assert "합계" in check_choice(item, ["T1"], seen, txns)
+    assert "기간" in check_choice(item, ["T1", "T2"], seen, txns)
+    assert "보지 않은" in check_choice(item, ["T9"], seen, txns)
+    assert check_choice(item, [], seen, txns) is None
 
 
 def _steps(*steps):
@@ -258,7 +260,7 @@ def test_many_results_show_only_count_distribution_and_sum():
 def test_search_then_answer_links_after_code_check():
     txns = [txn(f"T{m}", 10, date(2026, m, 28), party=PARTY_B, contract_no=None) for m in range(1, 13)]
     line = DocumentLine(counterparty=PARTY_B, amount=110, period_from=date(2026, 1, 1), period_to=date(2026, 11, 30))
-    item = Ambiguous("s.pdf", line, [], "기간 합계가 원장과 바로 맞지 않음")
+    item = Ambiguous("s.pdf", line, "기간 합계가 원장과 바로 맞지 않음")
     ask, calls = _steps(_q(counterparty=PARTY_B, date_from="2026-01-01", date_to="2026-11-30"),
                         {"action": "answer", "txn_ids": [f"T{m}" for m in range(1, 12)]})
     links, review, usd = resolve_by_search([item], {"s.pdf": doc("s.pdf")}, {}, txns, CFG, ask)
@@ -268,7 +270,7 @@ def test_search_then_answer_links_after_code_check():
 
 def test_answer_outside_seen_results_or_wrong_sum_is_rejected():
     txns = [txn("T1", 60, date(2026, 1, 5)), txn("T2", 40, date(2026, 1, 9))]
-    item = Ambiguous("s.pdf", DocumentLine(amount=100, date=date(2026, 1, 10)), [], "x")
+    item = Ambiguous("s.pdf", DocumentLine(amount=100, date=date(2026, 1, 10)), "x")
     ask, _ = _steps({"action": "answer", "txn_ids": ["T1", "T2"]})  # 검색 없이 고름
     links, review, _ = resolve_by_search([item], {"s.pdf": doc("s.pdf")}, {}, txns, CFG, ask)
     assert not links and "보지 않은" in review[0]["reason"]
@@ -279,7 +281,7 @@ def test_answer_outside_seen_results_or_wrong_sum_is_rejected():
 
 def test_unverifiable_answer_becomes_suggestion_not_link():
     txns = [txn("T1", 100, date(2026, 1, 20), contract_no=None), txn("T2", 100, date(2026, 2, 20), contract_no=None)]
-    item = Ambiguous("s.pdf", DocumentLine(counterparty=PARTY_A, amount=100), [], "금액이 같은 거래 2건")  # 날짜·기간 없음
+    item = Ambiguous("s.pdf", DocumentLine(counterparty=PARTY_A, amount=100), "금액이 같은 거래 2건")  # 날짜·기간 없음
     ask, _ = _steps(_q(counterparty=PARTY_A), {"action": "answer", "txn_ids": ["T1"]})
     links, review, _ = resolve_by_search([item], {"s.pdf": doc("s.pdf")}, {}, txns, CFG, ask)
     assert not links and review[0]["suggested_txn_ids"] == ["T1"] and "제안" in review[0]["reason"]
@@ -287,7 +289,7 @@ def test_unverifiable_answer_becomes_suggestion_not_link():
 
 def test_search_limit_none_and_failures_go_to_review():
     txns = [txn("T1", 60, date(2026, 1, 5))]
-    item = Ambiguous("s.pdf", DocumentLine(amount=70, date=date(2026, 1, 5)), [], "금액이 같은 거래가 없음")
+    item = Ambiguous("s.pdf", DocumentLine(amount=70, date=date(2026, 1, 5)), "금액이 같은 거래가 없음")
     limit = CFG["search_max"]
     ask, calls = _steps(*[_q(counterparty=PARTY_A)] * (limit + 1), {"action": "none"})
     links, review, _ = resolve_by_search([item], {"s.pdf": doc("s.pdf")}, {}, txns, CFG, ask)
@@ -332,15 +334,10 @@ _INPUT_DIRS = sorted(str(p.relative_to(PROJECT_ROOT)) for p in
 def test_documents_only_matching_covers_every_transaction(input_dir):
     """연결표 없이 원장·문서만으로 돌려도 모든 거래가 빠짐없이 한 번씩 결과에 들어간다 (LLM 없이)."""
     from atech_review.matching.run import run_matching
-    from atech_review.normalize import normalize
 
-    data_dir = PROJECT_ROOT / input_dir
-    settings = load_settings()
-    if not all((data_dir / name).is_file() for name in settings["files"].values()):
-        pytest.skip("Shared course inputs are not included in Git.")
-    data = normalize(data_dir, settings["files"], settings["closing_date"].year, load_yaml("columns.yaml"))
-    result, report = run_matching(data.sales + data.expenses, data_dir, ask=_fake_extract, cache_dir=None)
-    assert result.total_transactions == len(data.sales) + len(data.expenses) == sum(result.stats.values())
+    txns = cached_intake(PROJECT_ROOT / input_dir)
+    result, report = run_matching(txns, PROJECT_ROOT / input_dir, ask=_fake_extract, cache_dir=None)
+    assert result.total_transactions == len(txns) == sum(result.stats.values())
     assert all(Path(d.file_name).suffix == ".pdf" for d in result.common_documents)
 
 
@@ -390,9 +387,9 @@ def test_same_amount_without_date_is_not_verifiable():
 
 def test_check_choice_rejects_wrong_date():
     txns = {t.txn_id: t for t in [txn("T1", 100, date(2026, 1, 5)), txn("T2", 100, date(2026, 5, 5))]}
-    item = Ambiguous("s.pdf", DocumentLine(amount=100, date=date(2026, 1, 10)), ["T1", "T2"], "")
-    assert check_choice(item, ["T1"], txns) is None
-    assert "날짜" in check_choice(item, ["T2"], txns)
+    item = Ambiguous("s.pdf", DocumentLine(amount=100, date=date(2026, 1, 10)), "")
+    assert check_choice(item, ["T1"], {"T1", "T2"}, txns) is None
+    assert "날짜" in check_choice(item, ["T2"], {"T1", "T2"}, txns)
 
 
 def test_document_with_only_other_lines_still_links():
