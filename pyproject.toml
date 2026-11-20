@@ -7,6 +7,7 @@ requires-python = ">=3.12,<3.13"
 dependencies = [
     "crewai>=1.15.18",
     "fastapi>=0.115",
+    "langgraph>=1.2",
     "openpyxl>=3.1.5",
     "pandas>=2.2",
     "pydantic>=2.11",
@@ -19,6 +20,7 @@ dependencies = [
 [project.scripts]
 atech-matching = "atech_review.matching.run:main"
 atech-contract-review = "atech_review.contract_review.run:main"
+atech-graph = "atech_review.graph.__main__:main"
 changhoon-review = "changhoon_review.cli:main"
 changhoon-api = "changhoon_review.server:main"
 

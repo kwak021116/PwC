@@ -14,8 +14,9 @@
 | 0번 원장 정규화 | 완료 | `backend/src/atech_review/intake.py` | [0-원장정규화](docs/nodes/0-원장정규화.md) |
 | 1번 매칭 | 완료 | `backend/src/atech_review/matching/` | [1-매칭](docs/nodes/1-매칭.md) |
 | 2번 계약·증빙 검토 | 재작업 | `backend/src/atech_review/contract_review/` | [2-계약증빙검토](docs/nodes/2-계약증빙검토.md) |
-| 3·4번 의견 작성·검수 (CrewAI) | 팀원 담당 | `backend/src/changhoon_review/` | — |
-| LangGraph 연결, HITL·저장, 화면 연결 | 남음 | — | — |
+| 의견 생성 서브에이전트 (3번 → RAG → 4번 서브그래프) | 구현 (3·4번은 팀원의 CrewAI 재사용, RAG는 자리만) | `graph/opinion.py`, `backend/src/changhoon_review/` | [architecture](docs/architecture.md#의견-생성-서브에이전트-opinion-서브그래프) |
+| LangGraph 전체 그래프 | 완료 (2번 → 3번 인계는 임시) | `backend/src/atech_review/graph/` | [architecture](docs/architecture.md#langgraph-흐름) |
+| 화면 다시 연결 | 남음 | — | — |
 
 | 폴더 | 내용 |
 | --- | --- |
@@ -39,9 +40,11 @@ API 키는 `.env`에서 서버 코드만 읽고 Git에 올리지 않습니다. �
 
 ```powershell
 cd backend
+uv run --no-sync python -m atech_review.graph --data-dir ..\data\raw                # 전체 (0·1·2번 → 의견 생성 → 사람 검토 → 저장)
+uv run --no-sync python -m atech_review.graph --data-dir ..\data\raw --no-opinion   # 의견 생성 입력까지 (CrewAI 비용 없음)
 uv run --no-sync python -m atech_review.matching.run --data-dir ..\data\raw          # 0번 → 1번
 uv run --no-sync python -m atech_review.contract_review.run --data-dir ..\data\raw   # 0번 → 1번 → 2번
 uv run --no-sync python -m pytest -q tests
 ```
 
-결과는 `outputs/` 아래에 실행마다 폴더로 저장됩니다. 정답 파일(`_강사용/`, `평가자전용/`)은 입력으로 쓰지 않습니다.
+결과는 `outputs/` 아래에 실행마다 폴더로 저장됩니다 (그래프는 `outputs/graph/<실행>/`). 정답 파일(`_강사용/`, `평가자전용/`)은 입력으로 쓰지 않습니다.

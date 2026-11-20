@@ -1,0 +1,154 @@
+"""전체 그래프: 2번 → 3·4번 인계와 그래프 구성 (LLM 호출 없음).
+
+이름·번호·금액은 모두 테스트를 위해 지어낸 값이다. 실제 데이터 세트와 관계없다.
+"""
+
+from datetime import date
+from types import SimpleNamespace
+
+from atech_review.contract_review_schema import BundleReview, ContractReviewResult, ContractTerm, Finding, Quote
+from atech_review.graph.handoff import route, source_span
+from atech_review.graph.pipeline import build_graph, review_queue
+from atech_review.matching_schema import ContractBundle, DocumentRef, MatchingResult, TxnMatch
+from atech_review.schema import SourceRef, Transaction
+from changhoon_review.models import ReviewPackage
+
+CLOSING = date(2026, 12, 31)
+PAGE = "제5조 판매장려금\n연간 구매금액이 1,000원을   초과하면 전체 구매금액의 3%를 지급한다."
+
+
+def txn(i, amount, ledger="AR", code="C1"):
+    return Transaction(txn_id=i, ledger=ledger, date=date(2026, 6, 1), counterparty_code=code,
+                       counterparty_name="거래처A", amount=amount, source=SourceRef(file="l.xlsx", sheet="s", row=6))
+
+
+TERM = ContractTerm(term_id="c.pdf#1", category="consideration", consideration="volume_incentive", summary="장려금",
+                    amount=1_000, rate=0.03, base="total",
+                    quote=Quote(file_name="c.pdf", page=1, text="1,000원을 초과하면 전체 구매금액의 3%를 지급"))
+
+
+def unit(review_id, findings, txns, needs_human=None):
+    return BundleReview(review_id=review_id, counterparty_names=["거래처A"], txn_ids=[t.txn_id for t in txns],
+                        terms=[TERM], findings=findings, needs_human=needs_human)
+
+
+def finding(status, txn_ids, **kw):
+    return Finding(assertion=kw.pop("assertion", "completeness"), status=status, txn_ids=txn_ids, summary="s",
+                   decided_by="code", **kw)
+
+
+def page_text(f, p):
+    return PAGE if (f, p) == ("c.pdf", 1) else None
+
+
+def test_source_span_keeps_the_original_text():
+    assert source_span("1,000원을 초과하면", PAGE) == "1,000원을   초과하면"
+    assert source_span("없는 문장입니다", PAGE) is None
+
+
+def test_route_sends_issues_to_agents_and_the_rest_to_save_or_human():
+    txns = [txn("T1", 600), txn("T2", 700), txn("T3", 50), txn("T4", 80), txn("T5", 90)]
+    issue = finding("issue", ["T1", "T2"], calc="incentive", term_ids=["c.pdf#1"])
+    review = ContractReviewResult(reviews=[
+        unit("계약 K-1", [issue], txns[:2]),
+        unit("계약 K-2", [finding("ok", ["T3"])], [txns[2]]),
+        unit("계약 K-3", [finding("insufficient", ["T4"], missing_item="계약서")], [txns[3]]),
+        unit("계약 K-4", [], [txns[4]], needs_human="문서 읽기 실패"),
+    ])
+    out = route(txns, review, CLOSING, page_text, "run-1")
+    assert [c["review_id"] for c in out.closed] == ["계약 K-2"]
+    assert [(h["review_id"], h["reason"]) for h in out.human] == [("계약 K-3", "자료요청: 계약서"),
+                                                                  ("계약 K-4", "문서 읽기 실패")]
+    package = ReviewPackage.model_validate(out.packages[0].model_dump(mode="json"))
+    assert package.case.txn_ids == ["T1", "T2"] and package.evidence_review.status == "Sufficient"
+    assert [r.quote for r in package.evidence_review.references] == ["1,000원을   초과하면 전체 구매금액의 3%를 지급"]
+
+
+def test_case_is_split_by_ledger_and_counterparty():
+    txns = [txn("T1", 1), txn("T2", 2, ledger="AP", code="C2")]
+    review = ContractReviewResult(reviews=[unit("계약 K-1", [finding("issue", ["T1", "T2"], calc="amount_diff")],
+                                                txns)])
+    out = route(txns, review, CLOSING, page_text)
+    assert [(p.case.case_id, p.case.txn_ids) for p in out.packages] == [("CR001-1AR", ["T1"]), ("CR001-2AP", ["T2"])]
+
+
+def test_graph_has_the_architecture_nodes():
+    nodes = set(build_graph().get_graph().nodes)
+    assert {"normalize", "read", "match", "review", "handoff", "opinion", "hitl", "save"} <= nodes
+
+
+def test_review_queue_collects_every_node():
+    contract = DocumentRef(file_name="c.pdf", role="contract", document_no="K-9")
+    empty = ContractBundle(contract_no="K-9", contract_documents=[contract])
+    missing = TxnMatch(txn_id="T9", ledger="AR", status="missing")
+    matching = MatchingResult(bundles=[empty], data_requests=[missing],
+                              unlinked_documents=[DocumentRef(file_name="lost.pdf", role="evidence")],
+                              total_transactions=1)
+    state = {
+        "intake": SimpleNamespace(issues=["대사 불일치"]),
+        "matching": matching,
+        "matching_report": SimpleNamespace(unresolved=[{"file_name": "e.pdf", "reason": "없음"}]),
+        "human": [{"review_id": "계약 K-3", "reason": "자료요청: 계약서"}],
+        "agent_results": [{"case_id": "CR001", "processing_state": "Rework", "error": "검수 실패"},
+                          {"case_id": "CR002", "processing_state": "Completed"}],
+        "opinion": True,
+    }
+    ids = [q["id"] for q in review_queue(state)]
+    assert ids == ["0번-1", "1번-미해결-1", "1번-문서-lost.pdf", "1번-자료요청", "1번-빈계약-K-9", "계약 K-3", "CR001"]
+
+
+# ── 의견 생성 서브에이전트 (3번 → RAG → 4번) ──────────────────────────
+def _case_package():
+    txns = [txn("T1", 600), txn("T2", 700)]
+    review = ContractReviewResult(reviews=[unit("계약 K-1", [finding("issue", ["T1", "T2"], calc="incentive",
+                                                                      term_ids=["c.pdf#1"])], txns)])
+    return route(txns, review, CLOSING, page_text, "run-1").packages[0].model_dump(mode="json")
+
+
+class _Response:  # AgentReviewResponse 대신 (3·4번 모델의 필수 칸을 테스트에서 채우지 않으려고)
+    def __init__(self, **kw):
+        self.kw = kw
+
+    def model_dump(self, mode=None):
+        return {"case_id": self.kw["case_id"], "processing_state": self.kw["processing_state"]}
+
+
+def _run_opinion(monkeypatch, verdicts, status="Review", max_revisions=0, fail=None):
+    import changhoon_review.crew as crew
+    import changhoon_review.models as models
+    from atech_review.graph import opinion
+
+    calls = {"write": 0, "check": 0}
+
+    def write(package):
+        calls["write"] += 1
+        if fail == "write":
+            raise RuntimeError("x")
+        return SimpleNamespace(status=status)
+
+    def check(package, draft):
+        calls["check"] += 1
+        return SimpleNamespace(disposition=verdicts[calls["check"] - 1])
+
+    monkeypatch.setattr(crew, "run_accounting_review", write)
+    monkeypatch.setattr(crew, "run_control_review", check)
+    monkeypatch.setattr(models, "AgentReviewResponse", _Response)
+    monkeypatch.setattr(opinion, "MAX_REVISIONS", max_revisions)
+    out = opinion.build_opinion_graph().invoke({"package": _case_package(), "agent_results": []})
+    return out["agent_results"][0], calls
+
+
+def test_opinion_subgraph_passes_or_goes_to_human(monkeypatch):
+    result, calls = _run_opinion(monkeypatch, ["Pass"])
+    assert result["processing_state"] == "WaitingHuman" and calls == {"write": 1, "check": 1}
+    result, _ = _run_opinion(monkeypatch, ["Pass"], status="Closed")
+    assert result["processing_state"] == "Completed"
+    result, calls = _run_opinion(monkeypatch, ["Rework"])  # 수정 상한 0: 다시 쓰지 않고 사람 검토로
+    assert result["processing_state"] == "Rework" and calls == {"write": 1, "check": 1}
+
+
+def test_opinion_subgraph_revision_loop_and_failure(monkeypatch):
+    result, calls = _run_opinion(monkeypatch, ["Rework", "Rework", "Pass"], max_revisions=2)
+    assert result["processing_state"] == "WaitingHuman" and result["revisions"] == 2 and calls["write"] == 3
+    result, calls = _run_opinion(monkeypatch, ["Pass"], fail="write")
+    assert result["processing_state"] == "Failed" and calls["check"] == 0
