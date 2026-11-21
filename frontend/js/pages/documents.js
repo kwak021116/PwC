@@ -5,12 +5,7 @@
   App.documents = function documents() {
     if (App.state.run?.status !== "Completed") {
       return (
-        App.heading("원장 · 증빙자료", "등록 자료와 정규화 원장을 확인합니다.") +
-        App.noResults(
-          "완료된 검토 결과가 없습니다",
-          "결산검토 업로드에서 자료를 등록하고 검토를 진행하세요.",
-          '<a href="#upload" class="original-link">결산검토 업로드 →</a>',
-        )
+        App.heading("원장 · 증빙자료", "등록 자료와 정규화 원장을 확인합니다.") + App.notReady()
       );
     }
     const files = App.state.dataset?.files || [];

@@ -7,13 +7,13 @@
       <div class="panel-heading">
         <div>
           <h2>
-            결산검토 목록 <span class="muted" style="font-size:12px">${App.state.caseTotal}건</span>
+            결산검토 목록 <span class="muted" style="font-size:13px">${App.state.caseTotal}건</span>
           </h2>
           <p>선택 실행의 검증된 결과와 자료 부족 사례입니다.</p>
         </div>
-        ${compact ? '<a class="original-link" href="#cases">전체 목록 →</a>' : ""}
+        ${compact ? `<a class="original-link" href="${App.link("cases")}">전체 목록 →</a>` : ""}
       </div>
-      ${compact ? App.summaryCounts(App.ui.dashboardRun) : ""}
+      ${compact ? App.summaryCounts() : ""}
       <div class="toolbar">
         <div class="filters">
           ${[

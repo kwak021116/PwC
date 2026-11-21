@@ -9,6 +9,217 @@
 .sidebar nav {
   margin-top: 22px;
 }
+/* 목록 단계 메뉴와 프로젝트 안 메뉴: 묶음은 레이아웃에 영향 없이 항목만 nav에 놓는다 */
+.nav-group {
+  display: contents;
+}
+.nav-group[hidden] {
+  display: none;
+}
+.project-card {
+  display: grid;
+  gap: 3px;
+  margin: 4px 0 6px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: white;
+  font-size: 14px;
+}
+.project-card strong {
+  font-size: 16px;
+}
+.project-card:empty {
+  display: none;
+}
+.project-card small {
+  color: var(--muted);
+  font-size: 13px;
+}
+/* 제목 아래 선이 있으므로 바로 이어지는 패널의 윗선은 겹치지 않게 뺀다 */
+.review-dashboard.has-review-results > .page-heading + .panel,
+.new-project > .panel + .panel {
+  border-top: 0;
+}
+.sort-button {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.sort-button:hover {
+  color: var(--ink);
+}
+.stage-note,
+td .stage-note {
+  display: inline;
+  color: var(--red);
+  font-size: 12px;
+}
+/* 정렬해도 열 너비가 바뀌지 않게 고정한다 */
+.project-table {
+  table-layout: fixed;
+  width: 100%;
+}
+.project-table th:nth-child(1) {
+  width: 56px;
+}
+.project-table th:nth-child(2) {
+  width: 20%;
+}
+.project-table th:nth-child(3) {
+  width: 12%;
+}
+.project-table th:nth-child(4) {
+  width: 17%;
+}
+.project-table th:nth-child(5) {
+  width: 10%;
+}
+.project-table th:nth-child(6) {
+  width: 8%;
+}
+.project-table th:nth-child(7) {
+  width: 20%;
+}
+.project-table th:nth-child(8) {
+  width: 13%;
+}
+.project-table td {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding-top: 20px;
+  padding-bottom: 20px;
+}
+/* 숫자 열(검토 필요·자료)은 오른쪽 정렬, 다음 날짜 열과는 간격을 둔다 */
+.project-table th:nth-child(5),
+.project-table th:nth-child(6),
+.project-table td:nth-child(5),
+.project-table td:nth-child(6) {
+  text-align: right;
+}
+.project-table th:nth-child(7),
+.project-table td:nth-child(7) {
+  padding-left: 40px;
+}
+/* 고르기 칸: 누르면 선택만 하고 행을 열지 않는다 */
+.project-table .select-cell {
+  cursor: default;
+  padding-right: 0;
+}
+.project-table .select-cell {
+  padding-left: 20px;
+}
+/* 체크박스: 14px 정사각형, 1px 테두리, 모서리 2px. 고르면 진한 회색 바탕에 흰 체크.
+   공통 입력칸 여백이 붙지 않게 선택자를 구체적으로 둔다 */
+.project-table .select-cell input[type="checkbox"] {
+  appearance: none;
+  display: block;
+  box-sizing: border-box;
+  width: 14px;
+  height: 14px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 1px solid #a4a9b1;
+  border-radius: 2px;
+  background: white center / 10px 10px no-repeat;
+  box-shadow: none;
+  cursor: pointer;
+  opacity: 0;
+}
+.project-table .select-cell input[type="checkbox"]:hover {
+  border-color: #6b7079;
+}
+.project-table .select-cell input[type="checkbox"]:focus-visible {
+  outline: 2px solid #c9ccd3;
+  outline-offset: 1px;
+}
+.project-table .select-cell input[type="checkbox"]:checked,
+.project-table .select-cell input[type="checkbox"]:indeterminate {
+  border-color: #3a3f4a;
+  background-color: #3a3f4a;
+}
+.project-table .select-cell input[type="checkbox"]:checked {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M2 5.2 4.1 7.2 8 3' fill='none' stroke='white' stroke-width='1.4' stroke-linecap='square'/%3E%3C/svg%3E");
+}
+.project-table .select-cell input[type="checkbox"]:indeterminate {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M2.5 5h5' stroke='white' stroke-width='1.4'/%3E%3C/svg%3E");
+}
+/* 평소엔 숨기고, 행에 마우스를 올리거나 하나라도 고르면 보인다 */
+.project-table tbody tr:hover .select-cell input[type="checkbox"],
+.project-table thead:hover .select-cell input[type="checkbox"],
+.project-table.has-selection .select-cell input[type="checkbox"],
+.project-table .select-cell input[type="checkbox"]:focus-visible {
+  opacity: 1;
+}
+.project-table tbody tr.selected {
+  background: #f6f7f9;
+}
+.project-table th:last-child,
+.project-table td:last-child {
+  text-align: right;
+}
+.project-table td.empty {
+  text-align: center;
+}
+/* 행을 누르면 프로젝트가 열리고, 맨 앞 체크박스 칸은 고르기만 한다 */
+.project-table tbody tr[data-row-project] {
+  cursor: pointer;
+}
+.project-table tbody tr[data-row-project] .select-cell {
+  cursor: default;
+}
+.project-table tbody tr:hover .link-button {
+  text-decoration: underline;
+}
+/* 화살표는 글자 옆 여백에 띄워 글자 정렬에 영향을 주지 않는다 */
+.sort-button {
+  position: relative;
+}
+.sort-button span {
+  position: absolute;
+  left: 100%;
+  white-space: pre;
+}
+/* 프로젝트 정보: 고객사명과 결산일을 한 줄에 */
+.project-form .form-row {
+  display: grid;
+  grid-template-columns: minmax(0, 360px) minmax(0, 220px);
+  gap: 20px;
+}
+.project-form .form-row input {
+  width: 100%;
+}
+/* 새 프로젝트 자료 상자: 넣기 전과 후의 크기를 같게 고정하고, 목록은 안에서 스크롤 */
+.new-project .registration-panel .upload-zone {
+  box-sizing: border-box;
+  height: 420px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.new-project .registration-panel .upload-zone.has-staged {
+  justify-content: flex-start;
+  padding: 24px;
+  border-style: solid;
+}
+.new-project .upload-zone.has-staged .staged-box {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.new-project .staged-scroll {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+}
+.old-run {
+  margin-bottom: 16px;
+}
 @media (max-width: 720px) {
   .sidebar .brand {
     padding-bottom: 16px;
@@ -16,6 +227,9 @@
   }
   .sidebar nav {
     margin-top: 13px;
+  }
+  .project-card {
+    display: none;
   }
 }
 
@@ -26,12 +240,12 @@
   min-width: 0;
 }
 .review-context strong {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
   color: #4a4e58;
 }
 .review-context > span {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted);
   padding-left: 18px;
   border-left: 1px solid var(--line);
@@ -45,9 +259,9 @@
     height: 69px;
     min-height: 69px;
     flex-shrink: 0;
-    padding: 0 22px;
-    margin: 0 -22px;
-    width: calc(100% + 44px);
+    padding: 0 19px;
+    margin: 0 -19px;
+    width: calc(100% + 38px);
     align-items: center;
   }
 }
@@ -58,10 +272,10 @@
     gap: 2px;
   }
   .review-context strong {
-    font-size: 11px;
+    font-size: 12px;
   }
   .review-context > span {
-    font-size: 9px;
+    font-size: 10px;
     padding: 0;
     border: 0;
   }
@@ -85,7 +299,7 @@
 }
 .version-selector label {
   margin: 0;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 400;
   color: var(--muted);
 }
@@ -96,7 +310,7 @@
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 5px 12px;
-  font-size: 11px;
+  font-size: 12px;
 }
 .calculation-inputs dt {
   color: var(--muted);
@@ -107,7 +321,7 @@
 }
 .table-bottom button {
   padding: 4px 9px;
-  font-size: 11px;
+  font-size: 12px;
 }
 .review-context > span {
   flex-shrink: 0;
@@ -147,6 +361,39 @@
   justify-content: center;
   margin-top: 20px;
 }
+/* 새 프로젝트: 고른 자료 목록(수정 전 "선택한 자료" 패널 그대로)을 상자 안 아래쪽에 넣고 스크롤 */
+.upload-zone .staged-box {
+  display: none;
+  text-align: left;
+  cursor: default;
+}
+/* 자료를 고르면 넣기 전 안내가 사라지고 그 자리를 목록이 대신한다 */
+.upload-zone.has-staged .upload-empty {
+  display: none;
+}
+.upload-zone.has-staged .staged-box {
+  display: block;
+}
+.registration-panel .upload-zone.has-staged {
+  cursor: default;
+}
+/* 상자 안 추가 버튼: 글자 링크, 둘 사이를 조금 띄움 */
+.staged-actions {
+  display: flex;
+  gap: 12px;
+}
+#staged-total {
+  margin-left: 4px;
+}
+.registration-panel .upload-zone .staged-box h2 {
+  font-size: 18px;
+  margin: 0;
+}
+.staged-scroll {
+  max-height: 300px;
+  overflow-y: auto;
+  padding-right: 8px;
+}
 .registration-panel .upload-zone.dragging {
   border-color: #e85c21;
   background: #fff4ed;
@@ -177,7 +424,7 @@
 .staged-row small,
 .registered-files small {
   color: #858a93;
-  font-size: 12px;
+  font-size: 13px;
   margin-top: 5px;
 }
 .registered-files strong {
@@ -185,7 +432,7 @@
   overflow-wrap: anywhere;
 }
 .registered-files > div > span {
-  font-size: 11px;
+  font-size: 12px;
   color: #e85c21;
   min-width: 40px;
 }
@@ -217,7 +464,7 @@
 }
 
 .workflow-results-button {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
   padding: 8px 14px;
 }
@@ -259,9 +506,7 @@
     flex-shrink: 0;
   }
   .workflow-upload .step {
-    flex: 1;
-    min-height: 28px;
-    padding: 4px;
+    padding: 20px 4px;
   }
   .workflow-upload .workflow-panel > .actions {
     flex-shrink: 0;
@@ -269,7 +514,7 @@
 }
 
 .review-value {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   white-space: nowrap;
 }
@@ -334,6 +579,6 @@
 .request-table .actions button {
   flex-shrink: 0;
   white-space: nowrap;
-  font-size: 11px;
+  font-size: 12px;
   padding: 7px 10px;
 }

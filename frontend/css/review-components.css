@@ -7,7 +7,7 @@
   padding: 21px;
 }
 .section-label {
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 1px;
   color: #8b909b;
   margin-bottom: 13px;
@@ -30,22 +30,22 @@
   background: #fffbf7;
 }
 .evidence-card strong {
-  font-size: 12px;
+  font-size: 13px;
 }
 .evidence-card small {
   display: block;
-  font-size: 11px;
+  font-size: 12px;
   margin-top: 5px;
 }
 .evidence-card .badge {
   float: right;
 }
 .opinion {
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.9;
 }
 .calculation {
-  font-size: 12px;
+  font-size: 13px;
   background: #f8f9fb;
   padding: 15px;
   border-radius: 6px;
@@ -55,7 +55,7 @@
 .calculation strong {
   display: block;
   color: var(--orange);
-  font-size: 19px;
+  font-size: 20px;
   margin-top: 9px;
 }
 .timeline {
@@ -72,15 +72,15 @@
 }
 .timeline small {
   display: block;
-  font-size: 10px;
+  font-size: 11px;
 }
 .timeline strong {
-  font-size: 12px;
+  font-size: 13px;
   display: block;
   margin-top: 5px;
 }
 .preview-text {
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.9;
   white-space: pre-wrap;
   background: #fafafa;
@@ -98,13 +98,13 @@
   margin-bottom: 15px;
 }
 .preview-top strong {
-  font-size: 12px;
+  font-size: 13px;
 }
 .preview-top select {
   max-width: 130px;
 }
 .original-link {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--orange);
 }
 .action-bar {
@@ -122,11 +122,11 @@
   box-shadow: 0 4px 20px #20222807;
 }
 .action-bar strong {
-  font-size: 12px;
+  font-size: 13px;
 }
 .action-bar small {
   display: block;
-  font-size: 10px;
+  font-size: 11px;
   margin-top: 4px;
 }
 .step {
@@ -134,16 +134,16 @@
   grid-template-columns: 35px 170px 1fr 95px;
   gap: 10px;
   align-items: center;
-  padding: 15px 4px;
+  padding: 20px 4px;
   border-bottom: 1px solid var(--line);
-  font-size: 12px;
+  font-size: 13px;
 }
 .step > span:first-child {
   color: #a4a7b0;
-  font-size: 11px;
+  font-size: 12px;
 }
 .step small {
-  font-size: 11px;
+  font-size: 12px;
 }
 .progress-track {
   height: 4px;
@@ -162,7 +162,7 @@
   border-bottom: 1px solid var(--line);
   display: flex;
   gap: 20px;
-  font-size: 12px;
+  font-size: 13px;
 }
 .log-entry small {
   min-width: 65px;
@@ -180,21 +180,21 @@
 }
 .document-card .doc-icon {
   color: var(--orange);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   margin-bottom: 10px;
 }
 .document-card strong {
-  font-size: 12px;
+  font-size: 13px;
   display: block;
   overflow-wrap: anywhere;
 }
 .document-card small {
-  font-size: 10px;
+  font-size: 11px;
   display: block;
   margin: 6px 0 13px;
 }
 .document-card a {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--orange);
 }

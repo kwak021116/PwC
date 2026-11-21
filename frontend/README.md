@@ -10,13 +10,14 @@
 | --- | --- |
 | 화면 골격·스크립트 순서 | `index.html` |
 | 클릭·폼 등 이벤트, 최초 실행 | `app.js` |
-| 공통 상태·주소·저장/복원 | `js/core/state.js` |
+| 공통 상태·주소(`App.route`, `App.link`)·저장/복원 | `js/core/state.js` |
 | 공통 제목·표·모달·상태 표시 | `js/core/ui.js` |
 | 데이터 조회·진행 상태 polling | `js/core/data.js` |
 | 승인·반려·재평가·요청 작업 | `js/core/actions.js` |
 | 현재 경로의 화면 갱신 | `js/core/render.js` |
-| 업로드 | `js/pages/upload.js` |
-| 대시보드 | `js/pages/dashboard.js` |
+| 프로젝트 목록·새 프로젝트 | `js/pages/projects.js` |
+| 자료 등록·진행 단계 | `js/pages/upload.js` |
+| 진행·요약 | `js/pages/dashboard.js` |
 | Case 목록·상세 | `js/pages/cases.js`, `case-detail.js` |
 | 자료·요청·이력 | `js/pages/documents.js`, `requests.js`, `activity.js` |
 | API 주소·모드·인증 옵션 | `config.js` |
@@ -45,8 +46,9 @@
 
 ## 주요 화면 동작
 
-- 등록 → 자동 실행 → 업로드 화면에서 진척도 확인 → 사용자 버튼으로 목록 이동 순서입니다.
-- 대시보드와 목록은 완료된 실행 결과를 표시합니다.
+- 화면 구조는 프로젝트 목록 → 프로젝트(회차) → 탭입니다. 주소 규칙은 [docs/web-연결.md](../docs/web-연결.md)를 보세요.
+- 새 프로젝트: 정보 입력 → 자료 선택 → 등록하고 검토 시작 → 그 프로젝트의 진행·요약에서 진척도 확인.
+- 진행·요약과 탭들은 주소의 회차(기본 최신)를 표시합니다. 결과가 없으면 회차 상태와 진행·요약 링크를 안내합니다.
 - 조회·필터 변경은 기존 화면을 유지하면서 응답을 반영합니다. 오래된 요청 응답이 최신 필터 결과를 덮어쓰지 않게 처리합니다.
 - 상세는 검토 요약 / 원장 거래 / 근거자료 / 검토 기록으로 구성합니다. 원장은 근거자료 탭에서 제외합니다.
 - 버튼은 서버의 `allowed_actions`를 따릅니다. 승인 자체가 검토 완료를 뜻하지 않습니다.
@@ -68,6 +70,6 @@ npm run format:check
 | --- | --- |
 | `tests/api.test.cjs` | HTTP 요청 계약, 오류·버전·업무 상태 |
 | `tests/ui-loading.test.cjs` | 느린 요청·연속 필터·업로드 중 화면 유지 |
-| `tests/app-modules.test.cjs` | 스크립트 연결, 최초/완료 화면과 상세 탭 |
+| `tests/app-modules.test.cjs` | 스크립트 연결, 프로젝트 목록·새 프로젝트, 실행 전/완료 탭, 상세 탭, 이전 회차 |
 
 실제 분석 엔진은 루트 백엔드에 연결되어 있습니다. 자동 테스트는 외부 LLM 호출 없이 테스트 응답으로 화면 흐름을 검증합니다.

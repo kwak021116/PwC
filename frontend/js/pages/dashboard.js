@@ -73,21 +73,36 @@
         : ""}`;
   };
 
-  App.dashboard = function dashboard() {
+  // 진행·요약: 실행 전이면 자료 등록, 진행 중·실패면 단계 진행, 완료면 요약
+  App.overview = function overview() {
+    const run = App.state.run;
+    if (!run)
+      return (
+        App.heading(
+          "진행 · 요약",
+          "등록 자료를 확인하고 검토를 시작합니다.",
+          App.archiveButton(App.state.datasetId, App.state.dataset?.archived),
+        ) +
+        App.registrationPanel() +
+        (App.pendingUploadFiles().length ? App.registeredFiles() : "")
+      );
+    if (run.status !== "Completed")
+      return (
+        App.heading(
+          "진행 · 요약",
+          `${run.status === "Failed" ? "다시 시작 필요" : App.projectStage(run).label} · ${App.runDateTime(run.started_at, "")} 시작`,
+          App.runPicker() + App.archiveButton(App.state.datasetId, App.state.dataset?.archived),
+        ) + App.progress()
+      );
     return (
-      /* HTML */ `<div class="review-dashboard ${App.ui.dashboardRun ? "has-review-results" : ""}">` +
+      /* HTML */ `<div class="review-dashboard has-review-results">` +
       App.heading(
-        "검토 대시보드",
-        "검토가 완료된 실행의 결과와 주요 검토사항을 확인합니다.",
-        App.runPicker(true),
+        "진행 · 요약",
+        `${App.projectStage(run).label} · ${App.runDateTime(run.started_at, "")} 시작`,
+        App.runPicker() + App.archiveButton(App.state.datasetId, App.state.dataset?.archived),
       ) +
-      (App.ui.dashboardRun
-        ? App.financialOverview() + App.caseTable(true)
-        : App.noResults(
-            "완료된 검토 결과가 없습니다",
-            "결산검토 업로드에서 자료를 등록하고 검토를 진행하세요.",
-            '<a href="#upload" class="original-link">결산검토 업로드 →</a>',
-          )) +
+      App.financialOverview() +
+      App.caseTable(true) +
       "</div>"
     );
   };

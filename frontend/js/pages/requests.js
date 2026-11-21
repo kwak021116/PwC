@@ -6,11 +6,7 @@
     if (App.state.run?.status !== "Completed") {
       return (
         App.heading("추가자료 요청", "요청 초안을 관리하고 외부 발송 사실을 기록합니다.") +
-        App.noResults(
-          "완료된 검토 결과가 없습니다",
-          "결산검토 업로드에서 자료를 등록하고 검토를 진행하세요.",
-          '<a href="#upload" class="original-link">결산검토 업로드 →</a>',
-        )
+        App.notReady()
       );
     }
     return (

@@ -25,9 +25,17 @@
 
   App.money = (v) => (v === null || v === undefined ? "미산정" : Number(v).toLocaleString("ko-KR"));
 
+  // 파일 크기: 1,024 단위로 B · KB · MB (예: 840 B, 12 KB, 3.4 MB)
+  App.fileSize = (bytes) => {
+    const n = Number(bytes) || 0;
+    if (n < 1024) return `${n} B`;
+    if (n < 1024 * 1024) return `${Math.round(n / 1024).toLocaleString("ko-KR")} KB`;
+    return `${(n / 1024 / 1024).toFixed(1)} MB`;
+  };
+
   App.date = (v) => (v ? App.esc(v.slice(0, 10).replaceAll("-", ".")) : "—");
 
-  App.preferencesKey = `atech.ui.v4:live:${App.config.apiBaseUrl}`;
+  App.preferencesKey = `atech.ui.v5:live:${App.config.apiBaseUrl}`;
 
   App.preferences = {};
 
@@ -36,10 +44,12 @@
   } catch {}
 
   App.state = {
+    projects: [],
+    settings: null,
     dataset: null,
-    datasetId: App.preferences.datasetId || App.config.datasetId,
+    datasetId: null, // 주소의 프로젝트
     run: null,
-    runId: App.preferences.runId || null,
+    runId: null, // 주소의 회차 (없으면 최신)
     runs: [],
     cases: [],
     caseTotal: 0,
@@ -70,11 +80,7 @@
     busy: false,
   };
 
-  App.ui.uploadRunId = App.preferences.uploadRunId || null;
-
-  App.ui.wasReset = Boolean(App.preferences.wasReset); // "초기화"를 누른 브라우저는 빈 화면에서 시작
-
-  App.ui.dashboardRun = null;
+  App.ui.loadedKey = null; // 불러 둔 프로젝트·회차 (같으면 탭 이동만 다시 그림)
 
   App.ui.detailTab = "overview";
 
@@ -97,30 +103,60 @@
       localStorage.setItem(
         App.preferencesKey,
         JSON.stringify({
-          datasetId: App.state.datasetId,
-          runId: App.state.runId,
           jobs: App.state.jobs,
-          uploadRunId: App.ui.uploadRunId,
-          wasReset: App.ui.wasReset && !App.state.datasetId,
         }),
       );
     } catch {}
   };
 
+  // 주소: #projects · #new · #p/<프로젝트>[~<회차>]/<탭>[/<Case>]. 주소만으로 화면이 정해진다.
   App.route = function route() {
-    const [name = "upload", id] = location.hash.slice(1).split("/");
+    const [head = "", target, tab = "overview", id] = location.hash.slice(1).split("/");
+    if (head !== "p" || !target) return { name: head === "new" ? "new" : "projects" };
+    const [project, run] = target.split("~").map(decodeURIComponent);
     return {
-      name: name || "upload",
+      name: tab,
+      project,
+      run: run || null,
       id: id ? decodeURIComponent(id) : null,
     };
   };
 
+  // 지금 프로젝트·회차 안의 탭 주소. run을 주지 않으면 지금 보는 회차를 유지한다.
+  App.link = function link(tab = "overview", id = null, run = App.route().run) {
+    const r = App.route(),
+      project = encodeURIComponent(r.project || App.state.datasetId),
+      target = run ? `${project}~${encodeURIComponent(run)}` : project;
+    return `#p/${target}${tab === "overview" && !id ? "" : "/" + tab}${id ? "/" + encodeURIComponent(id) : ""}`;
+  };
+
+  App.latestRunId = function latestRunId() {
+    return App.state.runs[0]?.run_id || null;
+  };
+
+  // 최신이 아닌 회차를 보는 중 (결정 버튼을 막고 위에 띠를 보인다)
+  App.viewingOldRun = function viewingOldRun() {
+    return Boolean(App.state.runId && App.state.runId !== App.latestRunId());
+  };
+
+  // 프로젝트 진행 단계 (실행 기준). 실패는 단계로 두지 않고 자료 등록으로 되돌리며 메모만 붙인다
+  App.projectStage = function projectStage(run) {
+    if (!run || run.status === "Failed")
+      return { index: 0, label: "자료 등록", note: run ? "다시 시작 필요" : "" };
+    if (run.status !== "Completed") return { index: 1, label: "AI 분석 중", note: "" };
+    if (run.graph_state === "Saved") return { index: 3, label: "완료", note: "" };
+    return { index: 2, label: "검토 진행 중", note: "" };
+  };
+
+  App.stageText = function stageText(stage) {
+    return (
+      App.esc(stage.label) +
+      (stage.note ? ` <small class="stage-note">· ${App.esc(stage.note)}</small>` : "")
+    );
+  };
+
   App.endpointRun = function endpointRun() {
-    return App.route().name === "dashboard"
-      ? App.ui.dashboardRun?.run_id
-      : App.route().name === "case"
-        ? App.state.detail?.run_id
-        : App.state.runId;
+    return App.route().name === "case" ? App.state.detail?.run_id : App.state.runId;
   };
 
   App.activeRun = function activeRun() {
@@ -129,6 +165,7 @@
 
   App.has = function has(action) {
     return (
+      !App.viewingOldRun() &&
       App.state.detail?.allowed_actions?.includes(action) &&
       App.state.detail.processing_state !== "Reprocessing"
     );
@@ -150,6 +187,13 @@
     Rejected: "반려",
     NotRequired: "불필요",
     Reprocessing: "재검토 중",
+  };
+
+  App.runStatusLabels = {
+    Queued: "대기",
+    Running: "진행 중",
+    Completed: "완료",
+    Failed: "실패",
   };
 
   App.evidenceLabels = {

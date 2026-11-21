@@ -3,7 +3,16 @@
   "use strict";
   const App = window.ATECH_APP;
   document.addEventListener("click", async (e) => {
-    const t = e.target.closest("button,[data-case],#initial-upload-zone");
+    const selectCell = e.target.closest(".select-cell");
+    if (selectCell) {
+      // 고르기 칸은 선택만 한다 (행을 열지 않음). 칸 여백을 눌러도 체크박스를 토글
+      const box = selectCell.querySelector("input");
+      if (e.target !== box) box.click();
+      return;
+    }
+    const t = e.target.closest(
+      "button,[data-case],[data-project],[data-row-project],#initial-upload-zone",
+    );
     if (!t || t.disabled || App.state.busy) return;
     try {
       if (t.dataset.action === "remove-staged") {
@@ -12,7 +21,8 @@
         return;
       }
       if (t.id === "initial-upload-zone") {
-        App.query("#initial-file-input").click();
+        // 상자 안 목록을 누를 때는 파일 창을 열지 않는다
+        if (!e.target.closest(".staged-box")) App.query("#initial-file-input").click();
         return;
       }
       if (t.dataset.action) {
@@ -20,10 +30,39 @@
         return;
       }
       if (t.dataset.case) {
-        await App.showCase(
-          t.dataset.case,
-          App.route().name === "dashboard" ? App.ui.dashboardRun?.run_id : App.state.runId,
-        );
+        await App.showCase(t.dataset.case);
+        return;
+      }
+      if (t.dataset.archive) {
+        await App.moveProject(t.dataset.archive, t.dataset.value === "true");
+        return;
+      }
+      if (t.dataset.moveSelected) {
+        await App.moveProjects([...App.ui.selectedProjects], t.dataset.moveSelected === "true");
+        return;
+      }
+      if (t.dataset.projectTab) {
+        App.ui.selectedProjects.clear();
+        App.ui.projectTab = t.dataset.projectTab;
+        App.render();
+        return;
+      }
+      if (t.dataset.sort) {
+        const sort = App.ui.projectSort;
+        App.ui.projectSort =
+          sort.key === t.dataset.sort
+            ? { key: sort.key, desc: !sort.desc }
+            : { key: t.dataset.sort, desc: ["updated", "review"].includes(t.dataset.sort) };
+        App.render();
+        return;
+      }
+      if (t.dataset.rowProject) {
+        // 행을 누르면 프로젝트가 열린다. 고르기는 맨 앞 체크박스 칸에서만
+        location.hash = "#p/" + encodeURIComponent(t.dataset.rowProject);
+        return;
+      }
+      if (t.dataset.project) {
+        location.hash = "#p/" + encodeURIComponent(t.dataset.project);
         return;
       }
       if (t.dataset.detailTab) {
@@ -109,6 +148,11 @@
   });
 
   document.addEventListener("input", (e) => {
+    if (["project-client", "project-closing"].includes(e.target.id))
+      App.ui.newProject = App.newProjectForm();
+    if (e.target.id === "project-closing") {
+      App.query("#closing-warning").textContent = App.closingDateWarning(e.target.value);
+    }
     if (e.target.id === "case-search") {
       App.state.search = e.target.value;
       clearTimeout(App.ui.searchTimer);
@@ -130,13 +174,27 @@
 
   document.addEventListener("change", async (e) => {
     try {
+      if (e.target.dataset.selectProject) {
+        const id = e.target.dataset.selectProject;
+        if (e.target.checked) App.ui.selectedProjects.add(id);
+        else App.ui.selectedProjects.delete(id);
+        App.render();
+      }
+      if (e.target.id === "select-all-projects") {
+        App.ui.selectedProjects.clear();
+        if (e.target.checked)
+          App.sortedProjects().forEach((p) => App.ui.selectedProjects.add(p.dataset_id));
+        App.render();
+      }
       if (e.target.id === "run-picker") {
-        App.state.runId = e.target.value;
+        // 회차를 바꾸면 같은 탭의 그 회차 주소로 (최신 회차는 회차 없는 주소)
+        const tab = App.route().name === "case" ? "cases" : App.route().name;
         App.state.casePage = 1;
-        App.state.version = null;
-        App.state.job = null;
-        App.remember();
-        await App.loadPage();
+        location.hash = App.link(
+          tab,
+          null,
+          e.target.value === App.latestRunId() ? null : e.target.value,
+        );
       }
       if (e.target.id === "ledger-type") {
         App.state.ledgerType = e.target.value;
@@ -232,8 +290,6 @@
   App.query("#modal").addEventListener("cancel", (e) => {
     if (App.state.busy) e.preventDefault();
   });
-
-  App.query("#reset-demo").onclick = () => App.action("reset");
 
   window.addEventListener("resize", App.alignCaseColumns);
 

@@ -282,8 +282,27 @@
       return copy(db.receipts[key].result);
     }
     let result;
-    if (parts[0] === "datasets") {
-      if (parts.length === 1 && method === "POST") {
+    if (parts[0] === "settings") result = { closing_date: cfg.closingDate || "2026-12-31" };
+    else if (parts[0] === "datasets") {
+      if (parts.length === 1 && method === "GET") {
+        const runs = Object.values(db.runs).reverse();
+        result = list(
+          Object.values(db.datasets).map((d) => {
+            const mine = runs.filter((r) => r.dataset_id === d.dataset_id);
+            return {
+              dataset_id: d.dataset_id,
+              client_name: d.client_name,
+              closing_date: d.closing_date,
+              archived: Boolean(d.archived),
+              file_count: d.files.length,
+              run_count: mine.length,
+              latest_run: mine[0] ? publicValue(mine[0]) : null,
+              updated_at: mine[0]?.started_at || null,
+            };
+          }),
+          q,
+        );
+      } else if (parts.length === 1 && method === "POST") {
         const did = id("dataset");
         db.datasets[did] = {
           dataset_id: did,
@@ -302,7 +321,10 @@
         };
       } else {
         const d = get(db.datasets, parts[1]);
-        if (parts.length === 2) result = d;
+        if (parts.length === 2 && method === "PATCH") {
+          d.archived = Boolean(body.archived);
+          result = d;
+        } else if (parts.length === 2) result = d;
         else if (parts[2] === "ledgers") {
           if (!["sales", "expenses"].includes(q.type))
             fail(400, "INVALID_INPUT", "원장 종류를 확인하세요.");

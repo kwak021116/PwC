@@ -13,7 +13,7 @@
   margin-bottom: 25px;
 }
 .case-title > div > p {
-  font-size: 13px;
+  font-size: 14px;
   color: var(--muted);
   margin-bottom: 6px;
 }
@@ -36,7 +36,7 @@
 .case-version label {
   margin: 0;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 400;
 }
 .case-version select {
@@ -60,7 +60,7 @@
 .case-key-figures > div > span {
   display: block;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   margin-bottom: 6px;
 }
 .case-key-figures strong {
@@ -70,7 +70,7 @@
   font-variant-numeric: tabular-nums;
 }
 .case-key-figures small {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 400;
   margin-left: 7px;
 }
@@ -81,11 +81,11 @@
   margin-bottom: 24px;
 }
 .case-missing strong {
-  font-size: 13px;
+  font-size: 14px;
   color: #926919;
 }
 .case-missing p {
-  font-size: 12px;
+  font-size: 13px;
   color: #82775e;
   margin-top: 4px;
 }
@@ -103,7 +103,7 @@
   padding: 12px 0;
   font-weight: 500;
   color: var(--muted);
-  font-size: 13px;
+  font-size: 14px;
 }
 .case-tabs button.active {
   color: var(--ink);
@@ -111,7 +111,7 @@
   font-weight: 600;
 }
 .case-tabs button span {
-  font-size: 10px;
+  font-size: 11px;
   color: #9298a1;
   margin-left: 3px;
 }
@@ -138,14 +138,14 @@
   margin-bottom: 18px;
 }
 .detail-section h2 {
-  font-size: 15px;
+  font-size: 16px;
 }
 .detail-muted {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted);
 }
 .detail-opinion {
-  font-size: 14px;
+  font-size: 15px;
   line-height: 1.9;
   word-break: keep-all;
   overflow-wrap: anywhere;
@@ -160,12 +160,12 @@
   border-left: 2px solid #d8dce2;
 }
 .detail-followup span {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted);
   white-space: nowrap;
 }
 .detail-followup strong {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
 }
 .detail-facts {
@@ -180,11 +180,11 @@
   align-items: baseline;
 }
 .detail-facts dt {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--muted);
 }
 .detail-facts dd {
-  font-size: 13px;
+  font-size: 14px;
   margin: 0;
   text-align: right;
   overflow-wrap: anywhere;
@@ -203,7 +203,7 @@
 }
 .detail-disclosure {
   margin-top: 18px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted);
 }
 .detail-disclosure summary {
@@ -212,7 +212,7 @@
 }
 .detail-disclosure p {
   padding: 12px 0;
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.8;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
@@ -224,17 +224,17 @@
 }
 .detail-check > span {
   color: var(--green);
-  font-size: 14px;
+  font-size: 15px;
 }
 .detail-check > .check-warning {
   color: var(--amber);
 }
 .detail-check strong {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
 }
 .detail-check p {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted);
   margin-top: 3px;
   line-height: 1.7;
@@ -250,11 +250,11 @@
   display: block;
 }
 .detail-timeline span {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted);
 }
 .detail-timeline strong {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 500;
   margin-top: 4px;
 }
@@ -280,19 +280,19 @@
   border-left-color: var(--orange);
 }
 .case-document > span {
-  font-size: 10px;
+  font-size: 11px;
   color: var(--muted);
 }
 .case-document strong {
   display: block;
-  font-size: 12px;
+  font-size: 13px;
   margin: 4px 0;
   overflow-wrap: anywhere;
   font-weight: 500;
 }
 .case-document small {
   display: block;
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1.6;
   overflow-wrap: anywhere;
 }
@@ -304,7 +304,7 @@
   margin-bottom: 18px;
 }
 .case-reader-heading h2 {
-  font-size: 13px;
+  font-size: 14px;
   margin-top: 5px;
   overflow-wrap: anywhere;
 }
@@ -318,7 +318,7 @@
   background: #fcfcfc;
   white-space: pre-wrap;
   line-height: 1.9;
-  font-size: 13px;
+  font-size: 14px;
   max-height: 520px;
   overflow: auto;
   overflow-wrap: anywhere;
@@ -328,7 +328,7 @@
   justify-content: space-between;
   gap: 12px;
   margin-top: 14px;
-  font-size: 10px;
+  font-size: 11px;
   color: var(--muted);
 }
 .case-history > div {
@@ -339,7 +339,7 @@
   border-bottom: 1px solid var(--line);
 }
 .case-history > div > span:first-child {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--muted);
   min-width: 28px;
 }
@@ -347,12 +347,12 @@
   flex: 1;
 }
 .case-history strong {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 500;
 }
 .case-history small {
   display: block;
-  font-size: 11px;
+  font-size: 12px;
   margin-top: 4px;
 }
 .case-actions {
@@ -369,7 +369,7 @@
   z-index: 2;
 }
 .case-actions > p {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted);
 }
 .case-actions .actions {
@@ -417,7 +417,7 @@
     padding: 14px 12px;
   }
   .case-key-figures strong {
-    font-size: 18px;
+    font-size: 19px;
   }
   .case-detail nav.case-tabs {
     gap: 20px;
@@ -437,14 +437,14 @@
   }
   .case-reader-text {
     padding: 18px;
-    font-size: 12px;
+    font-size: 13px;
   }
   .case-document-list {
     max-height: 280px;
     overflow: auto;
   }
   .detail-opinion {
-    font-size: 13px;
+    font-size: 14px;
   }
   .case-title-state {
     gap: 8px;
@@ -462,7 +462,7 @@
     border-right: 0;
   }
   .case-tabs button {
-    font-size: 12px;
+    font-size: 13px;
   }
   .case-detail nav.case-tabs {
     gap: 18px;

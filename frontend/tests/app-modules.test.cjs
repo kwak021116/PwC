@@ -94,15 +94,25 @@ const App = context.window.ATECH_APP;
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
   assert(App.ui.initialized);
-  assert.match(nodes.get("#main").innerHTML, /아직 등록된 자료가 없습니다/);
-  for (const page of ["cases", "dashboard", "documents", "requests"]) {
-    context.location.hash = "#" + page;
+  // 첫 화면은 프로젝트 목록
+  assert.match(nodes.get("#main").innerHTML, /프로젝트 목록/);
+  assert.equal(nodes.get("#nav-project").hidden, true);
+  context.location.hash = "#new";
+  await App.loadPage({ navigation: true });
+  assert.equal(App.state.error, null);
+  assert.match(nodes.get("#main").innerHTML, /고객사명/);
+  // 실행 전 프로젝트: 탭마다 회차가 없다는 안내
+  const project = "#p/dataset-example-001";
+  for (const tab of ["/cases", "/documents", "/requests"]) {
+    context.location.hash = project + tab;
     await App.loadPage({ navigation: true });
-    assert.equal(App.state.error, null, page);
-    assert.match(nodes.get("#main").innerHTML, /완료된 검토 결과가 없습니다/);
+    assert.equal(App.state.error, null, tab);
+    assert.match(nodes.get("#main").innerHTML, /아직 실행한 검토가 없습니다/);
   }
-  context.location.hash = "#upload";
-  App.state.datasetId = "dataset-example-001";
+  assert.equal(nodes.get("#nav-project").hidden, false);
+  context.location.hash = project;
+  await App.loadPage({ navigation: true });
+  assert.match(nodes.get("#main").innerHTML, /아직 등록된 자료가 없습니다|등록 자료/);
   await App.mutation(async () => {
     App.state.dataset = await App.api.getDataset(App.state.datasetId);
     await App.createUploadedRun();
@@ -110,23 +120,44 @@ const App = context.window.ATECH_APP;
   assert.equal(App.state.error, null);
   assert.equal(App.state.run.status, "Completed");
   assert.equal(App.state.run.counts.case_count, 4);
-  assert.match(nodes.get("#main").innerHTML, /검토 워크플로 실행/);
-  for (const [page, expected] of [
-    ["cases", "B전자"],
-    ["dashboard", "재무요약 기준 월별 매출"],
-    ["documents", "입력 자료 목록"],
-    ["requests", "필요 자료"],
-    ["activity", "실행"],
+  assert.match(nodes.get("#main").innerHTML, /검토 진행 중 · /);
+  assert.match(nodes.get("#main").innerHTML, /재무요약 기준 월별 매출/);
+  assert.match(nodes.get("#project-card").innerHTML, /검토 진행 중/);
+  for (const [tab, expected] of [
+    ["/cases", "B전자"],
+    ["/documents", "입력 자료 목록"],
+    ["/requests", "필요 자료"],
+    ["/activity", "실행"],
   ]) {
-    context.location.hash = "#" + page;
+    context.location.hash = project + tab;
     await App.loadPage({ navigation: true });
-    assert.equal(App.state.error, null, page);
+    assert.equal(App.state.error, null, tab);
     assert.match(nodes.get("#main").innerHTML, new RegExp(expected));
   }
+  // 프로젝트 목록에 진행 단계가 보이고, 보관하면 보관함으로, 꺼내면 업무함으로 옮겨진다
+  context.location.hash = "#projects";
+  await App.loadPage({ navigation: true });
+  assert.match(nodes.get("#main").innerHTML, /검토 진행 중/);
+  // 행을 고르면 옮기기 버튼이 나타나고, 옮기면 선택이 비워진다
+  App.ui.selectedProjects.add("dataset-example-001");
+  App.render();
+  assert.match(nodes.get("#main").innerHTML, /보관함으로 옮기기 \(1\)/);
+  await App.moveProjects([...App.ui.selectedProjects], true);
+  assert.equal(App.ui.selectedProjects.size, 0);
+  assert.match(nodes.get("#main").innerHTML, /업무함에 프로젝트가 없습니다/);
+  App.ui.projectTab = "archive";
+  App.ui.selectedProjects.add("dataset-example-001");
+  App.render();
+  assert.match(nodes.get("#main").innerHTML, /업무함으로 꺼내기 \(1\)/);
+  await App.moveProjects([...App.ui.selectedProjects], false);
+  assert.match(nodes.get("#main").innerHTML, /보관한 프로젝트가 없습니다/);
+  App.ui.projectTab = "inbox";
+  context.location.hash = project + "/cases";
+  await App.loadPage({ navigation: true });
   const cases = await App.api.listCases(App.state.runId, {});
   const review = cases.items.find((item) => item.status === "Review");
   await App.showCase(review.case_id);
-  context.location.hash = "#case/" + encodeURIComponent(review.case_id);
+  assert.equal(context.location.hash, project + "/case/" + encodeURIComponent(review.case_id));
   await App.loadPage({ navigation: true });
   assert.equal(App.state.error, null);
   assert.match(nodes.get("#main").innerHTML, /계산 근거/);
@@ -135,9 +166,22 @@ const App = context.window.ATECH_APP;
     App.render();
     assert(nodes.get("#main").innerHTML.length > 0);
   }
+  // 두 번째 회차가 생기면 첫 회차는 이전 회차: 띠가 보이고 결정 버튼을 막는다
+  await App.mutation(async () => {
+    await App.api.uploadFiles(App.state.datasetId, [new File(["x"], "추가계약.pdf")]);
+    App.state.dataset = await App.api.getDataset(App.state.datasetId);
+    await App.createUploadedRun();
+  });
+  const first = App.state.runs.at(-1).run_id;
+  context.location.hash = `${project}~${first}/case/${encodeURIComponent(review.case_id)}`;
+  await App.loadPage({ navigation: true });
+  assert.equal(App.state.error, null);
+  assert.equal(App.viewingOldRun(), true);
+  assert.match(nodes.get("#main").innerHTML, /이전 실행을 보고 있습니다/);
+  assert.equal(App.has("Approve"), false);
   App.stopPoll();
   console.log(
-    "PASS: split script order, empty pages, sample workflow, completed pages, all detail tabs",
+    "PASS: split script order, project list, new project, empty tabs, sample workflow, completed tabs, detail tabs, old run",
   );
 })().catch((error) => {
   App.stopPoll();

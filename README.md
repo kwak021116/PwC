@@ -15,7 +15,7 @@
 | 2번 계약·증빙 검토 | 완료 | `backend/src/atech_review/contract_review/` | [2-계약증빙검토](docs/nodes/2-계약증빙검토.md) |
 | 의견 생성 서브에이전트 (3번 → RAG → 4번 서브그래프) | 구현 (3·4번은 팀원의 CrewAI 재사용, RAG는 자리만) | `graph/opinion.py`, `backend/src/changhoon_review/` | [architecture](docs/architecture.md#의견-생성-서브에이전트-opinion-서브그래프) |
 | LangGraph 전체 그래프 | 완료 | `backend/src/atech_review/graph/` | [architecture](docs/architecture.md#langgraph-흐름) |
-| 화면 다시 연결 | 완료 (실행 단위 화면 구조는 남음) | `backend/src/atech_review/web/`, `frontend/` | [web-연결](docs/web-연결.md) |
+| 화면 다시 연결 | 완료 (프로젝트 → 회차 → 탭 구조) | `backend/src/atech_review/web/`, `frontend/` | [web-연결](docs/web-연결.md) |
 
 | 폴더 | 내용 |
 | --- | --- |

@@ -183,3 +183,21 @@ def test_folder_upload_keeps_only_the_file_name(client):
                      files=[("files", ("INPUT/계약서/c.pdf", b"%PDF-1.4 fake", "application/pdf"))]).json()
     assert not up["errors"] and up["accepted"][0]["name"] == "c.pdf"
     assert up["accepted"][0]["relative_path"] == "INPUT/계약서/c.pdf"
+
+
+def test_projects_list_summarizes_each_dataset_newest_work_first(client):
+    assert client.get("/api/v1/settings").json() == {"closing_date": "2026-12-31"}
+    bad = client.post("/api/v1/datasets", json={"client_name": "가상회사", "closing_date": "2025-12-31"})
+    assert bad.status_code == 400 and bad.json()["error"]["code"] == "INVALID_CLOSING_DATE"  # 실행 전에 거부
+    idle = client.post("/api/v1/datasets", json={"client_name": "빈회사", "closing_date": "2026-12-31"}).json()
+    ds, run = start(client)  # 나중에 작업한 프로젝트
+    wait(client, run["run_id"], lambda r: r["status"] != "Running")
+    items = client.get("/api/v1/datasets").json()["items"]
+    assert [p["dataset_id"] for p in items] == [ds["dataset_id"], idle["dataset_id"]]
+    assert items[0]["file_count"] == 2 and items[0]["run_count"] == 1
+    assert items[0]["latest_run"]["run_id"] == run["run_id"] and "data_dir" not in items[0]["latest_run"]
+    assert items[1]["latest_run"] is None and items[1]["file_count"] == 0
+    moved = client.patch(f"/api/v1/datasets/{idle['dataset_id']}", json={"archived": True})
+    assert moved.status_code == 200 and moved.json()["archived"] is True
+    listed = {p["dataset_id"]: p["archived"] for p in client.get("/api/v1/datasets").json()["items"]}
+    assert listed == {ds["dataset_id"]: False, idle["dataset_id"]: True}  # 보관해도 목록에는 남는다

@@ -37,6 +37,9 @@
   }
 }
 @media (max-width: 720px) {
+  .project-form .form-row {
+    grid-template-columns: 1fr;
+  }
   .sidebar {
     position: static;
     width: auto;
@@ -58,7 +61,7 @@
   nav a {
     white-space: nowrap;
     padding: 8px;
-    font-size: 11px;
+    font-size: 12px;
   }
   nav a > span,
   nav b {
@@ -72,7 +75,7 @@
     padding: 0 17px;
   }
   .breadcrumb {
-    font-size: 10px;
+    font-size: 11px;
   }
   .breadcrumb span {
     padding: 0 5px;

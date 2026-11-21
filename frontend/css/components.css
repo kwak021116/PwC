@@ -13,7 +13,7 @@
   gap: 12px;
 }
 .panel-heading p {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--muted);
   margin-top: 4px;
 }
@@ -31,7 +31,7 @@
   position: relative;
 }
 .kpi-label {
-  font-size: 12px;
+  font-size: 13px;
   color: #676c75;
 }
 .kpi-value {
@@ -42,12 +42,12 @@
   line-height: 1.4;
 }
 .kpi-value small {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 400;
   padding-left: 5px;
 }
 .kpi-sub {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted);
   margin-top: 8px;
 }
@@ -55,7 +55,7 @@
   position: absolute;
   right: 18px;
   top: 18px;
-  font-size: 16px;
+  font-size: 17px;
   background: #f8f3f0;
   border-radius: 6px;
   color: var(--orange);
@@ -112,7 +112,7 @@
   background: var(--orange);
 }
 .chart-col span {
-  font-size: 10px;
+  font-size: 11px;
   color: var(--muted);
   height: 22px;
   margin-top: 7px;
@@ -120,7 +120,7 @@
 .chart-legend {
   display: flex;
   gap: 17px;
-  font-size: 10px;
+  font-size: 11px;
   color: var(--muted);
 }
 .chart-legend i {
@@ -154,15 +154,15 @@
   flex-shrink: 0;
 }
 .insight strong {
-  font-size: 12px;
+  font-size: 13px;
 }
 .insight p {
-  font-size: 11px;
+  font-size: 12px;
   margin-top: 3px;
   color: var(--muted);
 }
 .source {
-  font-size: 10px;
+  font-size: 11px;
   color: #90949e;
   margin-top: 16px;
 }
@@ -177,13 +177,13 @@
   border: 1px solid var(--line);
   padding: 6px 10px;
   border-radius: 5px;
-  font-size: 11px;
+  font-size: 12px;
   display: flex;
   gap: 7px;
   align-items: center;
 }
 .file-chip em {
-  font-size: 9px;
+  font-size: 10px;
   font-style: normal;
   color: var(--orange);
   font-weight: 700;
@@ -191,7 +191,7 @@
 .input-status {
   display: flex;
   justify-content: space-between;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted);
   padding-top: 15px;
   margin-top: 17px;
@@ -214,7 +214,7 @@
   font-size: 21px;
 }
 .empty p {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--muted);
   margin-top: 6px;
 }
@@ -227,7 +227,7 @@
   background: #fff8ec;
   border: 1px solid #f2e2c8;
   color: #8a632a;
-  font-size: 12px;
+  font-size: 13px;
   margin-bottom: 19px;
 }
 .notice strong {
@@ -266,11 +266,11 @@
 }
 .stats-strip span {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 .stats-strip small {
   display: block;
-  font-size: 10px;
+  font-size: 11px;
   margin-top: 5px;
 }
 .toolbar {
@@ -289,7 +289,7 @@
   background: transparent;
   color: var(--muted);
   padding: 7px 12px;
-  font-size: 12px;
+  font-size: 13px;
 }
 .filter.active {
   background: var(--orange-light);
@@ -303,7 +303,7 @@ textarea {
   background: #fff;
   padding: 9px 11px;
   color: var(--ink);
-  font-size: 12px;
+  font-size: 13px;
 }
 input[type="search"] {
   width: 220px;
@@ -315,7 +315,7 @@ textarea {
 }
 label {
   display: block;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   margin: 17px 0 6px;
 }
@@ -325,13 +325,13 @@ label {
 table {
   border-collapse: collapse;
   width: 100%;
-  font-size: 12px;
+  font-size: 13px;
   text-align: left;
 }
 th {
   background: #f8f9fb;
   color: #7a7e88;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   padding: 12px 14px;
   white-space: nowrap;
@@ -346,16 +346,16 @@ tr:last-child td {
 }
 td strong {
   display: block;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
 }
 td small {
   display: block;
-  font-size: 9px;
+  font-size: 10px;
   margin-top: 5px;
 }
 td .amount {
-  font-size: 13px;
+  font-size: 14px;
   font-variant-numeric: tabular-nums;
 }
 tbody tr:hover {
@@ -365,7 +365,7 @@ tbody tr:hover {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   padding: 3px 7px;
   border-radius: 4px;
@@ -409,7 +409,7 @@ tbody tr:hover {
   max-width: 152px;
 }
 .doc-tags span {
-  font-size: 9px;
+  font-size: 10px;
   border: 1px solid var(--line);
   padding: 2px 5px;
   border-radius: 3px;
@@ -425,19 +425,19 @@ tbody tr:hover {
   background: transparent;
   color: var(--orange);
   padding: 5px;
-  font-size: 12px;
+  font-size: 13px;
 }
 .table-bottom {
   padding-top: 15px;
   margin-top: 10px;
   border-top: 1px solid var(--line);
-  font-size: 10px;
+  font-size: 11px;
   color: var(--muted);
   display: flex;
   justify-content: space-between;
 }
 .back {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--muted);
   display: inline-block;
   margin-bottom: 20px;
@@ -452,6 +452,6 @@ tbody tr:hover {
   margin: 8px 0;
 }
 .detail-meta {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted);
 }

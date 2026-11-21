@@ -80,16 +80,6 @@
     }
     if (name === "finish-upload") {
       App.close();
-      location.hash = "upload";
-      return;
-    }
-    if (name === "view-completed-cases") {
-      if (App.state.run?.status !== "Completed" || App.state.run.run_id !== App.ui.uploadRunId)
-        return;
-      App.state.runId = App.ui.uploadRunId;
-      App.ui.uploadRunId = null;
-      App.remember();
-      location.hash = "cases";
       return;
     }
     if (name === "manifest") {
@@ -135,11 +125,7 @@
         App.state.version = null;
         App.remember();
       });
-      if (App.state.run?.status === "Running") {
-        App.ui.uploadRunId = App.state.runId;
-        App.remember();
-        location.hash = "upload";
-      }
+      if (App.state.run?.status === "Running") location.hash = App.link("overview", null, null);
       return;
     }
     if (name === "retry-run") {
@@ -364,32 +350,6 @@ ${App.esc(App.state.detail.action)}에 필요한 근거 확인</textarea
       });
       return;
     }
-    if (name === "reset") {
-      App.modal(
-        "새 결산검토 시작",
-        '<p class="description">새 자료를 등록할 수 있도록 최초 화면으로 돌아갑니다. 서버에 저장한 검토 결과는 보존됩니다.</p>',
-        '<button class="danger" data-action="confirm-reset">초기화</button>',
-      );
-      return;
-    }
-    if (name === "confirm-reset") {
-      App.stopPoll();
-      App.ui.uploadRunId = null;
-      App.ui.dashboardRun = null;
-      App.state.runId = null;
-      App.state.datasetId = App.config.datasetId;
-      App.ui.wasReset = true;
-      App.state.jobs = [];
-      App.state.job = null;
-      App.state.version = null;
-      App.state.filter = "";
-      App.state.search = "";
-      App.remember();
-      App.close();
-      location.hash = "upload";
-      await App.loadPage();
-      return;
-    }
     if (name === "save-sent") {
       const ctx = App.ui.modalContext,
         sent = App.query("#sent-at").value;
@@ -407,18 +367,40 @@ ${App.esc(App.state.detail.action)}에 필요한 근거 확인</textarea
     }
   };
 
+  // 보관함 ↔ 업무함. 되돌릴 수 있는 이동이라 확인 창 없이 바로 옮긴다
+  App.moveProjects = async function moveProjects(ids, archived) {
+    if (App.state.busy || !ids.length) return;
+    App.state.busy = true;
+    try {
+      for (const id of ids) {
+        const saved = await App.api.setArchived(id, archived);
+        const p = App.state.projects.find((x) => x.dataset_id === id);
+        if (p) p.archived = saved.archived;
+        if (App.state.dataset?.dataset_id === id) App.state.dataset = saved;
+      }
+      App.ui.selectedProjects.clear();
+      const count = ids.length > 1 ? `${ids.length}개 프로젝트를 ` : "";
+      App.toast(archived ? `${count}보관함으로 옮겼습니다.` : `${count}업무함으로 꺼냈습니다.`);
+    } catch (e) {
+      App.state.error = e;
+    } finally {
+      App.state.busy = false;
+      App.render();
+    }
+  };
+
+  App.moveProject = (id, archived) => App.moveProjects([id], archived);
+
   App.showCase = async function showCase(id, runId = App.state.runId) {
     App.ui.detailTab = "overview";
-    App.state.runId = runId;
     App.state.version = null;
     App.state.selectedDoc = 0;
     App.state.previewPage = 1;
     App.state.detail = null;
     App.state.latest = null;
     App.state.job = null;
-    App.remember();
-    const hash = "case/" + encodeURIComponent(id);
-    if (location.hash.slice(1) === hash) await App.loadPage();
+    const hash = App.link("case", id, runId === App.latestRunId() ? null : runId);
+    if (location.hash === hash) await App.loadPage();
     else location.hash = hash;
   };
 })();

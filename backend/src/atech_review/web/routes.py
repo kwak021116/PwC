@@ -56,16 +56,52 @@ class DatasetInput(BaseModel):
     closing_date: date
 
 
+class DatasetUpdate(BaseModel):
+    archived: bool
+
+
 class ManifestInput(BaseModel):
     closing_date: date
 
 
+def _check_closing_date(value: str) -> None:
+    if str(load_settings()["closing_date"]) != value:
+        raise ReviewError(400, "INVALID_CLOSING_DATE",
+                          f"현재 분석 설정의 결산일({load_settings()['closing_date']})과 같아야 합니다.")
+
+
+@router.get("/settings")
+def settings():
+    """화면 기본값 (새 프로젝트의 결산일)."""
+    return {"closing_date": str(load_settings()["closing_date"])}
+
+
 @router.post("/datasets", status_code=201)
 def create_dataset(body: DatasetInput):
+    _check_closing_date(body.closing_date.isoformat())
     dataset = {"dataset_id": uid("dataset"), "client_name": body.client_name,
-               "closing_date": body.closing_date.isoformat(), "files": [], "excluded_files": [], "errors": [],
-               "ledger_counts": {"sales": 0, "expenses": 0}, "financial_summary": [], "monthly_sales": []}
+               "closing_date": body.closing_date.isoformat(), "created_at": runs.now(), "files": [],
+               "excluded_files": [], "errors": [], "ledger_counts": {"sales": 0, "expenses": 0},
+               "financial_summary": [], "monthly_sales": []}
     return store.put("dataset", dataset["dataset_id"], dataset)
+
+
+@router.get("/datasets")
+def list_datasets(page_number: int = Query(1, alias="page", ge=1), page_size: int = Query(20, ge=1, le=100)):
+    """프로젝트 목록: 자료 묶음마다 최근 회차 요약. 마지막 작업이 최근인 순."""
+    all_runs = _newest_first(store.all_records("run"))
+    items = []
+    for d in store.all_records("dataset"):
+        mine = [r for r in all_runs if r["dataset_id"] == d["dataset_id"]]
+        latest = mine[0] if mine else None
+        times = [d.get("created_at") or ""] + [r.get("finished_at") or r.get("started_at") or "" for r in mine]
+        items.append({"dataset_id": d["dataset_id"], "client_name": d["client_name"],
+                      "closing_date": d["closing_date"], "created_at": d.get("created_at"),
+                      "archived": bool(d.get("archived")),
+                      "file_count": len(d["files"]), "run_count": len(mine),
+                      "latest_run": public(latest) if latest else None, "updated_at": max(times) or None})
+    items.sort(key=lambda x: x["updated_at"] or "", reverse=True)
+    return page(items, page_number, page_size)
 
 
 def pending_files(dataset: dict) -> list[dict]:
@@ -75,6 +111,16 @@ def pending_files(dataset: dict) -> list[dict]:
             manifest = store.get("manifest", run["manifest_id"]) or {"files": []}
             reviewed |= {f["file_id"] for f in manifest["files"]}
     return [f for f in dataset["files"] if f["file_id"] not in reviewed]
+
+
+@router.patch("/datasets/{dataset_id}")
+def update_dataset(dataset_id: str, body: DatasetUpdate):
+    """보관함 ↔ 업무함 이동. 실행·결과는 건드리지 않는다."""
+    with store.LOCK:
+        dataset = require("dataset", dataset_id)
+        dataset["archived"] = body.archived
+        store.put("dataset", dataset_id, dataset)
+    return {**dataset, "pending_files": pending_files(dataset)}
 
 
 @router.get("/datasets/{dataset_id}")
@@ -216,6 +262,10 @@ class RunInput(BaseModel):
     opinion: bool | None = None  # 의견 생성(3·4번) 포함 여부. 없으면 기본 (ATECH_WEB_OPINION, 기본 포함)
 
 
+def _newest_first(items: list[dict]) -> list[dict]:
+    return sorted(items, key=lambda r: r.get("started_at") or "", reverse=True)
+
+
 def public(run: dict) -> dict:
     return {k: v for k, v in run.items() if k not in ("data_dir", "out_dir")}
 
@@ -223,7 +273,8 @@ def public(run: dict) -> dict:
 @router.get("/runs")
 def list_runs(dataset_id: str | None = None, page_number: int = Query(1, alias="page", ge=1),
               page_size: int = Query(20, ge=1, le=100)):
-    items = [public(r) for r in store.all_records("run") if not dataset_id or r["dataset_id"] == dataset_id]
+    items = [public(r) for r in _newest_first(store.all_records("run"))
+             if not dataset_id or r["dataset_id"] == dataset_id]
     return page(items, page_number, page_size)
 
 
@@ -244,9 +295,7 @@ def start_run(body: RunInput, idempotency_key: str = Header(..., alias="Idempote
         dataset = require("dataset", manifest["dataset_id"])
         if {f["file_id"] for f in manifest["files"]} - {f["file_id"] for f in pending_files(dataset)}:
             raise ReviewError(409, "ALREADY_REVIEWED", "이미 검토한 자료입니다. 새 결산자료를 업로드하세요.")
-        if str(load_settings()["closing_date"]) != manifest["closing_date"]:
-            raise ReviewError(400, "INVALID_CLOSING_DATE",
-                              f"현재 분석 설정의 결산일({load_settings()['closing_date']})과 같아야 합니다.")
+        _check_closing_date(manifest["closing_date"])
         names = [require("file", f["file_id"])["name"] for f in manifest["files"]]
         if not any(n.lower().endswith(LEDGER_EXT) for n in names):
             raise ReviewError(400, "MISSING_REQUIRED_FILES", "원장(Excel·CSV)을 하나 이상 등록하세요.")

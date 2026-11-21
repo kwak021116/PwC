@@ -1,10 +1,10 @@
 .sidebar {
   position: fixed;
-  width: 232px;
+  width: 240px;
   inset: 0 auto 0 0;
   background: white;
   border-right: 1px solid var(--line);
-  padding: 32px 22px;
+  padding: 32px 19px;
   display: flex;
   flex-direction: column;
   z-index: 10;
@@ -24,16 +24,16 @@
   border-radius: 8px;
 }
 .eyebrow {
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: 1.7px;
   color: var(--muted);
 }
 .workspace strong {
-  font-size: 17px;
+  font-size: 18px;
 }
 .workspace > span:last-child {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--muted);
 }
 .live-dot {
@@ -55,7 +55,7 @@ nav a {
   display: flex;
   gap: 11px;
   align-items: center;
-  font-size: 13px;
+  font-size: 14px;
   color: #666a74;
 }
 nav a > span {
@@ -76,14 +76,14 @@ nav b {
   border-radius: 5px;
   background: #eeeef0;
   padding: 0 6px;
-  font-size: 10px;
+  font-size: 11px;
 }
 .sidebar-bottom {
   margin-top: auto;
   padding-top: 28px;
 }
 .demo-label {
-  font-size: 9px;
+  font-size: 10px;
   letter-spacing: 1.2px;
   color: var(--orange);
   border: 1px solid #efd7cc;
@@ -92,7 +92,7 @@ nav b {
   font-weight: 700;
 }
 .sidebar-bottom p {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted);
   margin: 13px 0;
 }
@@ -112,18 +112,18 @@ nav b {
   display: grid;
   place-items: center;
   color: #656972;
-  font-size: 12px;
+  font-size: 13px;
 }
 .profile strong,
 .profile small {
   display: block;
-  font-size: 12px;
+  font-size: 13px;
 }
 .profile small {
-  font-size: 10px;
+  font-size: 11px;
 }
 .shell {
-  margin-left: 232px;
+  margin-left: 240px;
 }
 .topbar {
   height: 75px;
@@ -135,7 +135,7 @@ nav b {
   background: rgba(255, 255, 255, 0.92);
 }
 .breadcrumb {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--muted);
 }
 .breadcrumb span {
@@ -153,7 +153,7 @@ nav b {
   align-items: center;
 }
 .period {
-  font-size: 11px;
+  font-size: 12px;
   background: #f3f3f6;
   border: 1px solid var(--line);
   border-radius: 5px;
@@ -174,7 +174,7 @@ main {
   margin-bottom: 26px;
 }
 .page-heading p {
-  font-size: 13px;
+  font-size: 14px;
   color: var(--muted);
   margin-top: 7px;
 }
@@ -184,6 +184,6 @@ main {
   color: var(--orange);
 }
 .status-note {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted);
 }

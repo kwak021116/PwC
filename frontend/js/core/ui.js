@@ -119,7 +119,7 @@
     </div>`;
   };
 
-  App.runDateTime = function runDateTime(value) {
+  App.runDateTime = function runDateTime(value, suffix = " 검토") {
     const timestamp = new Date(value);
     if (!value || Number.isNaN(timestamp.getTime())) return "실행 일시 미제공";
     const parts = new Intl.DateTimeFormat("ko-KR", {
@@ -133,23 +133,20 @@
       hourCycle: "h23",
     }).formatToParts(timestamp);
     const fields = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
-    return `${fields.year}.${fields.month}.${fields.day} ${fields.hour}:${fields.minute}:${fields.second} 검토`;
+    return `${fields.year}.${fields.month}.${fields.day} ${fields.hour}:${fields.minute}:${fields.second}${suffix}`;
   };
 
-  App.runPicker = function runPicker(completedOnly = false) {
-    const runs = completedOnly
-      ? App.state.runs.filter((r) => r.status === "Completed")
-      : App.state.runs;
-    return runs.length
-      ? /* HTML */ `<select id="run-picker" aria-label="검토 실행 일시 선택">
+  // 회차 선택: 고르면 같은 탭의 그 회차 주소로 이동한다
+  App.runPicker = function runPicker() {
+    const runs = App.state.runs;
+    return runs.length > 1
+      ? /* HTML */ `<select id="run-picker" aria-label="검토 실행 선택">
           ${runs
             .map(
               (r) =>
                 /* HTML */ `<option
                   value="${App.esc(r.run_id)}"
-                  ${r.run_id === (completedOnly ? App.ui.dashboardRun?.run_id : App.state.runId)
-                    ? "selected"
-                    : ""}
+                  ${r.run_id === App.state.runId ? "selected" : ""}
                 >
                   ${App.esc(App.runDateTime(r.started_at))}
                 </option>`,
@@ -213,5 +210,26 @@
     App.query("#modal").close();
     App.ui.modalContext = null;
     App.state.files = [];
+  };
+
+  // 회차 결과가 아직 없을 때 Case·원장·요청 탭에 보이는 안내
+  App.notReady = function notReady() {
+    const run = App.state.run,
+      overview = `<a href="${App.link("overview")}" class="original-link">진행 · 요약 보기 →</a>`;
+    if (!run)
+      return App.noResults(
+        "아직 실행한 검토가 없습니다",
+        "진행 · 요약에서 자료를 확인하고 검토를 시작하세요.",
+        overview,
+      );
+    const done = App.state.runs.find((r) => r.status === "Completed");
+    return App.noResults(
+      run.status === "Failed" ? "검토가 실패했습니다" : "검토가 진행 중입니다",
+      "검토가 끝나면 결과를 확인할 수 있습니다.",
+      overview +
+        (done && done.run_id !== run.run_id
+          ? ` <a href="${App.link(App.route().name, null, done.run_id === App.latestRunId() ? null : done.run_id)}" class="original-link">이전 실행 결과 보기 →</a>`
+          : ""),
+    );
   };
 })();

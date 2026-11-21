@@ -366,7 +366,7 @@
         ["history", "검토 기록"],
       ];
     return /* HTML */ `<article class="case-detail">
-      <a class="back" href="#cases">← 결산검토 목록</a>
+      <a class="back" href="${App.link("cases")}">← 결산검토 목록</a>
       <header class="case-title">
         <div>
           <p>${App.esc(c.issue)}</p>

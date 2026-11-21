@@ -88,7 +88,11 @@
     request,
     absoluteUrl,
     newKey: () => globalThis.crypto?.randomUUID?.() || Date.now() + "-" + Math.random(),
+    getSettings: () => request("/settings"),
+    listDatasets: (page = 1) => request("/datasets" + query({ page, page_size: 50 })),
     createDataset: (body) => request("/datasets", { method: "POST", body }),
+    setArchived: (id, archived) =>
+      request("/datasets/" + segment(id), { method: "PATCH", body: { archived } }),
     getDataset: (id) => request("/datasets/" + segment(id)),
     uploadFiles: (id, files) => {
       const body = new FormData();

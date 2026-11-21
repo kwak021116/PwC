@@ -10,17 +10,12 @@
     const token = ++App.ui.epoch;
     App.stopPoll();
     App.state.error = null;
-    const routeOnly = navigation && App.ui.initialized;
+    const r = App.route(),
+      key = r.project ? `${r.project}~${r.run || ""}` : r.name;
+    const routeOnly = navigation && App.ui.initialized && key === App.ui.loadedKey;
     let loadingTimer;
     if (routeOnly) {
-      document
-        .querySelectorAll("[data-nav]")
-        .forEach((a) =>
-          a.classList.toggle(
-            "active",
-            a.dataset.nav === (App.route().name === "case" ? "cases" : App.route().name),
-          ),
-        );
+      App.markNav();
       if (!background) {
         App.query("#main").setAttribute("aria-busy", "true");
         loadingTimer = setTimeout(() => {
@@ -36,58 +31,34 @@
     }
     try {
       if (!routeOnly) {
-        const linked = new URLSearchParams(location.search).get("run");
-        if (linked) {
-          // ?run=<실행 id> 링크: 그 실행을 연다 (다른 브라우저에서 시작한 실행을 함께 보기)
-          history.replaceState(null, "", location.pathname + location.hash);
-          const run = await App.api.getRun(linked);
+        if (r.project) {
+          // 프로젝트 안: 자료 묶음, 회차 목록, 보는 회차 (주소에 없으면 최신)
+          const [dataset, runs] = await Promise.all([
+            App.api.getDataset(r.project),
+            App.api.listRuns(r.project),
+          ]);
           if (token !== App.ui.epoch) return;
-          Object.assign(App.state, { datasetId: run.dataset_id, runId: run.run_id });
-          App.ui.uploadRunId = run.run_id;
-          App.ui.wasReset = false;
-          App.remember();
-        }
-        if (!App.state.datasetId && !App.ui.wasReset) {
-          // 기억된 자료가 없으면 서버의 가장 최근 실행을 연다 (다른 브라우저에서 올린 실행). "초기화" 뒤에는 하지 않음
-          const latest = (await App.api.listRuns(null)).items?.[0];
-          if (token !== App.ui.epoch) return;
-          if (latest) App.state.datasetId = latest.dataset_id;
-        }
-        const dataset = App.state.datasetId ? await App.api.getDataset(App.state.datasetId) : null;
-        if (token !== App.ui.epoch) return;
-        App.state.dataset = dataset;
-        if (App.state.datasetId) {
-          const runs = await App.api.listRuns(App.state.datasetId);
-          if (token !== App.ui.epoch) return;
-          App.state.runs = runs.items;
-          if (App.route().name === "upload" && App.ui.uploadRunId)
-            App.state.runId = App.ui.uploadRunId;
-          if (!App.state.runId || !App.state.runs.some((r) => r.run_id === App.state.runId))
-            App.state.runId = App.state.runs[0]?.run_id || null;
+          if (App.state.datasetId !== r.project) {
+            Object.assign(App.state, { filter: "", search: "", casePage: 1, requestPage: 1 });
+            Object.assign(App.state, { ledgerPage: 1 });
+          }
+          Object.assign(App.state, { dataset, datasetId: r.project, runs: runs.items });
+          App.state.runId = r.run || runs.items[0]?.run_id || null;
           App.state.run = App.state.runId ? await App.api.getRun(App.state.runId) : null;
         } else {
-          App.state.runs = [];
-          App.state.runId = null;
-          App.state.run = null;
+          Object.assign(App.state, { dataset: null, datasetId: null, runs: [] });
+          Object.assign(App.state, { runId: null, run: null });
+          if (r.name === "projects") {
+            const projects = await App.api.listDatasets();
+            if (token !== App.ui.epoch) return;
+            App.state.projects = projects.items;
+          }
+          if (r.name === "new" && !App.state.settings) {
+            App.state.settings = await App.api.getSettings();
+          }
         }
         if (token !== App.ui.epoch) return;
-        const completed =
-          App.state.run?.status === "Completed"
-            ? App.state.run
-            : App.state.runs.find((r) => r.status === "Completed");
-        App.ui.dashboardRun = completed ? await App.api.getRun(completed.run_id) : null;
-        if (token !== App.ui.epoch) return;
-      }
-      if (
-        routeOnly &&
-        App.route().name === "upload" &&
-        App.ui.uploadRunId &&
-        App.state.runId !== App.ui.uploadRunId
-      ) {
-        const run = await App.api.getRun(App.ui.uploadRunId);
-        if (token !== App.ui.epoch) return;
-        App.state.runId = App.ui.uploadRunId;
-        App.state.run = run;
+        App.ui.loadedKey = key;
       }
       await App.loadRouteData(token, routeOnly);
       if (token !== App.ui.epoch) return;
@@ -111,6 +82,7 @@
 
   App.loadRouteData = async function loadRouteData(token, routeOnly = false) {
     const r = App.route();
+    if (!r.project) return;
     if (!routeOnly || r.name === "requests") {
       const req = App.state.datasetId
         ? await App.api.listRequests(App.state.datasetId, App.state.requestPage)
@@ -144,18 +116,12 @@
       App.state.requests = req.items;
       App.state.requestTotal = req.total;
     }
-    if (
-      (r.name === "dashboard" && App.ui.dashboardRun) ||
-      (r.name === "cases" && App.state.run?.status === "Completed")
-    ) {
-      const cs = await App.api.listCases(
-        r.name === "dashboard" ? App.ui.dashboardRun.run_id : App.state.runId,
-        {
-          status: App.state.filter,
-          q: App.state.search,
-          page: App.state.casePage,
-        },
-      );
+    if (["overview", "cases"].includes(r.name) && App.state.run?.status === "Completed") {
+      const cs = await App.api.listCases(App.state.runId, {
+        status: App.state.filter,
+        q: App.state.search,
+        page: App.state.casePage,
+      });
       if (token !== App.ui.epoch) return;
       App.state.cases = cs.items;
       App.state.caseTotal = cs.total;
@@ -223,9 +189,17 @@
     }
   };
 
+  // 프로젝트 목록에 진행 중인 회차가 있으면 목록도 갱신한다
+  App.runningProject = function runningProject() {
+    return (
+      App.route().name === "projects" &&
+      App.state.projects.some((p) => ["Queued", "Running"].includes(p.latest_run?.status))
+    );
+  };
+
   App.schedulePoll = function schedulePoll() {
     App.stopPoll();
-    if (App.activeRun() || App.state.jobs.length)
+    if (App.activeRun() || App.state.jobs.length || App.runningProject())
       App.ui.pollTimer = setTimeout(App.poll, App.config.pollIntervalMs);
   };
 
@@ -236,6 +210,11 @@
     }
     const token = App.ui.epoch;
     try {
+      if (App.runningProject()) {
+        const projects = await App.api.listDatasets();
+        if (token !== App.ui.epoch) return;
+        App.state.projects = projects.items;
+      }
       if (App.activeRun()) {
         const r = await App.api.getRun(App.state.runId);
         if (token !== App.ui.epoch) return;

@@ -27,9 +27,9 @@ from langgraph.types import Command
 from ..graph.pipeline import build_graph, serializer
 from . import adapter, store
 
-STEPS = [("normalize", "0 원장 정규화", "Code"), ("match", "1 계약·증빙 매칭", "AI"),
-         ("review", "2 계약·증빙 검토", "AI"), ("handoff", "검토 결과 인계", "Code"),
-         ("opinion", "의견 생성 (3·4번)", "AI"), ("hitl", "회계사 검토 대기", "Workflow"),
+STEPS = [("normalize", "원장 정규화", "Code"), ("match", "계약·증빙 매칭", "AI"),
+         ("review", "계약·증빙 검토", "AI"), ("handoff", "검토 결과 인계", "Code"),
+         ("opinion", "검토 의견 생성", "AI"), ("hitl", "회계사 검토 대기", "Workflow"),
          ("save", "결과 저장", "Workflow")]
 
 

@@ -8,7 +8,7 @@
       (App.state.run?.status === "Completed" ? [] : App.state.dataset?.files || [])
     );
   };
-  App.registrationPanel = function registrationPanel() {
+  App.registrationPanel = function registrationPanel({ newProject = false } = {}) {
     const count = App.pendingUploadFiles().length;
     return /* HTML */ `<section class="panel registration-panel">
       <div
@@ -18,28 +18,49 @@
         role="button"
         aria-label="결산자료 파일 선택"
       >
-        <span class="upload-symbol">↑</span><strong>파일을 여기에 놓거나 선택하세요</strong>
-        <p>PDF · Excel(.xlsx) / 여러 파일 또는 폴더 등록</p>
-        <div class="actions">
-          <button class="primary" data-action="pick-initial">파일 선택</button
-          ><button data-action="folder">자료 폴더 선택</button>
+        <div class="upload-empty">
+          <span class="upload-symbol">↑</span><strong>파일을 여기에 놓거나 선택하세요</strong>
+          <p>PDF · Excel(.xlsx) / 여러 파일 또는 폴더 등록</p>
+          <div class="actions">
+            <button class="primary" data-action="pick-initial">파일 선택</button
+            ><button data-action="folder">자료 폴더 선택</button>
+          </div>
         </div>
-      </div>
-      <div class="input-status">
-        <span
-          >${count
-            ? `등록 자료 ${count}개 · 등록 후 검토를 자동 시작합니다.`
-            : "아직 등록된 자료가 없습니다."}</span
-        >${count
-          ? /* HTML */ `<button
-              class="primary"
-              data-action="manifest"
-              ${App.state.busy || App.activeRun() ? "disabled" : ""}
-            >
-              ${App.activeRun() ? "검토 진행 중" : "검토 시작"}
-            </button>`
+        ${newProject
+          ? /* HTML */ `<div class="staged-box">
+              <div class="panel-heading">
+                <h2>
+                  선택한 자료
+                  <span class="muted" id="staged-total" style="font-size:13px"></span>
+                </h2>
+                <div class="staged-actions">
+                  <button class="link-button" data-action="pick-initial">파일 추가</button
+                  ><button class="link-button" data-action="folder">폴더 추가</button>
+                </div>
+              </div>
+              <div id="staged-files" class="file-list staged-scroll"></div>
+            </div>`
           : ""}
       </div>
+      ${newProject
+        ? /* HTML */ `<div class="actions" style="margin-top:18px; justify-content:flex-end">
+            <button class="primary" data-action="register-files">등록하고 검토 시작</button>
+          </div>`
+        : /* HTML */ `<div class="input-status">
+            <span
+              >${count
+                ? `등록 자료 ${count}개 · 등록 후 검토를 자동 시작합니다.`
+                : "아직 등록된 자료가 없습니다."}</span
+            >${count
+              ? /* HTML */ `<button
+                  class="primary"
+                  data-action="manifest"
+                  ${App.state.busy || App.activeRun() ? "disabled" : ""}
+                >
+                  ${App.activeRun() ? "검토 진행 중" : "검토 시작"}
+                </button>`
+              : ""}
+          </div>`}
     </section>`;
   };
 
@@ -48,7 +69,7 @@
     return /* HTML */ `<section class="panel">
       <div class="panel-heading">
         <h2>등록 자료 ${files.length}개</h2>
-        <a href="#documents" class="original-link">자료 확인 →</a>
+        <a href="${App.link("documents")}" class="original-link">자료 확인 →</a>
       </div>
       <div class="registered-files">
         ${files
@@ -70,6 +91,12 @@
 
   App.initialUpload = function initialUpload(files) {
     if (App.state.busy) return;
+    if (App.route().name === "new") {
+      // 새 프로젝트 화면은 고른 자료를 화면 안 목록에 모은다
+      App.state.files.push(...files);
+      App.renderStaged();
+      return;
+    }
     App.state.files = [...files];
     if (!App.state.files.length) return;
     App.modal(
@@ -99,8 +126,10 @@
               <span
                 ><strong>${App.esc(f.name)}</strong
                 ><small
-                  >${App.esc(f.webkitRelativePath || f.name)} · ${App.money(f.size)}
-                  B${!/\.(pdf|xlsx)$/i.test(f.name) ? " · 지원하지 않는 형식" : ""}</small
+                  >${App.esc(f.webkitRelativePath || f.name)} ·
+                  ${App.fileSize(f.size)}${!/\.(pdf|xlsx)$/i.test(f.name)
+                    ? " · 지원하지 않는 형식"
+                    : ""}</small
                 ></span
               ><button
                 data-action="remove-staged"
@@ -112,6 +141,9 @@
             </div>`,
         )
         .join("") || "<p>선택한 파일이 없습니다.</p>";
+    App.query("#initial-upload-zone")?.classList.toggle("has-staged", App.state.files.length > 0);
+    const total = App.query("#staged-total");
+    if (total) total.textContent = `총 ${App.state.files.length}개`;
     const button = App.query('[data-action="register-files"]');
     if (button) button.disabled = !App.state.files.length || App.state.busy;
   };
@@ -122,14 +154,23 @@
       button = App.query('[data-action="register-files"]');
     if (button) button.textContent = "등록 중…";
     App.state.uploadReport = null;
+    const creating = App.route().name === "new";
+    if (creating) {
+      const form = App.newProjectForm();
+      if (!form.client_name || App.closingDateWarning(form.closing_date)) {
+        App.query("#closing-warning").textContent = form.client_name
+          ? App.closingDateWarning(form.closing_date)
+          : "고객사명을 입력하세요.";
+        if (button) button.textContent = "등록하고 검토 시작";
+        return;
+      }
+    }
     const success = await App.mutation(async () => {
-      if (!App.state.datasetId || App.state.run?.status === "Completed") {
-        const d = await App.api.createDataset({
-          client_name: App.config.clientName,
-          closing_date: App.config.closingDate,
-        });
-        App.state.datasetId = d.dataset_id;
-        App.remember();
+      if (creating) {
+        // 자료 등록이 실패해 다시 누르면 앞에서 만든 프로젝트를 그대로 쓴다
+        if (!App.ui.newProjectId)
+          App.ui.newProjectId = (await App.api.createDataset(App.newProjectForm())).dataset_id;
+        App.state.datasetId = App.ui.newProjectId;
       }
       App.state.uploadReport = await App.api.uploadFiles(App.state.datasetId, files);
       if (App.state.uploadReport.accepted.length) {
@@ -138,12 +179,15 @@
       }
     });
     if (!success || !App.state.uploadReport) {
-      if (button) button.textContent = "자료 등록";
+      if (button) button.textContent = creating ? "등록하고 검토 시작" : "자료 등록";
       return;
     }
     const report = App.state.uploadReport;
     App.state.uploadReport = null;
     if (report.accepted.length) {
+      App.ui.newProject = null;
+      App.ui.newProjectId = null;
+      location.hash = App.link("overview", null, null);
       if (!report.excluded.length && !report.errors.length) {
         App.toast(`자료 ${report.accepted.length}개 접수 · 검토를 시작했습니다.`);
         return;
@@ -166,7 +210,7 @@
         </div>
         <p class="source">
           ${report.accepted.length
-            ? "자료 접수 후 검토를 시작했습니다. 업로드 화면에서 진행 상태를 확인하세요."
+            ? "자료 접수 후 검토를 시작했습니다. 진행·요약에서 진행 상태를 확인하세요."
             : "접수된 파일이 없습니다. PDF 또는 XLSX 자료를 다시 선택하세요."}
         </p>`,
       '<button class="primary" data-action="finish-upload">확인</button>',
@@ -180,27 +224,10 @@
     );
     App.state.run = await App.api.startRun(manifest.manifest_id, App.api.newKey());
     App.state.runId = App.state.run.run_id;
-    App.ui.uploadRunId = App.state.runId;
     App.state.casePage = 1;
     App.state.filter = "";
     App.state.search = "";
     App.remember();
-  };
-
-  App.uploadPage = function uploadPage() {
-    const completed =
-        App.state.run?.status === "Completed" && App.state.run.run_id === App.ui.uploadRunId,
-      showProgress =
-        App.state.run && ["Queued", "Running", "Failed"].includes(App.state.run.status);
-    return (
-      App.heading("결산검토 업로드", "결산자료 등록과 검토 실행의 진행 상태를 확인합니다.") +
-      (completed
-        ? App.progress()
-        : showProgress
-          ? App.progress()
-          : App.registrationPanel() +
-            (App.pendingUploadFiles().length ? App.registeredFiles() : ""))
-    );
   };
 
   App.workflowStatus = function workflowStatus(status) {
@@ -209,9 +236,17 @@
     >`;
   };
 
+  // 화면에 보여 줄 단계와 이름. 인계·회계사 검토 대기·결과 저장은 내부 단계라 숨긴다.
+  App.stepLabels = {
+    normalize: "원장 정규화",
+    match: "계약·증빙 매칭",
+    review: "계약·증빙 검토",
+    opinion: "검토 의견 생성",
+  };
+
   App.progress = function progress() {
     const r = App.state.run,
-      steps = r.steps || [],
+      steps = (r.steps || []).filter((x) => x.key in App.stepLabels),
       completed = steps.filter((x) => ["Completed", "Skipped"].includes(x.status)).length;
     return /* HTML */ `<section class="panel workflow-panel">
       <div class="panel-heading">
@@ -240,7 +275,8 @@
         .map(
           (step, i) =>
             /* HTML */ `<div class="step">
-              <span>${String(i + 1).padStart(2, "0")}</span><strong>${App.esc(step.label)}</strong
+              <span>${String(i + 1).padStart(2, "0")}</span
+              ><strong>${App.esc(App.stepLabels[step.key])}</strong
               ><small>${App.esc(step.message === "목업 시나리오" ? "" : step.message)}</small
               >${App.workflowStatus(step.status)}
             </div>`,
@@ -249,15 +285,9 @@
       <div class="actions" style="margin-top:18px">
         ${r.retryable
           ? '<button class="primary" data-action="retry-run">실패 단계부터 재시도</button>'
-          : ""}${App.route().name === "upload"
-          ? /* HTML */ `<button
-              class="primary workflow-results-button"
-              data-action="view-completed-cases"
-              ${r.status !== "Completed" ? "disabled" : ""}
-            >
-              결산검토 목록으로 이동하기
-            </button>`
-          : '<a href="#activity" class="original-link">실행 이력 →</a>'}
+          : ""}${App.route().name === "activity"
+          ? ""
+          : `<a href="${App.link("activity")}" class="original-link">실행 이력 →</a>`}
       </div>
     </section>`;
   };
@@ -268,5 +298,12 @@
     App.query("#form-error").textContent = App.state.files.length
       ? ""
       : "PDF 또는 Excel 파일만 등록하세요.";
+  };
+
+  App.newProjectForm = function newProjectForm() {
+    return {
+      client_name: (App.query("#project-client")?.value || "").trim(),
+      closing_date: App.query("#project-closing")?.value || "",
+    };
   };
 })();
