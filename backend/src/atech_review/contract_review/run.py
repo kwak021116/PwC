@@ -40,6 +40,7 @@ class ContractReviewReport(BaseModel):
     documents_read: int
     failed_documents: list[str] = Field(default_factory=list)
     units: int
+    empty_contracts: int = 0  # 거래 0건이라 검토하지 않은 계약 묶음 (사람 검토)
     judged_units: int
     needs_human: int
     dropped_by_source_check: int  # 원문 대조에서 버린 조건·사건·값 수
@@ -48,14 +49,17 @@ class ContractReviewReport(BaseModel):
 
 
 def build_units(txns: list[Transaction], matching: MatchingResult) -> list[ReviewUnit]:
-    """계약 묶음은 그대로, 계약서 없이 증빙만 있는 거래는 거래처별로 묶는다."""
+    """계약 묶음은 그대로, 계약서 없이 증빙만 있는 거래는 거래처별로 묶는다.
+
+    거래 0건 계약 묶음은 판정할 거래가 없으므로 검토 단위로 만들지 않는다 (1번 결과에 남아 사람 검토로 간다).
+    """
     by_id = {t.txn_id: t for t in txns}
     units = [ReviewUnit(
         review_id=f"계약 {b.contract_no}", contract_no=b.contract_no, counterparty_names=b.counterparty_names,
         txns=b.transactions, matches={m.txn_id: m for m in b.matches},
         contract_files=sorted({d.file_name for d in b.contract_documents}),
         evidence_files=sorted({d.file_name for d in b.evidence_documents}),
-    ) for b in matching.bundles]
+    ) for b in matching.bundles if b.transactions]
     groups: dict[str, list] = defaultdict(list)
     for m in matching.unbundled:
         groups[by_id[m.txn_id].counterparty_name].append(m)
@@ -149,7 +153,8 @@ def run_contract_review(
     report = ContractReviewReport(
         documents_read=len(readings),
         failed_documents=sorted(n for n, r in readings.items() if r.agent_error),
-        units=len(units), judged_units=sum(1 for p in plans if p[3] or p[4]),
+        units=len(units), empty_contracts=sum(not b.transactions for b in matching.bundles),
+        judged_units=sum(1 for p in plans if p[3] or p[4]),
         needs_human=sum(1 for r in reviews if r.needs_human),
         dropped_by_source_check=sum(len(r.warnings) for r in readings.values()), llm_usd=round(usd, 6),
         seconds={"read": round(t1 - t0, 1), "code_checks": round(t2 - t1, 1), "judge": round(t3 - t2, 1)},
@@ -158,8 +163,8 @@ def run_contract_review(
 
 
 def main(argv: list[str] | None = None) -> int:
-    from ..matching.run import run_matching
     from ..intake import run_intake
+    from ..matching.run import run_matching
 
     sys.stdout.reconfigure(encoding="utf-8")
     p = argparse.ArgumentParser(description="2번 계약·증빙 검토 (1번 매칭부터 실행)")

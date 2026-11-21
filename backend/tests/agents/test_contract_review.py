@@ -357,9 +357,10 @@ def _empty_ask(instructions, prompt, schema, name):
 
 
 def test_review_runs_on_raw_inputs_without_llm():
+    from conftest import cached_intake
+
     from atech_review.contract_review.run import run_contract_review
     from atech_review.matching.run import run_matching
-    from conftest import cached_intake
 
     data_dir = PROJECT_ROOT / "data" / "raw"
     txns = cached_intake(data_dir)
@@ -368,6 +369,22 @@ def test_review_runs_on_raw_inputs_without_llm():
     reviewed = {t for r in result.reviews for t in r.txn_ids}
     requested = {t for d in result.data_requests for t in d.txn_ids}
     assert reviewed | requested == {t.txn_id for t in txns} and report.llm_usd == 0
+
+
+def test_contract_bundle_without_transactions_is_not_reviewed():
+    """거래 0건 계약 묶음은 판정할 거래가 없어 검토 단위가 되지 않는다 (사람 검토는 1번 결과로)."""
+    from atech_review.contract_review.run import build_units
+    from atech_review.matching_schema import ContractBundle, MatchingResult
+
+    t = txn("T1", 1, date(2026, 1, 1))
+    m = unit([t]).matches["T1"]
+    contract = DocumentRef(file_name="c.pdf", role="contract")
+    matching = MatchingResult(bundles=[
+        ContractBundle(contract_no="K-1", counterparty_names=[PARTY], contract_documents=[contract],
+                       transactions=[t], matches=[m]),
+        ContractBundle(contract_no="K-2", contract_documents=[DocumentRef(file_name="c2.pdf", role="contract")]),
+    ], total_transactions=1)
+    assert [u.review_id for u in build_units([t], matching)] == ["계약 K-1"]
 
 
 # ── 보완: 성격·분류 상태, 충족일 범위, 진행 기준, 기간 단위 증빙, 부가세 ─────────────

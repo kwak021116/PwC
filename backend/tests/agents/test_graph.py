@@ -77,6 +77,21 @@ def test_graph_has_the_architecture_nodes():
     assert {"normalize", "read", "match", "review", "handoff", "opinion", "hitl", "save"} <= nodes
 
 
+def test_every_state_type_is_registered_for_checkpoints():
+    """State에 새 타입을 넣고 등록을 잊으면 사람 검토 뒤 재개가 막힌다."""
+    from typing import get_args, get_type_hints
+
+    from atech_review.graph.pipeline import STATE_TYPES, State
+
+    def ours(tp):
+        yield from (x for a in get_args(tp) for x in ours(a))
+        if isinstance(tp, type) and tp.__module__.startswith("atech_review"):
+            yield tp
+
+    used = {t for hint in get_type_hints(State, include_extras=True).values() for t in ours(hint)}
+    assert used and used <= set(STATE_TYPES)
+
+
 def test_review_queue_collects_every_node():
     contract = DocumentRef(file_name="c.pdf", role="contract", document_no="K-9")
     empty = ContractBundle(contract_no="K-9", contract_documents=[contract])
@@ -95,6 +110,16 @@ def test_review_queue_collects_every_node():
     }
     ids = [q["id"] for q in review_queue(state)]
     assert ids == ["0번-1", "1번-미해결-1", "1번-문서-lost.pdf", "1번-자료요청", "1번-빈계약-K-9", "계약 K-3", "CR001"]
+
+
+def test_same_txn_in_two_contracts_goes_to_human_only_when_judgments_differ():
+    t = [txn("T1", 1)]
+    same = ContractReviewResult(reviews=[unit("계약 K-1", [finding("ok", ["T1"])], t),
+                                         unit("계약 K-2", [finding("ok", ["T1"])], t)])
+    assert same.conflicts == []
+    differ = ContractReviewResult(reviews=[unit("계약 K-1", [finding("ok", ["T1"])], t),
+                                           unit("계약 K-2", [finding("issue", ["T1"], calc="incentive")], t)])
+    assert [(c["txn_id"], set(c["statuses"])) for c in differ.conflicts] == [("T1", {"계약 K-1", "계약 K-2"})]
 
 
 # ── 의견 생성 서브에이전트 (3번 → RAG → 4번) ──────────────────────────

@@ -188,10 +188,17 @@ class ContractReviewResult(BaseModel):
         return {ASSERTION_LABELS[a]: {STATUS_LABELS[s]: counts.get((a, s), 0) for s in STATUS_LABELS}
                 for a in ASSERTION_LABELS}
 
-    @model_validator(mode="after")
-    def validate_unique(self) -> ContractReviewResult:
-        ids = [t for r in self.reviews for t in r.txn_ids]
-        dup = sorted(t for t, n in Counter(ids).items() if n > 1)
-        if dup:
-            raise ValueError(f"한 거래가 여러 검토 단위에 들어갔습니다: {dup[:5]}")
-        return self
+    @property
+    def conflicts(self) -> list[dict[str, object]]:
+        """여러 계약 묶음에 든 거래(1번이 허용)에서 같은 주장의 판정이 묶음마다 다른 것. 사람 검토로 간다."""
+        seen: dict[tuple[str, str], dict[str, set[str]]] = {}
+        for r in self.reviews:
+            for f in r.findings:
+                for t in f.txn_ids:
+                    seen.setdefault((t, f.assertion), {}).setdefault(r.review_id, set()).add(f.status)
+        out = []
+        for (t, a), by_review in seen.items():
+            if len(by_review) > 1 and len({frozenset(v) for v in by_review.values()}) > 1:
+                out.append({"txn_id": t, "assertion": ASSERTION_LABELS[a],
+                            "statuses": {r: sorted(STATUS_LABELS[x] for x in v) for r, v in by_review.items()}})
+        return out

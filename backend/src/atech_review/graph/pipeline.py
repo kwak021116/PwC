@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Annotated, Any, TypedDict
 
 from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Send, interrupt
 
@@ -79,9 +80,8 @@ def match_node(s: State) -> State:
 
 
 def review_node(s: State) -> State:
-    # 임시: 거래 0건 계약 묶음은 지금 2번이 받지 못한다 → 2번에 넘기지 않고 hitl에서 사람 검토로
-    matching = s["matching"].model_copy(update={"bundles": [b for b in s["matching"].bundles if b.transactions]})
-    result, report = run_contract_review(s["txns"], matching, Path(s["data_dir"]), s["closing"],
+    # 거래 0건 계약 묶음은 2번이 검토하지 않고, hitl에서 사람 검토로 간다 (review_queue)
+    result, report = run_contract_review(s["txns"], s["matching"], Path(s["data_dir"]), s["closing"],
                                          cache_dir=CACHE_DIR)
     report.llm_usd = round(report.llm_usd + s.get("prefetch_usd", 0.0), 6)
     return {"review": result, "review_report": report}
@@ -113,7 +113,8 @@ def to_opinion(s: State) -> list[Send] | str:
 
 # ── 사람 검토와 저장 ──────────────────────────────────────────────────
 def review_queue(s: State) -> list[dict]:
-    """사람 검토 목록: 0번 대사 불일치, 1번 미해결·안 이어진 문서·자료요청, 2번이 넘긴 것, 의견 생성 미통과."""
+    """사람 검토 목록: 0번 대사 불일치, 1번 미해결·안 이어진 문서·자료요청·빈 계약, 2번이 넘긴 것·묶음마다 다른 판정,
+    의견 생성 미통과."""
     q: list[dict] = [{"id": f"0번-{i}", "node": "0번", "reason": x} for i, x in enumerate(s["intake"].issues, 1)]
     m, mr = s["matching"], s["matching_report"]
     q += [{"id": f"1번-미해결-{i}", "node": "1번", "file": u["file_name"], "reason": u["reason"],
@@ -126,6 +127,9 @@ def review_queue(s: State) -> list[dict]:
     q += [{"id": f"1번-빈계약-{b.contract_no}", "node": "1번", "reason": "거래 0건 계약 (매칭 실패 또는 미계상 의심)",
            "files": [d.file_name for d in b.contract_documents]} for b in m.bundles if not b.transactions]
     q += [{"id": h["review_id"], "node": "2번", **h} for h in s.get("human", [])]
+    conflicts = s["review"].conflicts if s.get("review") else []
+    q += [{"id": f"2번-판정다름-{c['txn_id']}-{c['assertion']}", "node": "2번",
+           "reason": "여러 계약 묶음에 든 거래의 판정이 묶음마다 다름", **c} for c in conflicts]
     for r in s.get("agent_results", []):
         if r.get("processing_state") != "Completed":
             reason = r.get("error") or "; ".join(r.get("control_review", {}).get("rework_requests", [])[:3]) \
@@ -184,6 +188,14 @@ def save_node(s: State) -> State:
     return {}
 
 
+# 체크포인트에 저장되는 우리 타입. 등록하지 않으면 재개할 때 읽기가 막힌다 (LangGraph가 곧 기본으로 막음)
+STATE_TYPES = [IntakeResult, Transaction, MatchingResult, MatchingReport, ContractReviewResult, ContractReviewReport]
+
+
+def serializer() -> JsonPlusSerializer:
+    return JsonPlusSerializer(allowed_msgpack_modules=[(t.__module__, t.__name__) for t in STATE_TYPES])
+
+
 def build_graph(checkpointer: Any = None):
     g = StateGraph(State)
     for name, fn in [("normalize", normalize_node), ("read", read_node), ("match", match_node),
@@ -199,7 +211,7 @@ def build_graph(checkpointer: Any = None):
     g.add_edge("opinion", "hitl")
     g.add_edge("hitl", "save")
     g.add_edge("save", END)
-    return g.compile(checkpointer=checkpointer or InMemorySaver())
+    return g.compile(checkpointer=checkpointer or InMemorySaver(serde=serializer()))
 
 
 def initial_state(data_dir: Path, opinion: bool, out_root: Path | None = None) -> State:
