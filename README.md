@@ -4,8 +4,7 @@
 
 **원칙:** 해석은 에이전트가, 검증은 코드가. 구조는 [docs/architecture.md](docs/architecture.md), 작업 방식은 [docs/development.md](docs/development.md)에 있습니다.
 
-> **재구축 중:** 구버전 파이프라인(원장 스크리닝 → 증빙 검토 → 계산)과 웹 서버 연결부는 지웠습니다 (`main` 브랜치와 Git 이력에 남아 있음).
-> 화면(`frontend/`)은 남겨 두었고, 백엔드를 완성한 뒤 새 결과 형식으로 다시 연결합니다.
+> 구버전 파이프라인(원장 스크리닝 → 증빙 검토 → 계산)은 지웠습니다 (`main` 브랜치와 Git 이력에 남아 있음). 화면(`frontend/`)은 새 그래프에 다시 연결했습니다.
 
 ## 구성
 
@@ -13,18 +12,18 @@
 | --- | --- | --- | --- |
 | 0번 원장 정규화 | 완료 | `backend/src/atech_review/intake.py` | [0-원장정규화](docs/nodes/0-원장정규화.md) |
 | 1번 매칭 | 완료 | `backend/src/atech_review/matching/` | [1-매칭](docs/nodes/1-매칭.md) |
-| 2번 계약·증빙 검토 | 재작업 | `backend/src/atech_review/contract_review/` | [2-계약증빙검토](docs/nodes/2-계약증빙검토.md) |
+| 2번 계약·증빙 검토 | 완료 | `backend/src/atech_review/contract_review/` | [2-계약증빙검토](docs/nodes/2-계약증빙검토.md) |
 | 의견 생성 서브에이전트 (3번 → RAG → 4번 서브그래프) | 구현 (3·4번은 팀원의 CrewAI 재사용, RAG는 자리만) | `graph/opinion.py`, `backend/src/changhoon_review/` | [architecture](docs/architecture.md#의견-생성-서브에이전트-opinion-서브그래프) |
-| LangGraph 전체 그래프 | 완료 (2번 → 3번 인계는 임시) | `backend/src/atech_review/graph/` | [architecture](docs/architecture.md#langgraph-흐름) |
-| 화면 다시 연결 | 남음 | — | — |
+| LangGraph 전체 그래프 | 완료 | `backend/src/atech_review/graph/` | [architecture](docs/architecture.md#langgraph-흐름) |
+| 화면 다시 연결 | 완료 (실행 단위 화면 구조는 남음) | `backend/src/atech_review/web/`, `frontend/` | [web-연결](docs/web-연결.md) |
 
 | 폴더 | 내용 |
 | --- | --- |
 | `backend/config/` | 설정. LLM은 `llm.yaml` 한 곳에서만 관리 |
 | `backend/src/llm_runtime/` | 모든 LLM 호출이 거치는 곳 |
 | `backend/tests/` | 자동 테스트 (외부 LLM 호출 없음) |
-| `tools/evaluation/` | 1번 매칭 평가 (`evaluate_matching.py`) |
-| `frontend/` | 화면 (지금은 백엔드와 연결 안 됨) |
+| `tools/evaluation/` | 1번 매칭 평가 (`evaluate_matching.py`), 그래프 결과 채점 (`score_review.py`) |
+| `frontend/` | 화면 (`atech_review.web` 서버가 제공) |
 | `data/raw/` | 수업용 입력 자료 |
 
 ## 설치
@@ -45,6 +44,12 @@ uv run --no-sync python -m atech_review.graph --data-dir ..\data\raw --no-opinio
 uv run --no-sync python -m atech_review.matching.run --data-dir ..\data\raw          # 0번 → 1번
 uv run --no-sync python -m atech_review.contract_review.run --data-dir ..\data\raw   # 0번 → 1번 → 2번
 uv run --no-sync python -m pytest -q tests
+```
+
+화면은 프로젝트 루트에서 서버를 켜고 http://localhost:8000 으로 엽니다 ([web-연결](docs/web-연결.md)).
+
+```powershell
+uv run --no-sync uvicorn atech_review.web.app:app --port 8000
 ```
 
 결과는 `outputs/` 아래에 실행마다 폴더로 저장됩니다 (그래프는 `outputs/graph/<실행>/`). 정답 파일(`_강사용/`, `평가자전용/`)은 입력으로 쓰지 않습니다.

@@ -1,6 +1,6 @@
 # 웹 연결
 
-> 브랜치 `웹-연결`. 프론트(`frontend/`)를 새 LangGraph 그래프에 다시 연결했습니다.
+> 프론트(`frontend/`)를 새 LangGraph 그래프에 다시 연결했습니다 (`웹-연결` 브랜치, 중간 브랜치에 합쳐짐).
 
 ```powershell
 uv run --no-sync uvicorn atech_review.web.app:app --port 8000   # 프로젝트 루트에서. http://localhost:8000
