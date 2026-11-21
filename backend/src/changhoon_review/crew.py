@@ -7,15 +7,16 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 import yaml
-from crewai import Agent, Crew, LLM, Process, Task
+from crewai import Agent, Crew, Process, Task
 from dotenv import load_dotenv
 from pydantic import BaseModel
+
+from llm_runtime import crewai_max_iter, make_crewai_llm
 
 from .controls import calculation_checks, deterministic_control_checks, evidence_checks
 from .models import (
     AccountingReviewDraft,
     AgentReviewResponse,
-    BasisReference,
     ControlAgentFindings,
     ControlCheck,
     ControlReferenceRepair,
@@ -57,9 +58,8 @@ def _run_task(agent_key: str, task_key: str, output_model: type[T], inputs: dict
 
     config = _load_yaml("agents.yaml")[agent_key]
     task_config = _load_yaml("tasks.yaml")[task_key]
-    model = os.getenv("OPENAI_MODEL", "gpt-4.1-mini")
-    llm = LLM(model=model, temperature=0)
-    agent = Agent(config=config, llm=llm, allow_delegation=False, max_iter=12, verbose=verbose)
+    agent = Agent(config=config, llm=make_crewai_llm("subgraph"), allow_delegation=False,
+                  max_iter=crewai_max_iter("subgraph"), verbose=verbose)
     task = Task(config=task_config, agent=agent, output_pydantic=output_model)
     crew = Crew(agents=[agent], tasks=[task], process=Process.sequential, verbose=verbose)
     result = crew.kickoff(inputs=inputs)

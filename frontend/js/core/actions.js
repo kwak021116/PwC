@@ -378,6 +378,7 @@ ${App.esc(App.state.detail.action)}에 필요한 근거 확인</textarea
       App.ui.dashboardRun = null;
       App.state.runId = null;
       App.state.datasetId = App.config.datasetId;
+      App.ui.wasReset = true;
       App.state.jobs = [];
       App.state.job = null;
       App.state.version = null;

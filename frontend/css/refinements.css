@@ -175,18 +175,10 @@
 
 .brand-logo {
   display: block;
-  width: auto;
+  width: 188px; /* 가로로 긴 로고 (290×51), 사이드바 안쪽 너비 */
   max-width: 100%;
-  height: 52px;
+  height: auto;
   object-fit: contain;
-}
-
-@media (min-width: 721px) and (max-width: 1100px) {
-  .sidebar nav a {
-    padding-left: 8px;
-    padding-right: 8px;
-    gap: 8px;
-  }
 }
 
 @media (min-width: 721px) {

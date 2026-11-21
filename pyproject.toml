@@ -1,12 +1,13 @@
 [project]
 name = "atech-review"
 version = "0.1.0"
-description = "A테크 2026 결산검토 통합 앱 — To-Be 1~6 end-to-end workflow"
+description = "A테크 2026 결산검토 — 원장 정규화 · 계약 매칭 · 계약·증빙 검토 · 3·4번 의견·검수"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "crewai>=1.15.18",
     "fastapi>=0.115",
+    "langgraph>=1.2",
     "openpyxl>=3.1.5",
     "pandas>=2.2",
     "pydantic>=2.11",
@@ -14,16 +15,14 @@ dependencies = [
     "pypdf>=5.0",
     "pyyaml>=6.0",
     "uvicorn[standard]>=0.30",
+    "langgraph-checkpoint-sqlite>=2",
 ]
 
 [project.scripts]
-atech-review = "atech_review.main:main"
-atech-evidence-review = "atech_review.stage3:main"
-atech-calculation = "atech_review.stage4:main"
-atech-prepare-handoffs = "atech_review.integration_handoff:main"
-atech-full-review = "atech_review.integrated_run:main"
+atech-matching = "atech_review.matching.run:main"
+atech-contract-review = "atech_review.contract_review.run:main"
+atech-graph = "atech_review.graph.__main__:main"
 changhoon-review = "changhoon_review.cli:main"
-changhoon-api = "changhoon_review.server:main"
 
 [dependency-groups]
 dev = [
@@ -36,7 +35,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["backend/src/atech_review", "backend/src/changhoon_review"]
+packages = ["backend/src/atech_review", "backend/src/changhoon_review", "backend/src/llm_runtime"]
 
 [tool.ruff]
 src = ["backend/src", "."]

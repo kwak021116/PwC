@@ -36,6 +36,23 @@
     }
     try {
       if (!routeOnly) {
+        const linked = new URLSearchParams(location.search).get("run");
+        if (linked) {
+          // ?run=<실행 id> 링크: 그 실행을 연다 (다른 브라우저에서 시작한 실행을 함께 보기)
+          history.replaceState(null, "", location.pathname + location.hash);
+          const run = await App.api.getRun(linked);
+          if (token !== App.ui.epoch) return;
+          Object.assign(App.state, { datasetId: run.dataset_id, runId: run.run_id });
+          App.ui.uploadRunId = run.run_id;
+          App.ui.wasReset = false;
+          App.remember();
+        }
+        if (!App.state.datasetId && !App.ui.wasReset) {
+          // 기억된 자료가 없으면 서버의 가장 최근 실행을 연다 (다른 브라우저에서 올린 실행). "초기화" 뒤에는 하지 않음
+          const latest = (await App.api.listRuns(null)).items?.[0];
+          if (token !== App.ui.epoch) return;
+          if (latest) App.state.datasetId = latest.dataset_id;
+        }
         const dataset = App.state.datasetId ? await App.api.getDataset(App.state.datasetId) : null;
         if (token !== App.ui.epoch) return;
         App.state.dataset = dataset;
