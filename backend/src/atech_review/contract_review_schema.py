@@ -23,8 +23,9 @@ ASSERTION_LABELS: dict[str, str] = {
     "classification": "성격·분류",
     "valuation": "평가",
 }
-FindingStatus = Literal["ok", "issue", "insufficient"]
-STATUS_LABELS: dict[str, str] = {"ok": "적정", "issue": "오류 의심", "insufficient": "자료 부족"}
+FindingStatus = Literal["ok", "issue", "insufficient", "judgment"]
+STATUS_LABELS: dict[str, str] = {"ok": "적정", "issue": "오류 의심", "insufficient": "자료 부족",
+                                 "judgment": "판단 필요"}
 
 # 인식(또는 비용 확정) 시점을 정하는 사건. 증빙의 이행 사건도 같은 이름을 쓴다.
 Trigger = Literal["order", "shipment", "delivery", "acceptance", "completion", "service_period", "progress", "other"]
@@ -127,6 +128,7 @@ class Finding(BaseModel):
     sources: dict[str, str] = Field(default_factory=dict)  # 값 이름 → 그 값을 가져온 조건 번호 또는 증빙 파일명
     price_term_ids: list[str] = Field(default_factory=list)  # 수행의무 배분: 의무별 가격이 적힌 조건
     missing_item: str | None = None  # 자료 부족일 때 무엇이 필요한가
+    judgment_point: str | None = None  # 판단 필요일 때 결론이 갈리는 지점 (사실은 있고 해석이 갈림)
 
     @model_validator(mode="after")
     def validate_status(self) -> Finding:
@@ -134,6 +136,8 @@ class Finding(BaseModel):
             raise ValueError("자료 부족에는 필요한 자료(missing_item)가 있어야 합니다.")
         if self.status != "insufficient" and self.missing_item:
             raise ValueError("missing_item은 자료 부족에만 둡니다.")
+        if (self.status == "judgment") != bool((self.judgment_point or "").strip()):
+            raise ValueError("judgment_point는 판단 필요에만, 판단 필요에는 반드시 둡니다.")
         if unknown := set(self.values) - set(VALUE_KEYS):
             raise ValueError(f"values에 정해지지 않은 이름이 있습니다: {sorted(unknown)}")
         if (self.status == "issue") != (self.calc is not None):
@@ -174,8 +178,9 @@ class DataRequest(BaseModel):
 
 
 # ── 계산 (오류 의심의 수정 금액, 코드) ─────────────────────────────────
-CalcStatus = Literal["done", "pending"]
-CALC_STATUS_LABELS: dict[str, str] = {"done": "계산됨", "pending": "계산 보류(자료요청)"}
+CalcStatus = Literal["done", "pending", "review"]
+CALC_STATUS_LABELS: dict[str, str] = {"done": "계산됨", "pending": "계산 보류(자료요청)",
+                                      "review": "금액 미확정(회계사 확인)"}  # 금액식이 검증을 통과하지 못함
 # 4번(통제 검수)이 다시 계산할 수 있는 연산. changhoon_review.models.CalculationOperation과 같아야 한다
 Operation = Literal["sum_transactions", "multiply", "percentage_of", "threshold_percentage"]
 

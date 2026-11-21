@@ -3,7 +3,8 @@
 | 갈 곳 | 조건 |
 | --- | --- |
 | 저장만 (종결) | 모든 판정이 적정 |
-| 사람 검토 | 2번이 검토 단위를 넘김(needs_human), 자료 부족 판정·계산 보류 (자료요청) |
+| 사람 검토 (검토 필요) | 2번이 검토 단위를 넘김(needs_human), 판단 필요 판정 (사실은 있고 해석이 갈림), 코드 검증과 끝까지 엇갈린 오류 의심 |
+| 사람 검토 (판단 보류) | 자료 부족 판정·계산 보류 (자료요청) |
 | 3·4번 | 오류 의심 판정 (수정 금액 계산 완료) |
 
 3·4번 입력은 원장 하나·거래처 하나 단위(Case)라서, 검토 단위를 (원장, 거래처)로 나눈다.
@@ -42,6 +43,8 @@ from ..contract_review_schema import (
 from ..schema import Transaction
 
 PageText = Callable[[str, int], str | None]  # (파일명, 쪽) → 원문
+# 사람 검토 항목의 상태: 검토 필요(결론을 확인) / 판단 보류(자료가 있어야 결론을 낼 수 있음)
+REVIEW, HOLD = "review", "hold"
 
 
 @dataclass
@@ -107,6 +110,8 @@ def finding_row(f: Finding) -> dict:
            "txn_ids": f.txn_ids, "decided_by": f.decided_by, "values": f.values}
     if f.missing_item:
         row["missing_item"] = f.missing_item
+    if f.judgment_point:
+        row["judgment_point"] = f.judgment_point
     return row
 
 
@@ -191,7 +196,8 @@ def route(txns: list[Transaction], review: ContractReviewResult, closing: date, 
         flagged = [f for f in r.findings if f.status != "ok"]
         base = {"review_id": r.review_id, "txn_ids": r.txn_ids}
         if r.needs_human:  # 읽기 실패 등 검토 단위 전체를 믿을 수 없음
-            out.human.append({**base, "reason": r.needs_human, "findings": [finding_row(f) for f in flagged]})
+            out.human.append({**base, "state": REVIEW, "reason": r.needs_human,
+                              "findings": [finding_row(f) for f in flagged]})
             continue
         if not flagged:
             out.closed.append(base)
@@ -199,16 +205,27 @@ def route(txns: list[Transaction], review: ContractReviewResult, closing: date, 
         waiting = [f for f in flagged if f.status == "insufficient"]
         if waiting:
             items = dict.fromkeys(f.missing_item for f in waiting if f.missing_item)
-            out.human.append({**base, "reason": "자료요청: " + "; ".join(items),
+            out.human.append({**base, "state": HOLD, "reason": "자료요청: " + "; ".join(items),
                               "findings": [finding_row(f) for f in waiting]})
+        judged = [f for f in flagged if f.status == "judgment"]
+        if judged:  # 사실은 있고 해석이 갈림: 회계사가 정한다
+            out.human.append({**base, "state": REVIEW,
+                              "reason": "판단 필요: " + "; ".join(dict.fromkeys(f.judgment_point or "" for f in judged)),
+                              "findings": [finding_row(f) for f in judged]})
         issues = [f for f in flagged if f.status == "issue"]
         # 수정 금액을 계산하지 못한(값이 모자란) 오류 의심은 자료요청으로 사람에게
         held = [f for f in issues if (a := calcs.get(adjustment_key(r.review_id, f))) and a.status == "pending"]
         if held:
             items = dict.fromkeys(calcs[adjustment_key(r.review_id, f)].missing_item for f in held)
-            out.human.append({**base, "reason": "자료요청 (계산 보류): " + "; ".join(i for i in items if i),
+            out.human.append({**base, "state": HOLD, "reason": "자료요청 (계산 보류): " + "; ".join(i for i in items if i),
                               "findings": [finding_row(f) for f in held]})
-        issues = [f for f in issues if f not in held]
+        # LLM은 오류를 유지했는데 코드 검증(원장 확인·금액식·전제)을 끝까지 통과하지 못함: 통과시키지 않고 회계사가 확인
+        unsure = [f for f in issues if (a := calcs.get(adjustment_key(r.review_id, f))) and a.status == "review"]
+        if unsure:
+            notes = dict.fromkeys(calcs[adjustment_key(r.review_id, f)].formula[:160] for f in unsure)
+            out.human.append({**base, "state": REVIEW, "reason": "오류 의심, 코드 검증과 엇갈림 (회계사 확인): "
+                              + "; ".join(notes), "findings": [finding_row(f) for f in unsure]})
+        issues = [f for f in issues if f not in held and f not in unsure]
         if not issues:
             continue
         terms = {t.term_id: t for t in [*r.terms, *review.common_terms]}

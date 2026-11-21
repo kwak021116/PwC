@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import operator
 import os
+from collections import Counter
 from datetime import date, datetime
 from functools import cache
 from pathlib import Path
@@ -35,7 +36,7 @@ from ..intake import IntakeResult, run_intake
 from ..matching.run import MatchingReport, run_matching
 from ..matching_schema import MatchingResult
 from ..schema import Transaction
-from .handoff import route
+from .handoff import HOLD, route
 from .opinion import build_opinion_graph
 
 
@@ -125,11 +126,16 @@ def review_queue(s: State) -> list[dict]:
     q += [{"id": f"1번-문서-{d.file_name}", "node": "1번", "file": d.file_name,
            "reason": "어느 거래에도 안 이어진 문서"} for d in m.unlinked_documents]
     if m.data_requests:
-        q.append({"id": "1번-자료요청", "node": "1번", "reason": f"계약서·증빙이 없는 거래 {len(m.data_requests)}건",
+        q.append({"id": "1번-자료요청", "node": "1번", "state": HOLD,
+                  "reason": f"계약서·증빙이 없는 거래 {len(m.data_requests)}건",
                   "txn_ids": [r.txn_id for r in m.data_requests]})
     q += [{"id": f"1번-빈계약-{b.contract_no}", "node": "1번", "reason": "거래 0건 계약 (매칭 실패 또는 미계상 의심)",
            "files": [d.file_name for d in b.contract_documents]} for b in m.bundles if not b.transactions]
-    q += [{"id": h["review_id"], "node": "2번", **h} for h in s.get("human", [])]
+    seen: Counter[str] = Counter()
+    for h in s.get("human", []):  # 한 검토 단위가 자료요청·판단 필요로 함께 넘어오면 항목을 나눈다
+        seen[h["review_id"]] += 1
+        n = seen[h["review_id"]]
+        q.append({"id": h["review_id"] + (f" ({n})" if n > 1 else ""), "node": "2번", **h})
     conflicts = s["review"].conflicts if s.get("review") else []
     q += [{"id": f"2번-판정다름-{c['txn_id']}-{c['assertion']}", "node": "2번",
            "reason": "여러 계약 묶음에 든 거래의 판정이 묶음마다 다름", **c} for c in conflicts]

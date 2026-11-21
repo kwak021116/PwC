@@ -8,7 +8,14 @@ from datetime import date
 import pytest
 
 from atech_review.config import load_yaml
-from atech_review.contract_review.agent import Session, amount_of, check_answer, review_bundle, run_amount
+from atech_review.contract_review.agent import (
+    Session,
+    _adjustment,
+    amount_of,
+    check_answer,
+    review_bundle,
+    run_amount,
+)
 from atech_review.contract_review.checks import ReviewUnit
 from atech_review.contract_review_schema import BundleReview, ContractReviewResult
 from atech_review.graph.handoff import route
@@ -80,6 +87,7 @@ NO_HIT = query(amount_min=39_000, amount_max=39_000)
 def _finding(**kw):
     return {"txn_ids": ["T1", "T2"], "assertion": "completeness", "status": "issue", "summary": "s",
             "expected": "장려금 39,000원 계상", "recorded": "원장에 장려금 없음", "decisive_fact": None,
+            "judgment_point": None,
             "quotes": [{"file": "c.pdf", "page": 1, "text": "전체 금액의 3%를 장려금으로 지급한다"}],
             "amount": INCENTIVE, "ledger_check": NO_HIT, "missing_item": None} | kw
 
@@ -96,13 +104,25 @@ def test_answer_checks_quotes_amount_coverage_and_ledger():
                   _finding(amount=[]), _finding(txn_ids=["T9"]), reviewed=["T1"])
     out, errors, _ = check_answer(s, bad, last=False)
     assert not out and len(errors) == 4  # 빠진 거래, 인용 없음, 금액식 없음, 묶음 밖 거래
-    out, errors, dropped = check_answer(s, bad, last=True)  # 마지막: 금액식이 없는 오류 의심은 자료 부족으로
-    assert [(c.finding.status, c.finding.missing_item) for c in out] == [("insufficient", "수정 금액을 정할 자료")]
-    assert not errors and len(dropped) == 4  # 버린 판정 3 + 자료 부족으로 둔 이유 1
+    out, errors, dropped = check_answer(s, bad, last=True)  # 마지막: 금액식이 없는 오류 의심은 금액 미확정으로
+    assert [(c.finding.status, c.finding.values, bool(c.amount_error)) for c in out] == [("issue", {}, True)]
+    review = ContractReviewResult(reviews=[BundleReview(review_id="계약 K-1", counterparty_names=["거래처A"],
+                                                        txn_ids=["T1", "T2", "T3"], findings=[out[0].finding])],
+                                  adjustments=[_adjustment(unit(), out[0], 1)])
+    routed = route(TXNS, review, CLOSING, lambda f, p: None)  # 결론은 있으니 3·4번이 아니라 회계사가 금액 확인
+    assert not routed.packages and [h["state"] for h in routed.human] == ["review"]
+    assert review.adjustments[0].status == "review" and review.adjustments[0].amount is None
+    assert not errors and len(dropped) == 4  # 버린 판정 3 (빠진 거래·인용 없음·묶음 밖) + 회계사 확인으로 넘긴 이유 1
     below = _finding(amount=[step("sum_transactions", txn_ids=["T1"]), step("check_greater", a="#1", b="1000000"),
                              step("multiply", factors=["#1", "0.03"])])
-    out, _, dropped = check_answer(s, _answer(below), last=True)  # 전제가 깨진 판정은 자료 부족이 아니라 버림
-    assert not out and "전제" in dropped[0]
+    assert "전제" in check_answer(s, _answer(below), last=False)[1][0]  # 먼저 다시 묻는다
+    out, _, dropped = check_answer(s, _answer(below), last=True)  # 끝까지 유지하면 버리지 않고 회계사 확인
+    assert out[0].finding.status == "issue" and "전제" in out[0].amount_error and "전제" in dropped[0]
+    # 원장 확인 조건에 맞는 거래가 있어도 끝까지 유지하면 같은 규칙
+    claim = _finding(ledger_check=query(counterparty="거래처B", amount_min=39_000, amount_max=39_000))
+    held = session([*TXNS, txn("T7", 39_000, party="거래처B")])
+    out = check_answer(held, _answer(claim), last=True)[0]
+    assert out[0].amount_error.startswith("원장 확인 조건에 맞는 거래")
     # "원장에 없음" 주장은 원장 전체에서 확인: 같은 조건의 거래가 있으면 받지 않는다
     claim = _finding(ledger_check=query(counterparty="거래처B", amount_min=39_000, amount_max=39_000))
     assert not check_answer(s, _answer(claim), last=False)[1]
@@ -169,6 +189,42 @@ def test_insufficient_needs_the_fact_that_would_decide_it():
     sharp = vague | {"decisive_fact": "연간 실적이 1,000,000원을 넘으면 장려금 누락"}
     out, errors, _ = check_answer(s, _answer(sharp), last=False)
     assert not errors and "확인할 사실" in out[0].finding.summary
+
+
+def test_judgment_needs_the_point_where_conclusions_split():
+    s = session()
+    open_ = _finding(status="judgment", amount=[], ledger_check=None, expected=None, recorded=None)
+    errors = check_answer(s, _answer(open_), last=False)[1]
+    assert "judgment_point" in errors[0]
+    out, _, dropped = check_answer(s, _answer(open_), last=True)
+    assert not out and "judgment_point" in dropped[0]  # 갈리는 지점을 못 적으면 판단 필요가 아니다
+    split = open_ | {"judgment_point": "연간 실적 기준으로 보면 적정, 월 기준으로 보면 장려금 누락"}
+    out, errors, _ = check_answer(s, _answer(split), last=False)
+    f = out[0].finding
+    assert not errors and f.status == "judgment" and f.calc is None and "판단할 점" in f.summary
+
+
+def test_judgment_goes_to_review_and_insufficient_to_hold():
+    s = session()
+    judged = _finding(status="judgment", txn_ids=["T1"], amount=[], ledger_check=None, expected=None, recorded=None,
+                      judgment_point="해석 A면 적정, 해석 B면 오류")
+    waiting = _finding(status="insufficient", txn_ids=["T2"], amount=[], ledger_check=None, expected=None,
+                       recorded=None, missing_item="검수확인서", decisive_fact="검수일이 결산일 뒤면 기간귀속 오류")
+    findings = [c.finding for c in check_answer(s, _answer(judged, waiting), last=False)[0]]
+    review = ContractReviewResult(reviews=[BundleReview(review_id="계약 K-1", counterparty_names=["거래처A"],
+                                                        txn_ids=["T1", "T2", "T3"], findings=findings)])
+    out = route(TXNS, review, CLOSING, lambda f, p: None)
+    assert not out.packages and not out.closed
+    assert sorted((h["state"], h["reason"].split(":")[0]) for h in out.human) == [("hold", "자료요청"),
+                                                                                  ("review", "판단 필요")]
+    # 한 검토 단위가 두 항목으로 넘어가도 사람 검토 목록의 id는 겹치지 않는다
+    from types import SimpleNamespace
+    from atech_review.graph.pipeline import review_queue
+    state = {"intake": SimpleNamespace(issues=[]), "review": review, "human": out.human,
+             "matching": SimpleNamespace(unlinked_documents=[], data_requests=[], bundles=[]),
+             "matching_report": SimpleNamespace(unresolved=[])}
+    ids = [q["id"] for q in review_queue(state)]
+    assert len(ids) == 2 and len(set(ids)) == 2
 
 
 def test_two_findings_on_the_same_calculation_hand_off_once():

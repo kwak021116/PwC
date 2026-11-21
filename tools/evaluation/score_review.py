@@ -10,7 +10,7 @@
 | 시스템 결론 | 조건 |
 | --- | --- |
 | 오류 | 오류 의심 판정이 있음 (계산 결과가 있으면 계산을 마친 것만) |
-| 사람 검토 | 오류 의심이지만 검토 단위가 사람에게 넘어감·계산 확정 못 함 |
+| 사람 검토 | 판단 필요, 또는 오류 의심이지만 검토 단위가 사람에게 넘어감·계산 확정 못 함 |
 | 자료요청 | 자료 부족, 계산 보류 |
 | 적정 | 위가 없음 |
 
@@ -54,7 +54,7 @@ def _system(run: Path) -> tuple[dict[str, list[tuple[str, dict]]], list[dict]]:
             # 그래프 인계와 같은 규칙: 계산 보류는 자료요청, 사람에게 넘어간 단위·계산 확정 못 함은 사람 검토
             status = calc_status.get((r["review_id"], f["assertion"], f.get("calc"), tuple(f["txn_ids"])))
             kind = "자료요청" if f["status"] == "insufficient" or status == "pending" else \
-                "사람 검토" if r.get("needs_human") or status == "review" \
+                "사람 검토" if r.get("needs_human") or status == "review" or f["status"] == "judgment" \
                 else "오류"
             for i in f["txn_ids"]:
                 by_txn.setdefault(i, []).append((kind, f))
@@ -104,6 +104,10 @@ def score(run: Path) -> dict:
         "사례 맞음": f"{sum(r['맞음'] for r in rows)}/{len(rows)}",
         "분류별 맞음": {k: f"{by_class[(k, True)]}/{by_class[(k, True)] + by_class[(k, False)]}" for k in EXPECTED},
         "오류 탐지 (결론 또는 사람 검토)": f"{sum(r['탐지'] for r in errors)}/{len(errors)}",
+        # 아무도 다시 보지 않는 실패: 정답이 오류·증빙 부족인데 시스템이 적정으로 종결
+        "놓침 (적정으로 종결)": sum(r["시스템"] == "적정" and r["정답"] != "정상" for r in rows),
+        "판단 필요 판정 수": sum(f["status"] == "judgment" for r in review["reviews"] for f in r["findings"]),
+        "검증 엇갈림 → 회계사 확인": sum(a["status"] == "review" for a in adjs),
         "오류 금액 일치": f"{sum(bool(r['금액 일치']) for r in errors)}/{len(errors)}" if adjs else "계산 없음",
         "배경 거래 오탐 (오류·사람 검토)": len(false_pos), "배경 거래 자료요청": len(requests),
         "배경 거래 수": len(background), "오탐 거래": false_pos[:20],

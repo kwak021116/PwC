@@ -56,10 +56,11 @@ _FINDING = {
     "properties": {
         "txn_ids": {"type": "array", "items": {"type": "string"}},
         "assertion": {"type": "string", "enum": list(ASSERTION_LABELS)},
-        "status": {"type": "string", "enum": ["issue", "insufficient"]},
+        "status": {"type": "string", "enum": ["issue", "insufficient", "judgment"]},
         "summary": {"type": "string"},
         "expected": _NS, "recorded": _NS,  # 오류 의심: 기준상 처리 / 회사가 한 처리
         "decisive_fact": _NS,  # 자료 부족: 무엇이 확인되면 결론이 정해지는지
+        "judgment_point": _NS,  # 판단 필요: 어떤 해석이면 적정, 어떤 해석이면 오류인지
         "quotes": {"type": "array", "items": {
             "type": "object", "additionalProperties": False,
             "properties": {"file": {"type": "string"}, "page": _NI, "text": {"type": "string"}},
@@ -68,7 +69,8 @@ _FINDING = {
         "ledger_check": {"anyOf": [QUERY_SCHEMA, {"type": "null"}]},
         "missing_item": _NS,
     },
-    "required": ["txn_ids", "assertion", "status", "summary", "expected", "recorded", "decisive_fact", "quotes", "amount", "ledger_check", "missing_item"],
+    "required": ["txn_ids", "assertion", "status", "summary", "expected", "recorded", "decisive_fact", "judgment_point",
+                 "quotes", "amount", "ledger_check", "missing_item"],
 }
 ANSWER_SCHEMA: dict[str, Any] = {
     "type": "object", "additionalProperties": False,
@@ -122,7 +124,7 @@ class Session:
 
 # ── 금액식 실행 (코드) ────────────────────────────────────────────────
 class PremiseFailed(ValueError):
-    """비교 단계가 거짓: 그 판정이 말하는 오류가 성립하지 않는다 (자료 부족이 아니라 판정을 버린다)."""
+    """비교 단계가 거짓: 그 판정이 말하는 오류가 성립하지 않는다 (다시 묻고, 끝까지 유지하면 회계사 확인)."""
 
 def _num(raw: Any, earlier: list[Calc]) -> float:
     """숫자 또는 "#k" (k번째 단계 결과)."""
@@ -367,6 +369,8 @@ def _summary(item: dict[str, Any], status: str) -> str:
         return f"{text} (기준: {item['expected'].strip()} / 회사 처리: {item['recorded'].strip()})"
     if status == "insufficient" and (fact := (item.get("decisive_fact") or "").strip()):
         return f"{text} (확인할 사실: {fact})"
+    if status == "judgment" and (point := (item.get("judgment_point") or "").strip()):
+        return f"{text} (판단할 점: {point})"
     return text
 
 
@@ -374,14 +378,15 @@ def _summary(item: dict[str, Any], status: str) -> str:
 class Checked:
     finding: Finding
     calcs: list[Calc]  # 수정 금액식 (오류 의심만)
+    amount_error: str | None = None  # 끝까지 코드 검증을 통과하지 못한 이유 (회계사 확인, 금액 미확정)
 
 
 def check_answer(s: Session, raw: dict[str, Any], last: bool,
                  show_rows: int = 20) -> tuple[list[Checked], list[str], list[str]]:
     """답 전체를 코드로 확인한다. → (통과한 판정, 다시 물을 이유, 버린 판정 기록).
 
-    마지막 시도(last)에서는 다시 묻지 않는다: 인용이 없거나 묶음 밖·반증된 판정은 버리고,
-    금액식이 통과하지 못한 오류 의심은 자료 부족으로 둔다.
+    마지막 시도(last)에서는 다시 묻지 않는다: 인용이 없거나 묶음 밖인 판정은 버리고,
+    코드 검증(원장 확인·증빙 행·금액식·전제)을 끝까지 통과하지 못한 오류 의심은 회계사 확인(검토 필요)으로 둔다.
     """
     unit_ids = {t.txn_id for t in s.unit.txns}
     out: list[Checked] = []
@@ -400,6 +405,7 @@ def check_answer(s: Session, raw: dict[str, Any], last: bool,
             continue
         status, need = item["status"], (item.get("missing_item") or "").strip()
         calcs: list[Calc] = []
+        amount_error = None
         if status == "issue":
             problem = None
             expected, recorded = (item.get("expected") or "").strip(), (item.get("recorded") or "").strip()
@@ -414,30 +420,34 @@ def check_answer(s: Session, raw: dict[str, Any], last: bool,
             elif (query := item.get("ledger_check")) and (hits := search_ledger(query, s.ledger)):
                 shown = json.dumps(search_result(hits, show_rows), ensure_ascii=False)[:600]
                 problem = f"원장 확인 조건에 맞는 거래가 있음 → {shown}"
-            if problem:
+            if problem and not last:
                 errors.append(f"판정 {n}: {problem}")
                 continue
-            try:
-                calcs = run_amount(s, item.get("amount") or [])
-                amount = amount_of(calcs)
-                if not amount:
-                    raise ValueError("수정 금액식이 없거나 결과가 0")
-                if amount < 0:
-                    raise ValueError(f"수정 금액 {amount:,}이 음수 (고칠 크기를 양수로, 방향은 summary에)")
-                total = sum(s.seen[i].amount for i in ids)
-                # 원장에 없는 금액(완전성)이 아니면 수정 금액은 판정한 거래 금액 안이다
-                if item["assertion"] != "completeness" and abs(amount) > total:
-                    raise ValueError(f"수정 금액 {amount:,}이 판정한 거래 금액 합계 {total:,}보다 큼 (식을 확인할 것)")
-            except PremiseFailed as exc:  # 오류가 성립하지 않음 → 판정을 버린다 (마지막이면 기록만)
-                errors.append(f"판정 {n}: {exc}")
-                continue
-            except ValueError as exc:
-                if not last:
-                    errors.append(f"판정 {n}: {exc}")
-                    continue
-                status, need, calcs = "insufficient", "수정 금액을 정할 자료", []
-                errors.append(f"판정 {n}: 금액식이 통과하지 못해 자료 부족으로 둠 — {exc}")  # 마지막이면 기록으로
-        if status == "insufficient" and not (item.get("decisive_fact") or "").strip() and need != "수정 금액을 정할 자료":
+            if problem:
+                amount_error = problem
+            else:
+                try:
+                    calcs = run_amount(s, item.get("amount") or [])
+                    amount = amount_of(calcs)
+                    if not amount:
+                        raise ValueError("수정 금액식이 없거나 결과가 0")
+                    if amount < 0:
+                        raise ValueError(f"수정 금액 {amount:,}이 음수 (고칠 크기를 양수로, 방향은 summary에)")
+                    total = sum(s.seen[i].amount for i in ids)
+                    # 원장에 없는 금액(완전성)이 아니면 수정 금액은 판정한 거래 금액 안이다
+                    if item["assertion"] != "completeness" and abs(amount) > total:
+                        raise ValueError(f"수정 금액 {amount:,}이 판정한 거래 금액 합계 {total:,}보다 큼 (식을 확인할 것)")
+                except ValueError as exc:  # 전제 거짓(PremiseFailed) 포함
+                    if not last:
+                        errors.append(f"판정 {n}: {exc}")
+                        continue
+                    amount_error = f"금액식: {exc}"
+            if amount_error:
+                # 다시 물어도 LLM이 오류를 유지했는데 코드 검증을 통과하지 못함: 어느 쪽이 맞는지 모르므로
+                # 버리지 않고(통과시키지 않고) 회계사가 확인한다 (검토 필요). 근거 인용이 없는 판정은 위에서 버린다
+                calcs = []
+                errors.append(f"판정 {n}: 코드 검증과 엇갈려 회계사 확인으로 넘김 — {amount_error}")
+        if status == "insufficient" and not (item.get("decisive_fact") or "").strip():
             if not last:
                 errors.append(f"판정 {n}: 자료 부족에는 decisive_fact(무엇이 확인되면 결론이 정해지는지)가 필요함. "
                               "적을 수 없으면 적정이므로 findings에서 뺄 것")
@@ -449,12 +459,21 @@ def check_answer(s: Session, raw: dict[str, Any], last: bool,
                 errors.append(f"판정 {n}: 자료 부족에는 missing_item이 필요함")
                 continue
             need = "판단에 필요한 자료"
+        point = (item.get("judgment_point") or "").strip()
+        if status == "judgment" and not point:
+            if not last:
+                errors.append(f"판정 {n}: 판단 필요에는 judgment_point(어떤 해석이면 적정, 어떤 해석이면 오류인지)가 "
+                              "필요함. 적을 수 없으면 한쪽으로 결론을 낼 것")
+                continue
+            errors.append(f"판정 {n}: judgment_point가 없어 버림")
+            continue
         out.append(Checked(Finding(
             assertion=item["assertion"], status=status, txn_ids=ids, summary=_summary(item, status),
             decided_by="agent", evidence=quotes, documents=list(dict.fromkeys(q.file_name for q in quotes)),
             calc="tool" if status == "issue" else None, missing_item=need if status == "insufficient" else None,
-            values={"amount": amount_of(calcs)} if status == "issue" else {},
-        ), calcs))
+            judgment_point=point if status == "judgment" else None,
+            values={"amount": amount} if status == "issue" and (amount := amount_of(calcs)) else {},
+        ), calcs, amount_error))
     if last:
         return out, [], errors
     return out, errors, []
@@ -462,6 +481,10 @@ def check_answer(s: Session, raw: dict[str, Any], last: bool,
 
 def _adjustment(unit: ReviewUnit, c: Checked, n: int) -> Adjustment:
     f, calcs = c.finding, c.calcs
+    if c.amount_error:  # 코드 검증과 엇갈림: 회계사가 판정과 금액을 확인한다
+        return Adjustment(calc_id=f"{unit.review_id}:A{n}", review_id=unit.review_id, assertion=f.assertion,
+                          calc="tool", txn_ids=f.txn_ids, status="review", formula=f"검증 엇갈림: {c.amount_error}",
+                          effect=f.summary[:80])
     steps = [st for k in calcs for st in k.steps]
     if steps:
         steps[-1] = steps[-1].model_copy(update={"final": True})

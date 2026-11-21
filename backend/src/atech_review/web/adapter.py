@@ -14,6 +14,7 @@ import unicodedata
 from typing import Any
 
 from ..contract_review_schema import ASSERTION_LABELS, STATUS_LABELS
+from ..graph.handoff import HOLD
 
 ACTIONS = ["Approve", "Reject", "CreateRequest"]
 
@@ -76,10 +77,11 @@ def _primary(calcs: list[dict]) -> dict | None:
     return (final or done or calcs or [None])[-1]
 
 
-def _status(item_id: str, queued: bool, decision: str | None, reason: str) -> str:
+def _status(item: dict, queued: bool, decision: str | None) -> str:
+    """검토 완료 / 판단 보류(자료가 있어야 결론을 냄, 그래프가 state=hold로 표시) / 검토 필요."""
     if decision or not queued:
         return "Closed"
-    return "Pending" if any("자료요청" in x or "자료 부족" in x for x in (item_id, reason)) else "Review"
+    return "Pending" if item.get("state") == HOLD else "Review"
 
 
 def case_dto(item: dict, state: dict, run: dict, files: list[dict], decisions: dict[str, Any],
@@ -126,7 +128,7 @@ def case_dto(item: dict, state: dict, run: dict, files: list[dict], decisions: d
         first = {"customer_code": None, "customer_name": f"{parties[0]} 외 {len(parties) - 1}곳"}
     elif not rows and extra:
         first = {"customer_code": None, "customer_name": extra[0]}
-    status = _status(cid, queued, decision, reason)
+    status = _status(item, queued, decision)
     return {
         "run_id": run["run_id"], "case_id": cid, "case_version": 1,
         "customer_code": first.get("customer_code"), "customer_name": first.get("customer_name") or "-",
