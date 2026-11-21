@@ -12,7 +12,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
-Assertion = Literal["occurrence", "accuracy", "cutoff", "completeness", "classification", "valuation"]
+Assertion = Literal["occurrence", "accuracy", "cutoff", "completeness", "classification", "valuation", "disclosure"]
 ASSERTION_LABELS: dict[str, str] = {
     "occurrence": "발생",
     "accuracy": "정확성",
@@ -20,6 +20,7 @@ ASSERTION_LABELS: dict[str, str] = {
     "completeness": "완전성",
     "classification": "성격·분류",
     "valuation": "평가",
+    "disclosure": "표시·공시",
 }
 FindingStatus = Literal["ok", "issue", "insufficient", "judgment"]
 STATUS_LABELS: dict[str, str] = {"ok": "적정", "issue": "오류 의심", "insufficient": "자료 부족",

@@ -634,7 +634,9 @@ def check_answer(s: Session, raw: dict[str, Any], last: bool,
         if status == "issue":
             problem = None
             expected, recorded = (item.get("expected") or "").strip(), (item.get("recorded") or "").strip()
-            if not expected or not recorded:
+            if item["assertion"] == "disclosure":
+                problem = "표시·공시는 주석 자료가 없어 오류로 확정할 수 없음. insufficient로 낼 것"
+            elif not expected or not recorded:
                 problem = "오류 의심에는 expected(기준상 처리)와 recorded(회사가 한 처리)가 필요함"
             elif not (item.get("main_entry") or "").strip():
                 problem = ("오류 의심에는 main_entry(바로잡는 주 분개: 차변 계정 / 대변 계정)가 필요함. "

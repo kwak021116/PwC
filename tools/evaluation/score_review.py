@@ -38,7 +38,7 @@ def _answers(data_dir: Path) -> tuple[list[dict], dict[str, dict], dict[str, int
     amounts: dict[str, int] = {}
     with open(root / "조정분개.csv", encoding="utf-8-sig") as f:
         for r in csv.DictReader(f):  # 사례의 주 분개(가장 큰 금액)를 시스템 금액과 비교한다
-            amounts[r["case_id"]] = max(amounts.get(r["case_id"], 0), int(r["amount_krw"]))
+            amounts[r["case_id"]] = max(amounts.get(r["case_id"], 0), abs(int(r["amount_krw"])))  # 음수 전표(환급 등)는 크기로
     return cases, labels, amounts
 
 
@@ -94,7 +94,8 @@ def score(run: Path) -> dict:
             # 원인 추적용: 시스템이 이 거래들을 어느 검토 단위로 봤는가 (매칭에서 문서가 없으면 그 표시)
             "검토 단위": sorted({unit_of.get(i, "매칭 자료요청" if i in requested else "없음") for i in ids}),
         })
-    background = [i for i, r in labels.items() if not r["case_id"]]
+    # 사례 없는 거래 (세트에 따라 열 이름이 case_id 또는 여러 사례를 ;로 적는 case_ids)
+    background = [i for i, r in labels.items() if not (r.get("case_id") or r.get("case_ids"))]
     false_pos = sorted({i for i in background for k, _ in by_txn.get(i, []) if k in ("오류", "사람 검토")})
     requests = sorted({i for i in background for k, _ in by_txn.get(i, []) if k == "자료요청"})
     by_class = Counter((r["정답"], r["맞음"]) for r in rows)

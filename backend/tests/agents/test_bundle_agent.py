@@ -358,3 +358,13 @@ def test_find_row_prefers_the_row_with_the_transactions_date_and_id():
     assert find_row(t, pages)[0] == 2
     assert find_row(t, {1: "공급가액 700,000원"}) is None
 
+
+
+def test_disclosure_is_never_confirmed_as_an_error():
+    s = session()
+    errors = check_answer(s, _answer(_finding(assertion="disclosure")), last=False)[1]
+    assert "insufficient" in errors[0]  # 주석 자료가 없으므로 오류로 확정하지 않는다
+    gap = _finding(assertion="disclosure", status="insufficient", expected=None, recorded=None, main_entry=None,
+                   calc=None, decisive_fact="보증 정본이 서명됐는지", missing_item="서명된 보증약정")
+    out, errors, _ = check_answer(s, _answer(gap), last=False)
+    assert not errors and out[0].finding.status == "insufficient"
