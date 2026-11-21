@@ -181,6 +181,8 @@ def test_issue_must_show_expected_vs_recorded_ledger_check_and_positive_amount()
     assert "expected" in errors[0]
     errors = check_answer(s, _answer(_finding(assertion="valuation", ledger_check=None)), last=False)[1]
     assert "ledger_check" in errors[0]  # 원장에 없다는 판정은 원장 확인이 필수
+    errors = check_answer(s, _answer(_finding(main_entry="")), last=False)[1]
+    assert "findings에서 뺄 것" in errors[0]  # 바로잡을 분개가 없으면 오류가 아니라고 알려 준다
     out, errors, _ = check_answer(s, _answer(_finding()), last=False)
     assert not errors and "기준: 장려금 39,000원 계상" in out[0].finding.summary
 

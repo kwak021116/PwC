@@ -470,7 +470,8 @@ def check_answer(s: Session, raw: dict[str, Any], last: bool,
             if not expected or not recorded:
                 problem = "오류 의심에는 expected(기준상 처리)와 recorded(회사가 한 처리)가 필요함"
             elif not (item.get("main_entry") or "").strip():
-                problem = "오류 의심에는 main_entry(바로잡는 주 분개: 차변 계정 / 대변 계정)가 필요함"
+                problem = ("오류 의심에는 main_entry(바로잡는 주 분개: 차변 계정 / 대변 계정)가 필요함. "
+                           "바로잡을 분개가 없으면 오류가 아니므로 findings에서 뺄 것")
             elif item["assertion"] in UNRECORDED and not item.get("ledger_check"):
                 problem = "원장에 없다는 판정(완전성·평가)에는 ledger_check(이미 있다면 맞을 원장 조건)가 필요함"
             elif item["assertion"] == "occurrence" and s.row_check and (rows := _own_rows(s, ids)):
