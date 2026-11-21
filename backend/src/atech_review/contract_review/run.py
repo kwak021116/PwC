@@ -58,6 +58,7 @@ class ContractReviewReport(BaseModel):
     dropped_by_source_check: int  # 원문 대조에서 버린 조건·사건·값 수
     llm_usd: float = 0.0
     llm_calls: int = 0  # 묶음 판단 모드의 호출 수 (툴 단계 포함)
+    occurrence_rows_shown: dict[str, int] = {}  # 발생 오류에 증빙 행을 보여 준 뒤 유지·철회 수
     seconds: dict[str, float] = Field(default_factory=dict)  # 단계별 걸린 시간
 
 
@@ -224,7 +225,7 @@ def run_contract_review(
             documents_read=0, units=len(units), empty_contracts=sum(not b.transactions for b in matching.bundles),
             judged_units=len(units), needs_human=sum(1 for r in reviews if r.needs_human),
             dropped_by_source_check=st["dropped"], llm_usd=round(st["usd"], 6), llm_calls=st["calls"],
-            seconds=st["seconds"])
+            occurrence_rows_shown=st["occurrence_rows_shown"], seconds=st["seconds"])
         return result, report
     names = {f for u in units for f in u.documents} | {d.file_name for d in matching.common_documents}
     t0 = time.perf_counter()

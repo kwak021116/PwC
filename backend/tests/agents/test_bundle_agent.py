@@ -183,3 +183,25 @@ def test_two_findings_on_the_same_calculation_hand_off_once():
     out = route(TXNS, review, CLOSING, lambda f, p: PAGES.get(f, {}).get(p))
     ids = [r.calculation_id for r in out.packages[0].calculation.results]
     assert len(findings) == 2 and len(ids) == len(set(ids))
+
+
+def test_occurrence_issue_gets_the_transactions_own_row_back_once():
+    # 전표번호가 없는 증빙: 원장 금액으로 그 거래의 행을 찾는다 (같은 거래처의 다른 금액 행은 아님)
+    pages = dict(PAGES) | {"e.pdf": {1: "거래처A 공급가액 900,000원", 2: "거래처A 2026-12-01\n공급가액 600,000원\n이행·검수"}}
+    s = Session(unit(), list(TXNS), CLOSING, pages, seen={t.txn_id: t for t in TXNS}, row_check=True)
+    claim = _finding(assertion="occurrence", txn_ids=["T1"], ledger_check=None,
+                     amount=[step("sum_transactions", txn_ids=["T1"])],
+                     quotes=[{"file": "e.pdf", "page": 1, "text": "거래처A 공급가액 900,000원"}])
+    errors = check_answer(s, _answer(claim), last=False)[1]
+    assert "e.pdf 2쪽" in errors[0] and "600,000원" in errors[0]  # 판정을 버리지 않고 행을 보여 준다
+    out, errors, _ = check_answer(s, _answer(claim), last=False)  # 보고도 같은 판단이면 받는다
+    assert not errors and out[0].finding.assertion == "occurrence"
+
+
+def test_find_row_prefers_the_row_with_the_transactions_date_and_id():
+    from atech_review.contract_review.agent import find_row
+    t = txn("T5", 600_000, d=date(2026, 12, 18))
+    pages = {1: "T4 거래처A 2026-12-08\n공급가액 600,000원", 2: "T5 거래처A 2026-12-18\n공급가액 600,000원"}
+    assert find_row(t, pages)[0] == 2
+    assert find_row(t, {1: "공급가액 700,000원"}) is None
+

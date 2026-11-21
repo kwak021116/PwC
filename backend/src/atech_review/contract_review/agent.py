@@ -101,6 +101,8 @@ class Session:
     closing: date
     pages: dict[str, dict[int, str]]  # 보여 준 문서의 원문
     seen: dict[str, Transaction] = field(default_factory=dict)  # 계산에 쓸 수 있는 거래 (묶음 거래)
+    row_check: bool = False  # 발생 오류에 그 거래의 증빙 행을 찾아 돌려준다
+    rows_shown: set[str] = field(default_factory=set)  # 이미 행을 돌려준 거래 (한 번만)
 
     def text(self) -> str:
         return "\n".join(t for p in self.pages.values() for t in p.values())
@@ -297,6 +299,45 @@ def _amounts_in_evidence(s: Session, ids: list[str], vat_rate: float = 0.1) -> s
     return ", ".join(shown)
 
 
+ROW_NOTE = "행 확인:"  # 발생 오류에 행을 돌려준 기록 (warnings에 남겨 효과를 센다)
+
+
+def _amounts(t: Transaction, vat_rate: float = 0.1) -> tuple[int, int]:
+    return t.amount, round(t.amount * (1 + vat_rate))
+
+
+def find_row(t: Transaction, pages: dict[int, str], before: int = 5, after: int = 6) -> tuple[int, str] | None:
+    """증빙에서 그 거래의 행: 원장 금액(또는 부가세 포함액)이 적힌 줄과 앞뒤 몇 줄.
+    후보가 여럿이면 전표번호·거래일·거래처명이 함께 적힌 것을 고른다. → (쪽, 행 원문) 또는 None."""
+    best: tuple[int, int, str] | None = None
+    for page, text in sorted(pages.items()):
+        lines = text.splitlines()
+        for k, line in enumerate(lines):
+            if not any(has_value(line, v) for v in _amounts(t)):
+                continue
+            row = "\n".join(lines[max(0, k - before): k + after])
+            score = (t.txn_id in row) * 4 + has_date(row, t.date) * 2 + bool(
+                t.counterparty_name and t.counterparty_name in row)
+            if best is None or score > best[0]:
+                best = (score, page, row)
+    return (best[1], best[2]) if best else None
+
+
+def _own_rows(s: Session, ids: list[str], width: int = 300) -> str | None:
+    """발생 오류의 확인: 거래마다 1번이 이은 증빙에서 그 거래의 행(금액 기준)을 찾는다.
+    찾은 행(아직 돌려주지 않은 것)을 → 설명, 없으면 None. 판정은 버리지 않고 행을 보여 주고 다시 묻는다."""
+    found = []
+    for i in ids:
+        if i in s.rows_shown:
+            continue
+        for f in (d.file_name for d in s.unit.matches[i].documents if d.role == "evidence" and d.file_name in s.pages):
+            if hit := find_row(s.seen[i], s.pages[f]):
+                found.append(f"{i}: {f} {hit[0]}쪽 「{' '.join(hit[1].split())[:width]}」")
+                s.rows_shown.add(i)
+                break
+    return "; ".join(found) or None
+
+
 def _quotes(s: Session, raw: list[dict[str, Any]]) -> list[Quote]:
     out = []
     for q in raw:
@@ -366,6 +407,8 @@ def check_answer(s: Session, raw: dict[str, Any], last: bool,
                 problem = "오류 의심에는 expected(기준상 처리)와 recorded(회사가 한 처리)가 필요함"
             elif item["assertion"] in UNRECORDED and not item.get("ledger_check"):
                 problem = "원장에 없다는 판정(완전성·평가)에는 ledger_check(이미 있다면 맞을 원장 조건)가 필요함"
+            elif item["assertion"] == "occurrence" and s.row_check and (rows := _own_rows(s, ids)):
+                problem = f"이 거래의 증빙 행이 원문에 있음. 그 행을 다시 읽고 판단할 것 → {rows}"
             elif item["assertion"] == "accuracy" and (found := _amounts_in_evidence(s, ids)):
                 problem = f"원장 금액이 그 거래에 이어진 증빙 원문에 있음 ({found})"
             elif (query := item.get("ledger_check")) and (hits := search_ledger(query, s.ledger)):
@@ -436,8 +479,9 @@ def review_bundle(unit: ReviewUnit, txns: list[Transaction], matching: MatchingR
     acfg = cfg["agent"]
     policy = [d.file_name for d in matching.common_documents if d.file_name in pdf_pages]
     shown = [*unit.contract_files, *unit.evidence_files, *policy]
-    s = Session(unit, txns, closing, {f: pdf_pages[f] for f in shown if f in pdf_pages},
-                seen={t.txn_id: t for t in unit.txns})
+    pages = {f: pdf_pages[f] for f in shown if f in pdf_pages}
+    s = Session(unit, txns, closing, pages, seen={t.txn_id: t for t in unit.txns},
+                row_check=bool(acfg["occurrence_row_check"]))
     inline = sum(len(t) for f in policy for t in pdf_pages[f].values()) <= acfg["policy_max_chars"]
     if not inline:
         for f in policy:
@@ -473,6 +517,10 @@ def review_bundle(unit: ReviewUnit, txns: list[Transaction], matching: MatchingR
         if not errors:
             break
     adjustments = [_adjustment(unit, c, n) for n, c in enumerate(checked, start=1) if c.finding.status == "issue"]
+    kept = {i for c in checked if c.finding.assertion == "occurrence" and c.finding.status == "issue"
+            for i in c.finding.txn_ids}
+    dropped += [f"{ROW_NOTE} {i} 증빙 행을 보여 준 뒤 발생 오류 {'유지' if i in kept else '철회'}"
+                for i in sorted(s.rows_shown)]
     return [c.finding for c in checked], adjustments, None, dropped, usd, calls
 
 
@@ -493,13 +541,17 @@ def run_agent_review(units: list[ReviewUnit], txns: list[Transaction], matching:
         out = list(pool.map(one, units))
     t2 = time.perf_counter()
     reviews, adjustments, usd, calls, dropped = [], [], 0.0, 0, 0
+    rows = {"유지": 0, "철회": 0}
     for u, (findings, adjs, human, notes, cost, n) in zip(units, out, strict=True):
-        usd, calls, dropped = usd + cost, calls + n, dropped + len(notes)
+        shown = [x for x in notes if x.startswith(ROW_NOTE)]
+        for x in shown:
+            rows["유지" if x.endswith("유지") else "철회"] += 1
+        usd, calls, dropped = usd + cost, calls + n, dropped + len(notes) - len(shown)
         reviews.append(BundleReview(
             review_id=u.review_id, contract_no=u.contract_no, counterparty_names=u.counterparty_names,
             txn_ids=[t.txn_id for t in u.txns], documents=u.documents, findings=findings, needs_human=human,
             warnings=notes))
         adjustments += adjs
-    stats = {"usd": usd, "calls": calls, "dropped": dropped,
+    stats = {"usd": usd, "calls": calls, "dropped": dropped, "occurrence_rows_shown": rows,
              "seconds": {"pdf_text": round(t1 - t0, 1), "bundle_review": round(t2 - t1, 1)}}
     return reviews, adjustments, stats
