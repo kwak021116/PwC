@@ -23,7 +23,6 @@ atech-matching = "atech_review.matching.run:main"
 atech-contract-review = "atech_review.contract_review.run:main"
 atech-graph = "atech_review.graph.__main__:main"
 changhoon-review = "changhoon_review.cli:main"
-changhoon-api = "changhoon_review.server:main"
 
 [dependency-groups]
 dev = [

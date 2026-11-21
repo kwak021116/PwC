@@ -6,7 +6,7 @@
 from datetime import date
 from types import SimpleNamespace
 
-from atech_review.contract_review_schema import BundleReview, ContractReviewResult, ContractTerm, Finding, Quote
+from atech_review.contract_review_schema import Adjustment, BundleReview, ContractReviewResult, Finding, Quote, Step
 from atech_review.graph.handoff import route, source_span
 from atech_review.graph.pipeline import build_graph, review_queue
 from atech_review.matching_schema import ContractBundle, DocumentRef, MatchingResult, TxnMatch
@@ -22,19 +22,16 @@ def txn(i, amount, ledger="AR", code="C1"):
                        counterparty_name="거래처A", amount=amount, source=SourceRef(file="l.xlsx", sheet="s", row=6))
 
 
-TERM = ContractTerm(term_id="c.pdf#1", category="consideration", consideration="volume_incentive", summary="장려금",
-                    amount=1_000, rate=0.03, base="total",
-                    quote=Quote(file_name="c.pdf", page=1, text="1,000원을 초과하면 전체 구매금액의 3%를 지급"))
+QUOTE = Quote(file_name="c.pdf", page=1, text="1,000원을 초과하면 전체 구매금액의 3%를 지급")
 
 
 def unit(review_id, findings, txns, needs_human=None):
     return BundleReview(review_id=review_id, counterparty_names=["거래처A"], txn_ids=[t.txn_id for t in txns],
-                        terms=[TERM], findings=findings, needs_human=needs_human)
+                        findings=findings, needs_human=needs_human)
 
 
 def finding(status, txn_ids, **kw):
-    return Finding(assertion=kw.pop("assertion", "completeness"), status=status, txn_ids=txn_ids, summary="s",
-                   decided_by="code", **kw)
+    return Finding(assertion=kw.pop("assertion", "completeness"), status=status, txn_ids=txn_ids, summary="s", **kw)
 
 
 def page_text(f, p):
@@ -48,7 +45,7 @@ def test_source_span_keeps_the_original_text():
 
 def test_route_sends_issues_to_agents_and_the_rest_to_save_or_human():
     txns = [txn("T1", 600), txn("T2", 700), txn("T3", 50), txn("T4", 80), txn("T5", 90)]
-    issue = finding("issue", ["T1", "T2"], calc="incentive", term_ids=["c.pdf#1"])
+    issue = finding("issue", ["T1", "T2"], evidence=[QUOTE])
     review = ContractReviewResult(reviews=[
         unit("계약 K-1", [issue], txns[:2]),
         unit("계약 K-2", [finding("ok", ["T3"])], [txns[2]]),
@@ -64,26 +61,41 @@ def test_route_sends_issues_to_agents_and_the_rest_to_save_or_human():
     assert [r.quote for r in package.evidence_review.references] == ["1,000원을   초과하면 전체 구매금액의 3%를 지급"]
 
 
-def test_route_holds_pending_calculation_and_passes_steps():
-    from atech_review.contract_review.calc import calculate
-
+def test_route_passes_recomputable_steps_and_sends_disagreements_to_review():
     txns = [txn("T1", 600), txn("T2", 700)]
-    issue = finding("issue", ["T1", "T2"], calc="incentive", term_ids=["c.pdf#1"],
-                    values={"threshold": 1_000, "rate": 0.03}, sources={"threshold": "c.pdf#1", "rate": "c.pdf#1"})
-    held = finding("issue", ["T1"], assertion="valuation", calc="allowance")
-    units = [unit("계약 K-1", [issue], txns), unit("계약 K-2", [held], txns[:1])]
-    review = ContractReviewResult(reviews=units, adjustments=calculate(units, [], txns, CLOSING))
+    issue = finding("issue", ["T1", "T2"], evidence=[QUOTE])
+    unsure = finding("issue", ["T1"], assertion="valuation", evidence=[QUOTE])
+    units = [unit("계약 K-1", [issue], txns), unit("계약 K-2", [unsure], txns[:1])]
+    done = Adjustment(calc_id="계약 K-1:A1", review_id="계약 K-1", assertion="completeness",
+                      txn_ids=["T1", "T2"], status="done", amount=39, formula="1,300 × 0.03", steps=[
+                          Step(name="거래 합계", operation="sum_transactions", result=1_300, txn_ids=["T1", "T2"]),
+                          Step(name="곱", operation="multiply", inputs={"factors": ["1300", "0.03"]}, result=39,
+                               final=True)])
+    review_ = Adjustment(calc_id="계약 K-2:A1", review_id="계약 K-2", assertion="valuation", txn_ids=["T1"],
+                         status="review", formula="검증 엇갈림: 원장 확인 조건에 맞는 거래가 있음")
+    review = ContractReviewResult(reviews=units, adjustments=[done, review_])
     out = route(txns, review, CLOSING, page_text, "run-1")
-    assert [h["review_id"] for h in out.human] == ["계약 K-2"] and "계산 보류" in out.human[0]["reason"]
+    assert [(h["review_id"], h["state"]) for h in out.human] == [("계약 K-2", "review")]
+    assert "코드 검증과 엇갈림" in out.human[0]["reason"]
     package = ReviewPackage.model_validate(out.packages[0].model_dump(mode="json"))
-    [step] = package.calculation.results
-    assert (step.operation, step.result, step.source_transaction_ids) == ("threshold_percentage", 39, ["T1", "T2"])
-    assert step.evidence_reference_ids  # 율·기준금액이 나온 조건의 인용
+    first, last = package.calculation.results
+    assert first.source_transaction_ids == ["T1", "T2"] and (last.operation, last.result) == ("multiply", 39)
+    assert "수정 금액" in last.explanation
+
+
+def test_amount_without_recomputable_steps_is_passed_as_skipped():
+    txns = [txn("T1", 600)]
+    review = ContractReviewResult(
+        reviews=[unit("계약 K-1", [finding("issue", ["T1"], evidence=[QUOTE])], txns)],
+        adjustments=[Adjustment(calc_id="계약 K-1:A1", review_id="계약 K-1", assertion="completeness",
+                                txn_ids=["T1"], status="done", amount=500, formula="원문 금액 500")])
+    [calc] = route(txns, review, CLOSING, page_text).packages[0].calculation.results
+    assert (calc.status, calc.result) == ("Skipped", 500)
 
 
 def test_case_is_split_by_ledger_and_counterparty():
     txns = [txn("T1", 1), txn("T2", 2, ledger="AP", code="C2")]
-    review = ContractReviewResult(reviews=[unit("계약 K-1", [finding("issue", ["T1", "T2"], calc="amount_diff")],
+    review = ContractReviewResult(reviews=[unit("계약 K-1", [finding("issue", ["T1", "T2"])],
                                                 txns)])
     out = route(txns, review, CLOSING, page_text)
     assert [(p.case.case_id, p.case.txn_ids) for p in out.packages] == [("CR001-1AR", ["T1"]), ("CR001-2AP", ["T2"])]
@@ -91,7 +103,7 @@ def test_case_is_split_by_ledger_and_counterparty():
 
 def test_graph_has_the_architecture_nodes():
     nodes = set(build_graph().get_graph().nodes)
-    assert {"normalize", "read", "match", "review", "handoff", "opinion", "hitl", "save"} <= nodes
+    assert {"normalize", "match", "review", "handoff", "opinion", "hitl", "save"} <= nodes
 
 
 def test_every_state_type_is_registered_for_checkpoints():
@@ -135,15 +147,14 @@ def test_same_txn_in_two_contracts_goes_to_human_only_when_judgments_differ():
                                          unit("계약 K-2", [finding("ok", ["T1"])], t)])
     assert same.conflicts == []
     differ = ContractReviewResult(reviews=[unit("계약 K-1", [finding("ok", ["T1"])], t),
-                                           unit("계약 K-2", [finding("issue", ["T1"], calc="incentive")], t)])
+                                           unit("계약 K-2", [finding("issue", ["T1"])], t)])
     assert [(c["txn_id"], set(c["statuses"])) for c in differ.conflicts] == [("T1", {"계약 K-1", "계약 K-2"})]
 
 
 # ── 의견 생성 서브에이전트 (3번 → RAG → 4번) ──────────────────────────
 def _case_package():
     txns = [txn("T1", 600), txn("T2", 700)]
-    review = ContractReviewResult(reviews=[unit("계약 K-1", [finding("issue", ["T1", "T2"], calc="incentive",
-                                                                      term_ids=["c.pdf#1"])], txns)])
+    review = ContractReviewResult(reviews=[unit("계약 K-1", [finding("issue", ["T1", "T2"], evidence=[QUOTE])], txns)])
     return route(txns, review, CLOSING, page_text, "run-1").packages[0].model_dump(mode="json")
 
 

@@ -1,8 +1,6 @@
-# 2번 계약·증빙 검토 설정. 원칙: 에이전트가 조건·사건을 공통 형식으로 옮기고, Code가 비교·검증해 판정한다.
-# 쟁점 유형 목록을 두지 않는다. 판정은 경영자 주장(발생·정확성·기간귀속·완전성·성격·분류)별로 한다.
+# 2번 계약·증빙 검토 설정. 원칙: 에이전트가 묶음 원문 전체로 판단하고, 코드가 인용·값·원장을 검증하고 금액을 계산한다.
+# 쟁점 유형 목록을 두지 않는다. 판정은 경영자 주장(발생·정확성·기간귀속·완전성·성격·분류·평가)별로 한다.
 
-# 검토 방식: rules = 문서 읽기 + 코드 판정 + 쟁점 검토 / agent = 묶음 원문 전체를 에이전트가 판단 (툴로 계산·검색)
-review_mode: agent
 agent:
   answer_retries: 1        # 답이 코드 검증에 실패하면 이유를 붙여 다시 묻는 횟수
   max_extra_documents: 5   # 에이전트가 더 보겠다고 요청한 문서를 붙이는 최대 수 (한 번만)
@@ -10,116 +8,12 @@ agent:
   policy_max_chars: 20000  # 회사 회계정책 원문을 그대로 넣을 최대 글자 수 (넘으면 목록만)
   occurrence_row_check: true  # 발생 오류에 1번이 이은 증빙에서 그 거래의 행(원장 금액 기준)을 찾아 보여 주고 다시 묻는다
 
-# 긴 문서는 쪽을 이 글자 수 이하로 묶어 동시에 읽는다 (출력이 긴 문서의 대기 시간을 줄인다)
-chunk_chars: 2500
-# 한 묶음을 에이전트에게 보낼 때의 최대 글자 수 (넘으면 앞부분만)
+# 문서 하나를 에이전트에게 보낼 때의 최대 글자 수 (넘으면 앞부분만)
 max_document_chars: 12000
-# 동시 호출 수 (문서 읽기·성격 판단). 과부하(429)는 llm.yaml의 재시도가 처리한다
+# 검토 단위를 동시에 처리하는 수. 과부하(429)는 llm.yaml의 재시도가 처리한다
 workers: 32
-# 성격 판단이 Code 검증에 실패하면 다시 묻는 횟수. 그래도 실패하면 사람 검토
-judge_retries: 1
-# 문서 읽기가 일시적으로 실패한 문서만 다시 시도하는 횟수와 대기 시간
-read_retries: 1
-read_retry_wait_seconds: 5
-# 조건 보강 읽기: 조건이 나온 문서(계약서·약정서·정책)만 한 번 더 읽어 빠진 조건을 채운다 (false면 끔)
-term_review: false
-# 금액 비교의 허용 차이(원). 단수 처리 차이만 허용한다. 중요성 판단은 이 노드가 하지 않는다
-amount_tolerance: 10
-# 원장 금액은 공급가액이다. 증빙에 부가세 포함 합계만 있으면 공급가액 × (1 + 이 율)로 비교한다
-vat_rate: 0.1
-# 기간귀속: 결산일보다 이 일수 넘게 앞서 기록했고 이행 사건·기간도 그 전에 끝난 거래는 위험이 없어 적정으로 본다
-cutoff_window_days: 31
-# 계산의 기간 안분: auto = 기간이 월 초에 시작해 월말에 끝나면 월할, 아니면 일할 / month / day
-proration: auto
 
 prompts:
-  version: 11   # 읽기 프롬프트를 바꾸면 올린다 (문서 읽기 캐시가 새로 만들어진다)
-
-  read: |
-    너는 회계감사 보조원이다. 문서 1건을 읽고 회계처리에 영향을 주는 내용을 공통 형식으로 옮긴다.
-    - 문서에 실제로 적힌 내용만 옮긴다. 추측하거나 계산하지 않는다. 없으면 null 또는 빈 목록.
-    - 모든 항목에 quote(원문을 그대로 옮긴 짧은 구절, 줄바꿈 없이 한 문장 이내)와 page(본문의 [page n] 번호)를 적는다.
-    - 날짜는 YYYY-MM-DD, 금액은 숫자만(쉼표·단위 제외), 율은 소수(3% → 0.03).
-    terms: 계약서·약정서·회계정책에 있는 조건. 다른 문서에서는 빈 목록.
-    - category: recognition(언제 수익·비용을 인식하는가. 인도·검수·선적·기간 경과를 정한 조건과,
-      소유권·위험·사용 권한 등 통제가 상대방에게 넘어가는 시점을 정한 조건),
-      consideration(대가 조건: 단가, 한도, 판매장려금·리베이트, 할인, 반품), period(계약·용역·임대 기간),
-      right_obligation(위탁, 재매입 의무·권리, 임대차, 보증금, 품질보증, 여러 수행의무의 묶음, 설비 개량 등 회계 성격을 바꾸는 권리·의무), other.
-    - recognition이면 trigger: order, shipment(출고·선적), delivery(고객의 수령·인수·도착 확인),
-      acceptance(고객이 품질·규격 검사를 거쳐 최종 승인), completion(용역·작업 완료),
-      service_period(용역·이용 기간이 지나며 인식), progress(작업 진행 정도에 따라 기간에 걸쳐 인식), other.
-      상대방이 받은 것만 확인하면 되는 조건은 delivery, 별도 검사·시험을 거쳐 승인해야 하는 조건만 acceptance.
-    - consideration이면 consideration: unit_price, limit, volume_incentive, discount, return, other.
-      금액(한도·기준금액·단가)은 amount, 율은 rate, 장려금이 전체 금액 기준이면 base=total, 기준 초과분 기준이면 base=excess.
-    - right_obligation이면 right: consignment, repurchase, lease, deposit, warranty, multiple_obligations, capital_improvement, other.
-    - 기간이 있으면 period_from·period_to.
-    - 조건 하나에 한 항목. 같은 조항에 서로 다른 조건이 있으면 나눠 적는다. 대금 지급 기한처럼 회계처리에 영향이 없는 조건은 넣지 않는다.
-    - 규격 적합을 보증하는 통상적인 품질보증·하자 교환, 검수 전 거부·재작업 요구는 인식 시점 조건의 일부이거나 일반 보증이므로
-      right_obligation에 넣지 않는다. 별도 대가가 있거나 기간이 정해진 연장 보증·유지 서비스만 warranty로 넣는다.
-    - right_obligation은 그 권리·의무가 이 계약의 실제 내용일 때만 넣는다. 계약 범위 밖의 일을 금지·제한하거나
-      별도 합의가 필요하다고만 정한 문구는 넣지 않는다.
-    - capital_improvement는 계약의 작업 범위 자체가 자산의 성능·용량·내용연수를 늘리는 경우에만 넣는다.
-    events: 명세서·검수서·운송서류·작업보고 등에 적힌 이행 사건 (실제로 일어난 일). 계약서의 예정 일정은 넣지 않는다.
-    - event: order, shipment, delivery, acceptance, completion, service_period, other (terms의 trigger와 같은 뜻). date는 그 사건이 일어난 날.
-      아직 끝나지 않은 작업의 진행 상황을 적은 보고는 progress(date는 보고 기준일, 진행률·공정률이 있으면 progress_rate).
-    - 문서가 사건(완료·검수·인수 등)을 확인하는데 따로 사건 날짜가 없으면 문서의 작성일·확인일을 date로 적는다.
-    - 이행 뒤에 일어난, 자산·부채의 가치에 영향을 주는 사실(채권의 회수, 보증·반품 의무, 재고의 가치에 관한 사실)은
-      event=other로 적는다. description에 그 내용, amount에 관련 금액.
-    - 표나 목록에 여러 거래가 있으면 행마다, 한 행에 출하·수령처럼 사건이 여럿이면 사건마다 한 항목씩 적는다.
-    - 그 행의 금액·수량은 amount·quantity, 품목·작업 내용·구역은 description에 짧게 적는다.
-    - 용역·이용·임대 기간이 적혀 있으면 period_from·period_to에 적는다. 날짜 없이 월만 적혀 있으면 시작은 그 달 1일, 끝은 그 달 말일.
-    - 대가를 받거나 낸 기간 중 아직 제공하지 않은(남은) 기간이 적혀 있으면, 그 기간도 service_period 사건으로 따로 적는다
-      (date는 그 기간의 끝, description에 "미제공" 등 원문 표현).
-    - 특정 날짜 없이 기간 동안 반복된 사건(정기적으로 이행됐다는 확인 등)은 period_from·period_to에 그 기간을, date에 기간의 끝을 적는다.
-
-  review: |
-    [조건 보강 읽기] 같은 문서를 이미 한 번 읽어 [이미 옮긴 조건]을 얻었다. 문서를 처음부터 다시 읽고, 빠진 조건만 terms에 적는다.
-    - 인식 시점(recognition), 대가(consideration), 기간(period), 회계 성격을 바꾸는 권리·의무(right_obligation) 각각에 대해
-      문서에 있는데 [이미 옮긴 조건]에 없는 것이 있는지 확인한다.
-    - [이미 옮긴 조건]과 같은 내용은 다시 적지 않는다. 빠진 것이 없으면 terms는 빈 목록. events는 항상 빈 목록.
-    - 아래 형식·분류 규칙을 그대로 따른다.
-
-  judge: |
-    너는 회계감사 보조원이다. 검토 단위 하나(계약 하나, 또는 계약서 없이 증빙만 있는 거래처 하나)의 조건과 이행 사실을 보고,
-    아래 주장마다 문제가 될 사실이 있는지 본다. 판단한 사실만 답한다. 적정·오류는 Code가 네 답과 원장·결산일을 비교해 정한다.
-    - Code가 이미 판정한 문제는 다시 판정하지 않는다. 문제가 될 사실이 없는 주장은 적지 않는다 (적정 판정을 나열하지 않는다).
-    - 문서에 실제로 적힌 사실만 근거로 쓴다. 근거 증빙(evidence_files)과 근거 조건(term_ids)을 적는다.
-    - 증빙끼리 같은 사실(날짜·금액·기간·조건)을 다르게 적었고 어느 쪽이냐에 따라 결론이 바뀌면, 한쪽을 고르지 말고
-      insufficient로 하고 missing_item에 어느 증빙이 유효한지 확인할 자료를 적는다.
-    - 회사 회계정책도 근거로 쓸 수 있다. 회계정책 조건은 그 조건이 다루는 거래에만 적용한다.
-
-    classification (성격·분류): 위탁, 재매입, 리스, 보증금, 자본적 지출, 여러 수행의무처럼
-      계약·증빙의 내용이 원장 기록과 다른 회계 성격을 가리키는지 본다. 처리 방식만 답한다.
-      expected_treatment: 계약·증빙으로 볼 때 어떻게 처리해야 하는가. recorded_treatment: 원장에 실제로 어떻게 기록됐는가
-      (ledger가 AR이면 revenue, AP이면 account(계정과목)로 판단).
-      값: revenue(매출), expense(비용), asset(자산: 재고·유형·무형자산·선급), liability(부채: 선수·예수·보증금·환불 의무),
-      revenue_deduction(매출 차감).
-      아직 제공되지 않은 기간·용역의 대가는, 회사가 낸 대가(비용원장)면 asset(선급), 받은 대가(매출원장)면 liability(선수)다.
-      split_required: 한 번에 기록한 금액을 서로 다른 수행의무·구성요소로 나눠 각각의 시점에 인식해야 하면 true.
-      price_term_ids: split_required가 true이면 의무·구성요소별 가격이 적힌 조건의 term_id. 없으면 빈 목록 (Code가 자료 부족으로 정한다).
-    valuation (평가): 결산일 기준으로 채권의 회수 가능성(대손충당금), 보증·반품 등으로 생길 의무(충당부채),
-      재고의 가치 하락(감액)을 따로 인식해야 하는지 본다.
-      결산일 후에 알게 된 사실도 결산일에 이미 있던 상황을 보여 주면 근거로 쓴다.
-      adjustment_required: 결산일 기준으로 충당금·충당부채·감액을 인식해야 하면 true, 필요 없으면 false.
-      금액을 정할 자료가 없어도 사실이 가치 하락·의무 발생을 나타내면 true로 답하고, 금액 근거가 없다는 점은 summary에 적는다.
-      사실만으로 어느 쪽인지 판단할 수 없을 때만 insufficient.
-      values에 estimated_amount(충당·감액 추정액)·expected_recovery(회수 예상액)·rate가 원문에 있으면 적는다.
-    completeness (완전성): 증빙상 이행(납품·용역 완료·사용)됐는데 이 검토 단위의 원장 거래에 없는 금액이 있는지 본다.
-      [이 검토 단위의 증빙 중 원장 거래와 맞지 않은 행]이 이 거래처의 실제 이행이면 후보다.
-      있으면 values에 unrecorded_amount(그 금액, 증빙 원문에 있는 숫자)를 적는다. 한도·판매장려금은 Code가 판정하므로 답하지 않는다.
-    cutoff (기간귀속): [성격을 바꿀 수 있는 조건·코드가 정하지 못한 인식 조건]에 recognition 조건이 있을 때만,
-      Code가 기간귀속을 판정하지 못한 거래에 대해 답한다. values에 condition_date(인식 조건이 충족된 날, [증빙 사건]의 날짜 중 하나)
-      또는 period_to(용역·이용 기간의 끝)를 반드시 적는다. 적용할 조건이 없으면 일반 원칙(재화는 고객이 통제를 얻는 날,
-      용역은 제공 기간)으로 고르고 term_ids는 빈 목록으로 둔다.
-
-    - classification이 아니면 expected_treatment·recorded_treatment·split_required는 null, valuation이 아니면 adjustment_required는 null.
-    - 거래마다 성격이 다르면 나눠서 답한다. 같은 판단이면 txn_ids에 함께 적는다. txn_ids는 [거래]에 있는 txn_id만.
-    - status: 판단에 필요한 자료가 없으면 insufficient로 하고 missing_item에 필요한 자료를 구체적으로 적는다.
-      판단했으면 ok로 둔다 (오류 여부는 Code가 정한다). 자료가 없다는 사실만으로 오류라고 하지 않는다.
-    - values: 이름은 condition_date, period_from, period_to, progress_rate, contract_amount, amount, rate, estimated_amount,
-      expected_recovery, unrecorded_amount 중에서. 금액은 원 단위 숫자만 (예: 45000000), 날짜는 YYYY-MM-DD, 율은 소수.
-    - summary: 판단 이유를 한두 문장으로. 확정 표현 대신 "~로 보인다", "~확인이 필요하다"처럼 쓴다.
-
   bundle: |
     너는 회계법인의 감사 보조원이다. 결산 감사에서 계약 하나(또는 계약서 없이 증빙만 있는 거래처 하나)를 맡아,
     계약서·증빙·회사 회계정책 원문과 원장 거래를 대조해 처리가 틀린 거래를 찾는다.
@@ -138,11 +32,11 @@ prompts:
        - 그 사실은 그 거래 자체(같은 전표·문서번호·명세서 행)에 대한 기록이어야 한다. 같은 문서에 적힌 다른 거래의 기록,
          같은 달·같은 거래처의 다른 금액은 그 거래의 반대 사실이 아니다.
        - expected(기준상 처리)와 recorded(원장·문서상 회사가 한 처리)를 적고, 둘이 다름을 원문 인용으로 보인다.
-       - 위험·쟁점이 문서에 언급된 것만으로는 오류가 아니다. 조건이 실제로 성립하는지(예: 회수가능액 < 장부금액)는
-         check_greater로 보이고, 회사가 이미 반영했다는 기록이 원장이나 문서에 있으면 오류가 아니다.
+       - 위험·쟁점이 문서에 언급된 것만으로는 오류가 아니다. 조건이 실제로 성립해야 하고(예: 회수가능액 < 장부금액),
+         회사가 이미 반영한 금액이 원장이나 문서에 있으면 그 금액을 넘는 부분만 오류다 (calc의 booked).
     3. insufficient(자료 부족): 원문의 특정 구절이 그 거래가 틀렸을 수 있음을 가리키는데, 맞는지 틀린지를 정할 사실이 없다.
        - decisive_fact에 "무엇이 확인되면 결론이 오류(또는 적정)로 정해지는지"를 한 문장으로 적는다. 적을 수 없으면 적정이다.
-       - 단서가 아닌 것: 계약의 일반 조항(정산 방식·예상 한도·기록 방법), 제출 자료의 범위(전체 내역·총계정원장이 아님),
+       - 단서가 아닌 것: 계약의 일반 조항(정산 방식·예상 한도·기록 방법), 제출 자료의 범위 안내(무엇을 제출했고 무엇은 제출하지 않았는지),
          다음 해에 확정되는 일정 그 자체, 이미 문제가 없다고 확인된 사실, 보여 준 문서에 무엇이 안 보인다는 것.
        - 자료요청은 감사인이 회사에 자료를 다시 받아야 하는 일이다. 결론이 바뀔 수 있을 때만 요청한다.
        - "원장에 기록됐는지"는 자료 부족의 이유가 아니다. 원장 전체는 코드가 ledger_check로 찾아 준다.
@@ -174,8 +68,16 @@ prompts:
         rate_of: txn_ids 거래 합계 × rate
         amount_diff: txn_ids 거래의 원장 금액과 증빙에 적힌 그 거래의 금액(evidence_amount)의 차이
         source_amount: 원문에 적힌 금액(source_amount) 그대로 (원장에 없는 의무·추정액)
+        present_value: 정기 지급액(payment)을 기간당 할인율(rate)로 횟수(periods)만큼 할인한 현재가치. timing은 begin(기초)·end(기말)
+        effective_interest: 기초 금액(start_amount)에 기간당 이자율(rate)을 경과 기간 수(elapsed)만큼 누적한 이자.
+          이자율이 원문에 없으면 rate는 null, 만기 금액(end_amount)과 전체 기간 수(periods)를 적는다
+        lower_of_cost_nrv: 수량(quantity) × (단위 원가(unit_cost) − (단위 판매가(unit_price) − 단위 판매비(unit_selling_cost)))
+        expected_value: 수량(quantity, 없으면 null) × 결과별 확률·금액(outcomes)의 기대값. 확률 합은 1
+        recoverable_shortfall: 장부 잔액(balance) − 회수 가능액(recoverable)
         none: 위 종류로 정할 수 없음 (회계사가 금액을 정한다)
+      booked: 필요한 금액 중 이미 기장한 금액이 있으면 그 금액 (수정액 = 필요한 금액 − booked). 없으면 null.
       값은 원장 거래·원문에 있는 그대로 적는다 (금액은 숫자만, 율은 소수 3% → "0.03", 날짜는 YYYY-MM-DD).
+      원문의 값은 그 판정의 quotes가 인용한 쪽이나 그 거래의 증빙 행에 있어야 한다 (값이 적힌 구절을 quotes에 넣는다).
       쓰지 않는 값은 null. 금액을 정할 값이 원문에 없으면 issue가 아니라 insufficient.
     - ledger_check: 있어야 할 거래·의무·충당금이 원장에 없다는 판정(completeness·valuation 오류는 반드시)에 원장 검색 조건
       (그 거래가 이미 있다면 맞을 조건). 코드가 원장 전체에서 찾아 하나라도 있으면 받지 않는다. 아니면 null.

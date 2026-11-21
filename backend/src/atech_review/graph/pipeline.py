@@ -1,9 +1,8 @@
 """전체 흐름을 하나의 LangGraph로 잇는다 (docs/architecture.md의 그림과 같은 노드).
 
-    normalize ─┬─ match ─┬─ review → handoff ─┬─ opinion (Case마다 병렬, 서브그래프) ─┬─ hitl → save
-               └─ read  ─┘                     └───────────────────────────────────────┘
+    normalize → match → review → handoff ─┬─ opinion (Case마다 병렬, 서브그래프) ─┬─ hitl → save
+                                          └───────────────────────────────────────┘
 
-- read는 2번 문서 읽기를 매칭과 동시에 미리 해 캐시에 올린다 (review는 캐시를 쓴다).
 - handoff가 검토 단위마다 저장만 / 사람 검토 / 의견 생성으로 나눈다 (`handoff.route`, 임시 규칙).
 - opinion은 의견 생성 서브에이전트(3번 → RAG → 4번 서브그래프, `opinion.py`)다.
 - hitl은 사람 검토 목록이 있으면 interrupt로 멈춘다. 재개 값은 {항목 id: 결정}.
@@ -26,11 +25,10 @@ from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Send, interrupt
 
-from llm_runtime import ask_json, crewai_spent, reset_budget, reset_crewai_spent, spent_usd
+from llm_runtime import crewai_spent, reset_budget, reset_crewai_spent, spent_usd
 
 from ..config import PROJECT_ROOT, load_settings
-from ..contract_review.reading import CACHE_DIR, read_documents
-from ..contract_review.run import ContractReviewReport, review_mode, run_contract_review
+from ..contract_review.run import ContractReviewReport, run_contract_review
 from ..contract_review_schema import ContractReviewResult
 from ..document_reader import read_pdf
 from ..intake import IntakeResult, run_intake
@@ -49,7 +47,6 @@ class State(TypedDict, total=False):
     opinion: bool  # False면 의견 생성(3·4번)을 부르지 않고 입력(ReviewPackage)만 만든다
     intake: IntakeResult
     txns: list[Transaction]
-    prefetch_usd: float
     matching: MatchingResult
     matching_report: MatchingReport
     review: ContractReviewResult
@@ -71,14 +68,6 @@ def normalize_node(s: State) -> State:
     return {"intake": intake, "txns": intake.txns, "closing": closing}
 
 
-def read_node(s: State) -> State:
-    """2번 문서 읽기는 매칭 결과와 무관하므로 매칭과 동시에 해 둔다 (묶음 판단 모드는 읽기 단계가 없다)."""
-    if review_mode() == "agent":
-        return {"prefetch_usd": 0.0}
-    _, _, usd = read_documents(Path(s["data_dir"]), None, ask_json, CACHE_DIR)
-    return {"prefetch_usd": usd}
-
-
 def match_node(s: State) -> State:
     matching, report = run_matching(s["txns"], Path(s["data_dir"]))
     return {"matching": matching, "matching_report": report}
@@ -86,9 +75,7 @@ def match_node(s: State) -> State:
 
 def review_node(s: State) -> State:
     # 거래 0건 계약 묶음은 2번이 검토하지 않고, hitl에서 사람 검토로 간다 (review_queue)
-    result, report = run_contract_review(s["txns"], s["matching"], Path(s["data_dir"]), s["closing"],
-                                         cache_dir=CACHE_DIR)
-    report.llm_usd = round(report.llm_usd + s.get("prefetch_usd", 0.0), 6)
+    result, report = run_contract_review(s["txns"], s["matching"], Path(s["data_dir"]), s["closing"])
     return {"review": result, "review_report": report}
 
 
@@ -209,14 +196,13 @@ def serializer() -> JsonPlusSerializer:
 
 def build_graph(checkpointer: Any = None):
     g = StateGraph(State)
-    for name, fn in [("normalize", normalize_node), ("read", read_node), ("match", match_node),
+    for name, fn in [("normalize", normalize_node), ("match", match_node),
                      ("review", review_node), ("handoff", handoff_node), ("opinion", build_opinion_graph()),
                      ("hitl", hitl_node), ("save", save_node)]:
         g.add_node(name, fn)
     g.add_edge(START, "normalize")
-    g.add_edge("normalize", "read")
     g.add_edge("normalize", "match")
-    g.add_edge(["read", "match"], "review")
+    g.add_edge("match", "review")
     g.add_edge("review", "handoff")
     g.add_conditional_edges("handoff", to_opinion, ["opinion", "hitl"])
     g.add_edge("opinion", "hitl")

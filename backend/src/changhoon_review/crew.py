@@ -17,7 +17,6 @@ from .controls import calculation_checks, deterministic_control_checks, evidence
 from .models import (
     AccountingReviewDraft,
     AgentReviewResponse,
-    BasisReference,
     ControlAgentFindings,
     ControlCheck,
     ControlReferenceRepair,

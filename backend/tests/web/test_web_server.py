@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 
 from atech_review.config import load_yaml
 from atech_review.contract_review.agent import review_bundle
-from atech_review.contract_review.checks import ReviewUnit
+from atech_review.contract_review.unit import ReviewUnit
 from atech_review.contract_review.run import ContractReviewReport
 from atech_review.contract_review_schema import BundleReview, ContractReviewResult
 from atech_review.graph import pipeline
@@ -76,7 +76,7 @@ def fake_review(*_a, **_k):
         reviews.append(BundleReview(review_id=rid, counterparty_names=[txns[0].counterparty_name],
                                     txn_ids=[t.txn_id for t in txns], findings=findings))
         adjs += a
-    report = ContractReviewReport(documents_read=0, units=2, judged_units=2, needs_human=0, dropped_by_source_check=0)
+    report = ContractReviewReport(units=2)
     return ContractReviewResult(reviews=reviews, adjustments=adjs), report
 
 

@@ -4,7 +4,7 @@
 | --- | --- |
 | 저장만 (종결) | 모든 판정이 적정 |
 | 사람 검토 (검토 필요) | 2번이 검토 단위를 넘김(needs_human), 판단 필요 판정 (사실은 있고 해석이 갈림), 코드 검증과 끝까지 엇갈린 오류 의심 |
-| 사람 검토 (판단 보류) | 자료 부족 판정·계산 보류 (자료요청) |
+| 사람 검토 (판단 보류) | 자료 부족 판정 (자료요청) |
 | 3·4번 | 오류 의심 판정 (수정 금액 계산 완료) |
 
 3·4번 입력은 원장 하나·거래처 하나 단위(Case)라서, 검토 단위를 (원장, 거래처)로 나눈다.
@@ -25,7 +25,6 @@ from changhoon_review.models import (
     CaseInput,
     EvidenceReference,
     EvidenceReviewInput,
-    ExtractedCondition,
     ReviewPackage,
     TransactionInput,
 )
@@ -36,7 +35,6 @@ from ..contract_review_schema import (
     Adjustment,
     BundleReview,
     ContractReviewResult,
-    ContractTerm,
     Finding,
     Quote,
 )
@@ -107,7 +105,7 @@ def _txn_input(t: Transaction) -> TransactionInput:
 
 def finding_row(f: Finding) -> dict:
     row = {"assertion": ASSERTION_LABELS[f.assertion], "status": STATUS_LABELS[f.status], "summary": f.summary,
-           "txn_ids": f.txn_ids, "decided_by": f.decided_by, "values": f.values}
+           "txn_ids": f.txn_ids}
     if f.missing_item:
         row["missing_item"] = f.missing_item
     if f.judgment_point:
@@ -116,19 +114,19 @@ def finding_row(f: Finding) -> dict:
 
 
 def adjustment_key(review_id: str, f: Finding | Adjustment) -> tuple:
-    return review_id, f.assertion, f.calc, tuple(f.txn_ids)
+    return review_id, f.assertion, tuple(f.txn_ids)
 
 
-def _calculation(adjs: list[Adjustment], case_ids: set[str], term_refs: dict[str, list[str]]) -> CalculationBundle:
+def _calculation(adjs: list[Adjustment], case_ids: set[str]) -> CalculationBundle:
     """계산 단계 → 3·4번 계산 결과. Case 밖 거래를 쓰는 계산은 넘기지 않는다 (4번이 Case 원장으로 다시 계산한다)."""
     results = []
     for a in adjs:
         if not set(a.txn_ids) <= case_ids:
             continue
-        if not a.steps:  # 원장에 없는 금액(미계상) 등 다시 계산할 연산이 없는 계산
+        if not any(s.final for s in a.steps):  # 원문 금액·차감·추정 측정: 4번 연산으로 끝까지 다시 계산할 수 없음
             results.append(CalculationResultInput(
                 calculation_id=a.calc_id, name=a.effect, status="Skipped", formula=a.formula, result=a.amount,
-                explanation="원장 밖 증빙 금액이라 재계산 연산 없음 · "
+                explanation="4번 연산으로 다시 계산할 수 없는 식 · "
                             + ", ".join(f"{i.name} {i.value}" for i in a.inputs)))
             continue
         for k, step in enumerate(a.steps, start=1):
@@ -136,36 +134,17 @@ def _calculation(adjs: list[Adjustment], case_ids: set[str], term_refs: dict[str
                 calculation_id=f"{a.calc_id}-{k}", name=step.name, status="Completed", operation=step.operation,
                 inputs=step.inputs, formula=a.formula, result=step.result,
                 source_transaction_ids=[i for i in step.txn_ids if i in case_ids],
-                evidence_reference_ids=list(dict.fromkeys(x for t in step.term_ids for x in term_refs.get(t, []))),
-                explanation=f"{a.effect}" + (" · 수정 금액" if step.final else "")
-                            + (" (상한: 실제 수정액은 후속 측정에 따름)" if a.upper_bound and step.final else "")))
+                explanation=f"{a.effect}" + (" · 수정 금액" if step.final else "")))
     return CalculationBundle(status="Completed" if results else "Skipped", required=bool(results), results=results)
 
 
 def _package(case_id: str, r: BundleReview, txns: list[Transaction], findings: list[Finding],
-             terms: dict[str, ContractTerm], page_text: PageText, closing: date, run_id: str | None,
+             page_text: PageText, closing: date, run_id: str | None,
              adjs: list[Adjustment] | None = None) -> ReviewPackage:
     refs = _Refs(case_id, page_text)
-    term_refs: dict[str, list[str]] = {}
     for f in findings:
         for q in f.evidence:
             refs.add(q, f"{ASSERTION_LABELS[f.assertion]} 근거 인용")
-        for t in dict.fromkeys([*f.term_ids, *f.sources.values()]):
-            if t in terms and t not in term_refs:
-                term_refs[t] = refs.add(terms[t].quote, terms[t].summary)
-    conditions = []
-    for t, ids in term_refs.items():
-        term = terms[t]
-        if not ids:
-            continue
-        if term.rate is not None:
-            conditions.append(ExtractedCondition(condition_id=f"{case_id}:K{len(conditions) + 1:02d}",
-                                                 name=f"율 · {term.summary[:40]}", value=str(term.rate),
-                                                 interpretation="소수 (unit=ratio)", evidence_reference_ids=ids))
-        if term.amount is not None:
-            conditions.append(ExtractedCondition(condition_id=f"{case_id}:K{len(conditions) + 1:02d}",
-                                                 name=f"금액 · {term.summary[:40]}", value=str(term.amount),
-                                                 interpretation="원", evidence_reference_ids=ids))
     status = "Sufficient" if refs.items else "Insufficient"
     notes = [] if refs.items else ["판정 근거 인용이 없어 원문으로 확인할 수 없음"]
     flagged = sorted({f"{ASSERTION_LABELS[f.assertion]} {STATUS_LABELS[f.status]}" for f in findings})
@@ -182,8 +161,8 @@ def _package(case_id: str, r: BundleReview, txns: list[Transaction], findings: l
         # 2번은 쟁점 유형이 아니라 주장별로 판정하므로 유형별 필수 근거 목록이 없다. 3·4번 형식 안에서
         # 유형별 필수 근거가 없는 범용 유형(evidence_only)으로 넘긴다 (3·4번 담당과 합의 필요)
         evidence_review=EvidenceReviewInput(status=status, review_type="evidence_only", references=refs.items,
-                                            conditions=conditions, missing_items=[], notes=notes),
-        calculation=_calculation(adjs or [], {t.txn_id for t in txns}, term_refs),
+                                            conditions=[], missing_items=[], notes=notes),
+        calculation=_calculation(adjs or [], {t.txn_id for t in txns}),
     )
 
 
@@ -213,22 +192,15 @@ def route(txns: list[Transaction], review: ContractReviewResult, closing: date, 
                               "reason": "판단 필요: " + "; ".join(dict.fromkeys(f.judgment_point or "" for f in judged)),
                               "findings": [finding_row(f) for f in judged]})
         issues = [f for f in flagged if f.status == "issue"]
-        # 수정 금액을 계산하지 못한(값이 모자란) 오류 의심은 자료요청으로 사람에게
-        held = [f for f in issues if (a := calcs.get(adjustment_key(r.review_id, f))) and a.status == "pending"]
-        if held:
-            items = dict.fromkeys(calcs[adjustment_key(r.review_id, f)].missing_item for f in held)
-            out.human.append({**base, "state": HOLD, "reason": "자료요청 (계산 보류): " + "; ".join(i for i in items if i),
-                              "findings": [finding_row(f) for f in held]})
         # LLM은 오류를 유지했는데 코드 검증(원장 확인·금액식·전제)을 끝까지 통과하지 못함: 통과시키지 않고 회계사가 확인
         unsure = [f for f in issues if (a := calcs.get(adjustment_key(r.review_id, f))) and a.status == "review"]
         if unsure:
             notes = dict.fromkeys(calcs[adjustment_key(r.review_id, f)].formula[:160] for f in unsure)
             out.human.append({**base, "state": REVIEW, "reason": "오류 의심, 코드 검증과 엇갈림 (회계사 확인): "
                               + "; ".join(notes), "findings": [finding_row(f) for f in unsure]})
-        issues = [f for f in issues if f not in held and f not in unsure]
+        issues = [f for f in issues if f not in unsure]
         if not issues:
             continue
-        terms = {t.term_id: t for t in [*r.terms, *review.common_terms]}
         groups: dict[tuple[str, str], list[Transaction]] = {}
         for i in dict.fromkeys(i for f in issues for i in f.txn_ids):
             t = by_id[i]
@@ -240,5 +212,5 @@ def route(txns: list[Transaction], review: ContractReviewResult, closing: date, 
             # 같은 주장·같은 거래의 판정이 둘이면 같은 계산을 가리킨다: 한 번만 넘긴다 (calculation_id 중복 방지)
             adjs = list({calcs[k].calc_id: calcs[k] for f in fs
                          if (k := adjustment_key(r.review_id, f)) in calcs}.values())
-            out.packages.append(_package(case_id, r, rows, fs, terms, page_text, closing, run_id, adjs))
+            out.packages.append(_package(case_id, r, rows, fs, page_text, closing, run_id, adjs))
     return out

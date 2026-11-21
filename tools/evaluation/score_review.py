@@ -45,14 +45,14 @@ def _answers(data_dir: Path) -> tuple[list[dict], dict[str, dict], dict[str, int
 def _system(run: Path) -> tuple[dict[str, list[tuple[str, dict]]], list[dict]]:
     review = json.loads((run / "2_contract_review_result.json").read_text(encoding="utf-8"))
     adjs = review.get("adjustments", [])  # 수정 금액은 2번 계산 단계가 2번 결과에 함께 둔다
-    calc_status = {(a["review_id"], a["assertion"], a["calc"], tuple(a["txn_ids"])): a["status"] for a in adjs}
+    calc_status = {(a["review_id"], a["assertion"], tuple(a["txn_ids"])): a["status"] for a in adjs}
     by_txn: dict[str, list[tuple[str, dict]]] = {}
     for r in review["reviews"]:
         for f in r["findings"]:
             if f["status"] == "ok":
                 continue
             # 그래프 인계와 같은 규칙: 계산 보류는 자료요청, 사람에게 넘어간 단위·계산 확정 못 함은 사람 검토
-            status = calc_status.get((r["review_id"], f["assertion"], f.get("calc"), tuple(f["txn_ids"])))
+            status = calc_status.get((r["review_id"], f["assertion"], tuple(f["txn_ids"])))
             kind = "자료요청" if f["status"] == "insufficient" or status == "pending" else \
                 "사람 검토" if r.get("needs_human") or status == "review" or f["status"] == "judgment" \
                 else "오류"

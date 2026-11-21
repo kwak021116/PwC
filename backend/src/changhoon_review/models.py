@@ -293,15 +293,3 @@ class AgentReviewResponse(BaseModel):
     processing_state: Literal["WaitingHuman", "Completed", "Rework"]
     allowed_actions: list[Literal["Approve", "Reject", "AddEvidence", "CreateRequest"]]
     human_review: dict[str, Any] | None = None
-
-
-class AgentReviewRequest(BaseModel):
-    """Envelope accepted by the local API and the connected frontend."""
-
-    package: ReviewPackage
-
-
-class ApprovalRequest(BaseModel):
-    expected_case_version: int = Field(ge=1)
-    decision: Literal["Approved", "Rejected"]
-    memo: str = Field(default="", max_length=2000)

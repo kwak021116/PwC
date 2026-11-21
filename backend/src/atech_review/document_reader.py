@@ -1,18 +1,30 @@
-"""PDF 증빙을 페이지별로 읽고 Screening 거래처와 연결한다."""
+"""PDF를 페이지별 텍스트로 읽는다. 거래처 이름 비교용 정규화도 둔다."""
 
 from __future__ import annotations
 
 import unicodedata
 from pathlib import Path
 
+from pydantic import BaseModel, Field
 from pypdf import PdfReader
-
-from .evidence_schema import DocumentPage, DocumentRecord
 
 _COMPANY_MARKS = ("주식회사", "㈜", "limited", "ltd", "incorporated", "inc", "company", "co")
 
 
+class DocumentPage(BaseModel):
+    page: int = Field(ge=1)
+    text: str
+    read_error: str | None = None
+
+
+class DocumentRecord(BaseModel):
+    file_name: str = Field(min_length=1)
+    pages: list[DocumentPage] = Field(default_factory=list)
+    read_error: str | None = None
+
+
 def normalize_match_text(value: str) -> str:
+    """이름 비교용: 회사 형태 표시(주식회사·Ltd 등)와 기호를 빼고 소문자로."""
     text = unicodedata.normalize("NFC", value).casefold()
     for mark in _COMPANY_MARKS:
         text = text.replace(mark, "")
@@ -24,7 +36,7 @@ def read_pdf(path: Path) -> DocumentRecord:
     try:
         reader = PdfReader(path)
     except Exception as exc:  # noqa: BLE001
-        return DocumentRecord(document_id=file_name, file_name=file_name, read_error=f"PDF 열기 실패: {exc}")
+        return DocumentRecord(file_name=file_name, read_error=f"PDF 열기 실패: {exc}")
     pages: list[DocumentPage] = []
     errors: list[str] = []
     for number, page in enumerate(reader.pages, start=1):
@@ -34,37 +46,4 @@ def read_pdf(path: Path) -> DocumentRecord:
             message = f"{number}페이지 읽기 실패: {exc}"
             errors.append(message)
             pages.append(DocumentPage(page=number, text="", read_error=message))
-    return DocumentRecord(
-        document_id=file_name, file_name=file_name, pages=pages, read_error=" / ".join(errors) or None
-    )
-
-
-def build_catalog(data_dir: Path) -> list[DocumentRecord]:
-    return [read_pdf(path) for path in sorted(data_dir.glob("*.pdf"), key=lambda item: item.name)]
-
-
-def link_documents(counterparty_name: str, catalog: list[DocumentRecord]) -> list[DocumentRecord]:
-    party = normalize_match_text(counterparty_name)
-    if len(party) < 3:
-        return []
-    linked: list[DocumentRecord] = []
-    for document in catalog:
-        stem = normalize_match_text(Path(document.file_name).stem)
-        text = normalize_match_text(" ".join(page.text for page in document.pages))
-        reasons = []
-        if party in stem or stem in party:
-            reasons.append("counterparty_name_in_filename")
-        if party in text:
-            reasons.append("counterparty_name_in_content")
-        if reasons:
-            linked.append(document.model_copy(update={"match_reasons": reasons}))
-    return linked
-
-
-def format_document_bundle(documents: list[DocumentRecord]) -> str:
-    sections: list[str] = []
-    for document in documents:
-        sections.append(f"## {document.document_id}")
-        for page in document.pages:
-            sections.append(f"[page {page.page}]\n{page.text}")
-    return "\n\n".join(sections)
+    return DocumentRecord(file_name=file_name, pages=pages, read_error=" / ".join(errors) or None)
