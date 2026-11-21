@@ -220,6 +220,8 @@ def route(txns: list[Transaction], review: ContractReviewResult, closing: date, 
             case_id = f"CR{n:03d}" + (f"-{k}{ledger}" if len(groups) > 1 else "")
             ids = {t.txn_id for t in rows}
             fs = [f for f in issues if ids & set(f.txn_ids)]
-            adjs = [calcs[k] for f in fs if (k := adjustment_key(r.review_id, f)) in calcs]
+            # 같은 주장·같은 거래의 판정이 둘이면 같은 계산을 가리킨다: 한 번만 넘긴다 (calculation_id 중복 방지)
+            adjs = list({calcs[k].calc_id: calcs[k] for f in fs
+                         if (k := adjustment_key(r.review_id, f)) in calcs}.values())
             out.packages.append(_package(case_id, r, rows, fs, terms, page_text, closing, run_id, adjs))
     return out

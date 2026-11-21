@@ -59,6 +59,7 @@ _FINDING = {
         "status": {"type": "string", "enum": ["issue", "insufficient"]},
         "summary": {"type": "string"},
         "expected": _NS, "recorded": _NS,  # 오류 의심: 기준상 처리 / 회사가 한 처리
+        "decisive_fact": _NS,  # 자료 부족: 무엇이 확인되면 결론이 정해지는지
         "quotes": {"type": "array", "items": {
             "type": "object", "additionalProperties": False,
             "properties": {"file": {"type": "string"}, "page": _NI, "text": {"type": "string"}},
@@ -67,7 +68,7 @@ _FINDING = {
         "ledger_check": {"anyOf": [QUERY_SCHEMA, {"type": "null"}]},
         "missing_item": _NS,
     },
-    "required": ["txn_ids", "assertion", "status", "summary", "expected", "recorded", "quotes", "amount", "ledger_check", "missing_item"],
+    "required": ["txn_ids", "assertion", "status", "summary", "expected", "recorded", "decisive_fact", "quotes", "amount", "ledger_check", "missing_item"],
 }
 ANSWER_SCHEMA: dict[str, Any] = {
     "type": "object", "additionalProperties": False,
@@ -323,6 +324,8 @@ def _summary(item: dict[str, Any], status: str) -> str:
     text = item.get("summary") or "-"
     if status == "issue" and item.get("expected") and item.get("recorded"):
         return f"{text} (기준: {item['expected'].strip()} / 회사 처리: {item['recorded'].strip()})"
+    if status == "insufficient" and (fact := (item.get("decisive_fact") or "").strip()):
+        return f"{text} (확인할 사실: {fact})"
     return text
 
 
@@ -391,6 +394,13 @@ def check_answer(s: Session, raw: dict[str, Any], last: bool,
                     continue
                 status, need, calcs = "insufficient", "수정 금액을 정할 자료", []
                 errors.append(f"판정 {n}: 금액식이 통과하지 못해 자료 부족으로 둠 — {exc}")  # 마지막이면 기록으로
+        if status == "insufficient" and not (item.get("decisive_fact") or "").strip() and need != "수정 금액을 정할 자료":
+            if not last:
+                errors.append(f"판정 {n}: 자료 부족에는 decisive_fact(무엇이 확인되면 결론이 정해지는지)가 필요함. "
+                              "적을 수 없으면 적정이므로 findings에서 뺄 것")
+                continue
+            errors.append(f"판정 {n}: decisive_fact가 없어 버림")
+            continue
         if status == "insufficient" and not need:
             if not last:
                 errors.append(f"판정 {n}: 자료 부족에는 missing_item이 필요함")

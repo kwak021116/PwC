@@ -79,7 +79,7 @@ NO_HIT = query(amount_min=39_000, amount_max=39_000)
 
 def _finding(**kw):
     return {"txn_ids": ["T1", "T2"], "assertion": "completeness", "status": "issue", "summary": "s",
-            "expected": "장려금 39,000원 계상", "recorded": "원장에 장려금 없음",
+            "expected": "장려금 39,000원 계상", "recorded": "원장에 장려금 없음", "decisive_fact": None,
             "quotes": [{"file": "c.pdf", "page": 1, "text": "전체 금액의 3%를 장려금으로 지급한다"}],
             "amount": INCENTIVE, "ledger_check": NO_HIT, "missing_item": None} | kw
 
@@ -157,3 +157,29 @@ def test_issue_must_show_expected_vs_recorded_ledger_check_and_positive_amount()
     assert "음수" in errors[0]
     out, errors, _ = check_answer(s, _answer(_finding()), last=False)
     assert not errors and "기준: 장려금 39,000원 계상" in out[0].finding.summary
+
+
+def test_insufficient_needs_the_fact_that_would_decide_it():
+    s = session()
+    vague = _finding(status="insufficient", amount=[], ledger_check=None, missing_item="연간 전체 내역")
+    errors = check_answer(s, _answer(vague), last=False)[1]
+    assert "decisive_fact" in errors[0]
+    out, _, dropped = check_answer(s, _answer(vague), last=True)
+    assert not out and "decisive_fact" in dropped[0]  # 결론을 바꿀 사실을 못 적으면 자료요청이 아니다
+    sharp = vague | {"decisive_fact": "연간 실적이 1,000,000원을 넘으면 장려금 누락"}
+    out, errors, _ = check_answer(s, _answer(sharp), last=False)
+    assert not errors and "확인할 사실" in out[0].finding.summary
+
+
+def test_two_findings_on_the_same_calculation_hand_off_once():
+    answers = iter([_answer(_finding(), _finding(summary="같은 판단을 다른 말로"))])
+    cfg = load_yaml("contract_review.yaml")
+    matching = MatchingResult(bundles=[], total_transactions=0)
+    findings, adjs, *_ = review_bundle(unit(), TXNS, matching, CLOSING, cfg,
+                                       lambda *a: (next(answers), 0.0), PAGES)
+    review = ContractReviewResult(reviews=[BundleReview(review_id="계약 K-1", counterparty_names=["거래처A"],
+                                                        txn_ids=["T1", "T2", "T3"], findings=findings)],
+                                  adjustments=adjs)
+    out = route(TXNS, review, CLOSING, lambda f, p: PAGES.get(f, {}).get(p))
+    ids = [r.calculation_id for r in out.packages[0].calculation.results]
+    assert len(findings) == 2 and len(ids) == len(set(ids))
