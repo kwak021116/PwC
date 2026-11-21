@@ -53,7 +53,7 @@ def search_ledger(query: dict[str, Any], txns: list[Transaction]) -> list[Transa
                 or q.get("counterparty") and normalize_match_text(q["counterparty"]) != normalize_match_text(t.counterparty_name)
                 or q.get("contract_no") and (t.contract_no or "") != q["contract_no"]
                 or q.get("date_from") and d < q["date_from"] or q.get("date_to") and d > q["date_to"]
-                or "amount_min" in q and t.amount < q["amount_min"] or "amount_max" in q and t.amount > q["amount_max"]
+                or "amount_min" in q and abs(t.amount) < q["amount_min"] or "amount_max" in q and abs(t.amount) > q["amount_max"]
                 or "quantity" in q and t.quantity != q["quantity"]):
             continue
         texts = {"item_contains": t.item_name, "account_contains": t.account_name, "memo_contains": t.memo}
@@ -96,7 +96,7 @@ def check_choice(item: Ambiguous, chosen: list[str], seen: set[str], by_id: dict
     if line is None:
         return None
     picked = [by_id[i] for i in chosen]
-    if line.amount and sum(t.amount for t in picked) != line.amount:  # 금액 0·없음은 합계를 따지지 않는다
+    if line.amount and abs(sum(t.amount for t in picked)) != abs(line.amount):  # 금액 0·없음은 합계를 따지지 않는다
         return f"고른 거래 합계 {sum(t.amount for t in picked):,} ≠ 문서 금액 {line.amount:,}"
     if line.is_period and any(not (line.period_from <= t.date <= line.period_to) for t in picked):  # type: ignore[operator]
         return "기간 밖의 거래를 골랐음"
@@ -116,7 +116,7 @@ def verifiable(line: DocumentLine | None, chosen: list[Transaction], txns: list[
     if line.is_period or line.date:
         return True
     parties = {t.counterparty_name for t in chosen}
-    return sum(t.counterparty_name in parties and t.amount == line.amount for t in txns) <= 1
+    return sum(t.counterparty_name in parties and abs(t.amount) == abs(line.amount) for t in txns) <= 1
 
 
 # ── 에이전트 검색 루프 ───────────────────────────────────────────────

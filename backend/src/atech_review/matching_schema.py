@@ -160,6 +160,7 @@ class ContractBundle(BaseModel):
     counterparty_names: list[str] = Field(default_factory=list)
     contract_documents: list[DocumentRef] = Field(min_length=1)
     evidence_documents: list[DocumentRef] = Field(default_factory=list)
+    other_documents: list[DocumentRef] = Field(default_factory=list)  # 거래에 이어졌지만 종류를 정하지 못한 문서 (가격 승인서 등)
     transactions: list[Transaction] = Field(default_factory=list)
     matches: list[TxnMatch] = Field(default_factory=list)
 
@@ -177,6 +178,8 @@ class ContractBundle(BaseModel):
             raise ValueError(f"{self.contract_no}: contract_documents에는 계약서만 둡니다.")
         if any(d.role != "evidence" for d in self.evidence_documents):
             raise ValueError(f"{self.contract_no}: evidence_documents에는 이행 증빙만 둡니다.")
+        if any(d.role != "unknown" for d in self.other_documents):
+            raise ValueError(f"{self.contract_no}: other_documents에는 종류를 정하지 못한 문서만 둡니다.")
         if [m.txn_id for m in self.matches] != self.txn_ids:
             raise ValueError(f"{self.contract_no}: matches와 transactions의 거래 순서가 같아야 합니다.")
         files = {d.file_name for d in self.contract_documents}

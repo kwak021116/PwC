@@ -437,7 +437,7 @@ def document_list(matching: MatchingResult) -> list[dict[str, Any]]:
     """입력 폴더의 모든 문서 (1번 해석 요약). 1번에서 어느 거래에도 안 이어진 문서는 표시한다."""
     refs: dict[str, tuple[DocumentRef, str]] = {}
     for b in matching.bundles:
-        for d in [*b.contract_documents, *b.evidence_documents]:
+        for d in [*b.contract_documents, *b.evidence_documents, *b.other_documents]:
             refs.setdefault(d.file_name, (d, f"계약 {b.contract_no}"))
     for m in matching.unbundled:
         for d in m.documents:

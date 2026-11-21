@@ -93,7 +93,7 @@ def _match_line(line: DocumentLine, cands: list[Transaction],
             if len(pool) == 1 and matched:
                 return pool, " · ".join(matched) + " 일치 (금액 없음)"
         return None, "금액이 없는 줄 (기록 없음 확인 등) — 어떤 거래와 관련된 줄인지 판단 필요"
-    same = [t for t in cands if t.amount == line.amount]
+    same = [t for t in cands if abs(t.amount) == abs(line.amount)]  # 환급·차감은 원장 음수, 문서 양수
     extra: list[str] = []
     if len(same) > 1:
         same, extra = _narrow(same, line, window)
@@ -149,7 +149,7 @@ def link_by_code(txns: list[Transaction], facts: dict[str, DocumentFacts],
             id_txns = [by_id[i] for i in doc.txn_ids if i in by_id]
             # 전표번호로 이미 이은 거래와 금액(·거래처)이 같은 줄은 그 거래의 줄이다 → 줄 단위로 다시 잇지 않는다
             extra = [ln for ln in doc.lines if ln.kind != "other" and not any(
-                t.amount == ln.amount and (not ln.counterparty or same_party(ln.counterparty, t.counterparty_name))
+                ln.amount is not None and abs(t.amount) == abs(ln.amount) and (not ln.counterparty or same_party(ln.counterparty, t.counterparty_name))
                 for t in id_txns)]
             if extra:
                 rest = [t for t in scope if t.txn_id not in set(ids)]
@@ -166,9 +166,9 @@ def link_by_code(txns: list[Transaction], facts: dict[str, DocumentFacts],
             if doc.kind != "contract" and amount_lines:
                 _link_lines(doc.model_copy(update={"lines": amount_lines}), by_contract, "contract_no",
                             "계약번호 + ", trial, window)
-            amounts = {t.amount for t in by_contract}
+            amounts = {abs(t.amount) for t in by_contract}
             # 계약서는 금액 줄(계약금액 등)이 있어도 계약 단위로 잇는다. 증빙은 금액이 맞는 거래로 좁힌다
-            if doc.kind != "contract" and (trial.links or any(ln.amount in amounts for ln in amount_lines)):
+            if doc.kind != "contract" and (trial.links or any(abs(ln.amount) in amounts for ln in amount_lines)):
                 out.links += trial.links  # 같은 금액이 여럿이면 에이전트 판단으로
                 out.ambiguous += trial.ambiguous
             else:  # 계약서이거나, 적힌 금액이 어느 거래금액과도 다르면(원가·재고 등) 계약 단위로 잇는다

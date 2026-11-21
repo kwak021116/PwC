@@ -430,3 +430,34 @@ def test_one_bundle_per_contract_with_empty_and_shared():
     assert by_no["K-1"].txn_ids == ["T1"] and by_no["R-9"].txn_ids == ["T1", "T2"] and by_no["Z-0"].txn_ids == []
     assert result.bundle_stats == {"묶음": 3, "거래 0건 묶음": 1, "여러 묶음에 든 거래": 1}
     assert result.stats == {"연결됨": 1, "일부만": 1, "없음": 0} and not result.unlinked_documents
+
+
+def test_negative_ledger_amount_matches_document_amount_by_size():
+    """환급·차감: 원장은 음수, 문서는 양수로 적는다. 금액은 크기로 비교한다."""
+    txns = [txn("T1", -24, date(2026, 10, 5)), txn("T2", 100, date(2026, 10, 5))]
+    line = DocumentLine(amount=24, date=date(2026, 10, 5))
+    assert [t.txn_id for t in _match_line(line, txns)[0]] == ["T1"]
+    item = Ambiguous("e.pdf", line, "test")
+    assert check_choice(item, ["T1"], {"T1"}, {t.txn_id: t for t in txns}) is None
+    assert [t.txn_id for t in search_ledger({"amount_min": 24, "amount_max": 24}, txns)] == ["T1"]
+
+
+def test_amendment_sharing_original_contract_no_joins_one_bundle():
+    """변경계약이 원계약 번호를 계약번호로 적으면 원계약과 한 묶음이 된다."""
+    txns = [txn("T1", 100, date(2026, 1, 5)), txn("T2", -20, date(2026, 10, 5))]
+    facts = {"c.pdf": doc("c.pdf", kind="contract", document_no="K-1", contract_nos=["K-1"]),
+             "c-am.pdf": doc("c-am.pdf", kind="contract", document_no="K-1-AM1", contract_nos=["K-1-AM1", "K-1"])}
+    links = [Link("T1", "c.pdf", None, "contract_no", "k"), Link("T2", "c-am.pdf", None, "contract_no", "k")]
+    result = assemble(txns, links, facts)
+    assert len(result.bundles) == 1 and result.bundles[0].txn_ids == ["T1", "T2"]
+    assert {d.file_name for d in result.bundles[0].contract_documents} == {"c.pdf", "c-am.pdf"}
+
+
+def test_linked_document_of_unknown_kind_stays_in_bundle():
+    """종류를 정하지 못한 문서(other)도 거래에 이어졌으면 묶음에 남아 2번이 본다 (조용히 빠지지 않는다)."""
+    txns = [txn("T1", 100, date(2026, 1, 5))]
+    facts = {"c.pdf": doc("c.pdf", kind="contract", document_no="K-1"), "price.pdf": doc("price.pdf", kind="other")}
+    links = [Link("T1", "c.pdf", None, "contract_no", "k"), Link("T1", "price.pdf", None, "contract_no", "k")]
+    result = assemble(txns, links, facts)
+    assert [d.file_name for d in result.bundles[0].other_documents] == ["price.pdf"]
+    assert not result.unlinked_documents

@@ -124,12 +124,14 @@ def assemble(
                                         for d in matches[t.txn_id].documents)]
         ms = [matches[t.txn_id] for t in group]
         evidence = {(d.file_name, d.page): d for m in ms for d in m.documents if d.role == "evidence"}
+        other = {(d.file_name, d.page): d for m in ms for d in m.documents if d.role == "unknown"}  # 2번도 보게 한다
         names = sorted({t.counterparty_name for t in group}) or sorted(
             {n for f in files for n in facts[f].counterparties})
         bundles.append(ContractBundle(
             contract_no=_group_no(files, group, facts), counterparty_names=names,
             contract_documents=[document_ref(f, None, facts, ledger_contracts) for f in sorted(files)],
-            evidence_documents=list(evidence.values()), transactions=group, matches=ms,
+            evidence_documents=list(evidence.values()), other_documents=list(other.values()),
+            transactions=group, matches=ms,
         ))
     bundles.sort(key=lambda b: b.contract_no)
     linked_files = {link.file_name for link in links}

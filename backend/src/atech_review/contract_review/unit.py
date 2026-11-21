@@ -37,7 +37,7 @@ def build_units(txns: list[Transaction], matching: MatchingResult) -> list[Revie
         review_id=f"계약 {b.contract_no}", contract_no=b.contract_no, counterparty_names=b.counterparty_names,
         txns=b.transactions, matches={m.txn_id: m for m in b.matches},
         contract_files=sorted({d.file_name for d in b.contract_documents}),
-        evidence_files=sorted({d.file_name for d in b.evidence_documents}),
+        evidence_files=sorted({d.file_name for d in [*b.evidence_documents, *b.other_documents]}),
     ) for b in matching.bundles if b.transactions]
     groups: dict[str, list] = defaultdict(list)
     for m in matching.unbundled:
@@ -46,7 +46,7 @@ def build_units(txns: list[Transaction], matching: MatchingResult) -> list[Revie
         units.append(ReviewUnit(
             review_id=f"증빙만 {name}", contract_no=None, counterparty_names=[name],
             txns=[by_id[m.txn_id] for m in ms], matches={m.txn_id: m for m in ms},
-            evidence_files=sorted({d.file_name for m in ms for d in m.documents if d.role == "evidence"}),
+            evidence_files=sorted({d.file_name for m in ms for d in m.documents if d.role in ("evidence", "unknown")}),
         ))
     used = Counter(f for u in units for f in u.evidence_files)
     for u in units:
