@@ -51,6 +51,22 @@ _STEP = {
     },
     "required": ["op", "txn_ids", "factors", "a", "b", "amount", "period_from", "period_to"],
 }
+# 수정 금액의 계산 종류. 에이전트는 종류와 값만 고르고, 식은 코드가 정한다 (calc_steps)
+CALC_TYPES = ["full", "prorate", "incentive", "rate_of", "amount_diff", "source_amount", "none"]
+_CALC = {
+    "type": "object", "additionalProperties": False,
+    "properties": {
+        "type": {"type": "string", "enum": CALC_TYPES},
+        "txn_ids": {"type": "array", "items": {"type": "string"}},
+        "period_from": _NS, "period_to": _NS,  # prorate: 대가의 전체 기간
+        "threshold": _NS, "rate": _NS,  # incentive·rate_of: 기준 금액, 율(소수)
+        "base": {"anyOf": [{"type": "string", "enum": ["total", "excess"]}, {"type": "null"}]},  # incentive
+        "evidence_amount": _NS,  # amount_diff: 증빙에 적힌 그 거래의 금액
+        "source_amount": _NS,  # source_amount: 원문에 적힌 금액
+    },
+    "required": ["type", "txn_ids", "period_from", "period_to", "threshold", "rate", "base", "evidence_amount",
+                 "source_amount"],
+}
 _FINDING = {
     "type": "object", "additionalProperties": False,
     "properties": {
@@ -59,18 +75,20 @@ _FINDING = {
         "status": {"type": "string", "enum": ["issue", "insufficient", "judgment"]},
         "summary": {"type": "string"},
         "expected": _NS, "recorded": _NS,  # 오류 의심: 기준상 처리 / 회사가 한 처리
+        "main_entry": _NS,  # 오류 의심: 바로잡는 주 분개 (차변 계정 / 대변 계정). amount는 이 분개의 금액
         "decisive_fact": _NS,  # 자료 부족: 무엇이 확인되면 결론이 정해지는지
         "judgment_point": _NS,  # 판단 필요: 어떤 해석이면 적정, 어떤 해석이면 오류인지
         "quotes": {"type": "array", "items": {
             "type": "object", "additionalProperties": False,
             "properties": {"file": {"type": "string"}, "page": _NI, "text": {"type": "string"}},
             "required": ["file", "page", "text"]}},
-        "amount": {"type": "array", "items": _STEP},
+        "calc": _CALC,  # 주 분개 금액: 계산 종류와 값 (계산은 코드)
         "ledger_check": {"anyOf": [QUERY_SCHEMA, {"type": "null"}]},
         "missing_item": _NS,
     },
-    "required": ["txn_ids", "assertion", "status", "summary", "expected", "recorded", "decisive_fact", "judgment_point",
-                 "quotes", "amount", "ledger_check", "missing_item"],
+    "required": ["txn_ids", "assertion", "status", "summary", "expected", "recorded", "main_entry", "decisive_fact",
+                 "judgment_point",
+                 "quotes", "calc", "ledger_check", "missing_item"],
 }
 ANSWER_SCHEMA: dict[str, Any] = {
     "type": "object", "additionalProperties": False,
@@ -234,6 +252,45 @@ def run_amount(s: Session, steps: list[dict[str, Any]]) -> list[Calc]:
     return done
 
 
+def _step(op: str, **kw: Any) -> dict[str, Any]:
+    return {"op": op, "txn_ids": [], "factors": [], "a": None, "b": None, "amount": None,
+            "period_from": None, "period_to": None} | kw
+
+
+def calc_steps(c: dict[str, Any], order: tuple[str, str] = ("#1", "#2")) -> list[dict[str, Any]]:
+    """계산 종류 → 금액식 단계. 값의 출처 확인과 실행은 run_amount가 한다."""
+    kind, ids = c.get("type"), list(c.get("txn_ids") or [])
+    total = _step("sum_transactions", txn_ids=ids)
+    if kind == "full":  # 거래 금액 전체를 취소·이연·재분류
+        return [total]
+    if kind == "prorate":  # 거래 금액 × 결산일 후 기간 ÷ 전체 기간
+        return [total, _step("prorate", amount="#1", period_from=c.get("period_from"), period_to=c.get("period_to"))]
+    if kind == "incentive":  # 거래 합계가 기준을 넘으면 (전체 또는 초과분) × 율
+        head = [total, _step("check_greater", a="#1", b=c.get("threshold"))]
+        if c.get("base") == "excess":
+            return [*head, _step("subtract", a="#1", b=c.get("threshold")), _step("multiply", factors=["#3", c.get("rate")])]
+        return [*head, _step("multiply", factors=["#1", c.get("rate")])]
+    if kind == "rate_of":  # 거래 합계 × 율
+        return [total, _step("multiply", factors=["#1", c.get("rate")])]
+    if kind == "amount_diff":  # 원장 금액과 증빙 금액의 차이 (큰 쪽 − 작은 쪽)
+        return [total, _step("source_value", a=c.get("evidence_amount")), _step("subtract", a=order[0], b=order[1])]
+    if kind == "source_amount":  # 원문에 적힌 금액 (원장에 없는 의무·추정액)
+        return [_step("source_value", a=c.get("source_amount"))]
+    if kind == "none":
+        raise ValueError("계산 종류 none: 정해진 계산으로 금액을 정할 수 없음")
+    raise ValueError(f"모르는 계산 종류 {kind}")
+
+
+def run_calc(s: Session, c: dict[str, Any] | None) -> list[Calc]:
+    """계산 종류와 값으로 수정 금액을 계산한다 (코드가 정한 식)."""
+    if not c:
+        raise ValueError("calc(계산 종류와 값)가 없음")
+    if c.get("type") == "amount_diff":  # 어느 쪽이 큰지는 계산해 봐야 안다
+        first = run_amount(s, calc_steps(c)[:2])
+        return run_amount(s, calc_steps(c, ("#1", "#2") if first[0].result >= first[1].result else ("#2", "#1")))
+    return run_amount(s, calc_steps(c))
+
+
 # ── 프롬프트 ─────────────────────────────────────────────────────────
 def _doc_text(pages: dict[int, str], limit: int) -> str:
     body = "\n".join(f"[page {p}]\n{t}" for p, t in sorted(pages.items()))
@@ -366,7 +423,8 @@ UNRECORDED = {"completeness", "valuation"}  # "원장에 없음"이 판정의 �
 def _summary(item: dict[str, Any], status: str) -> str:
     text = item.get("summary") or "-"
     if status == "issue" and item.get("expected") and item.get("recorded"):
-        return f"{text} (기준: {item['expected'].strip()} / 회사 처리: {item['recorded'].strip()})"
+        entry = f" / 수정 분개: {item['main_entry'].strip()}" if (item.get("main_entry") or "").strip() else ""
+        return f"{text} (기준: {item['expected'].strip()} / 회사 처리: {item['recorded'].strip()}{entry})"
     if status == "insufficient" and (fact := (item.get("decisive_fact") or "").strip()):
         return f"{text} (확인할 사실: {fact})"
     if status == "judgment" and (point := (item.get("judgment_point") or "").strip()):
@@ -411,6 +469,8 @@ def check_answer(s: Session, raw: dict[str, Any], last: bool,
             expected, recorded = (item.get("expected") or "").strip(), (item.get("recorded") or "").strip()
             if not expected or not recorded:
                 problem = "오류 의심에는 expected(기준상 처리)와 recorded(회사가 한 처리)가 필요함"
+            elif not (item.get("main_entry") or "").strip():
+                problem = "오류 의심에는 main_entry(바로잡는 주 분개: 차변 계정 / 대변 계정)가 필요함"
             elif item["assertion"] in UNRECORDED and not item.get("ledger_check"):
                 problem = "원장에 없다는 판정(완전성·평가)에는 ledger_check(이미 있다면 맞을 원장 조건)가 필요함"
             elif item["assertion"] == "occurrence" and s.row_check and (rows := _own_rows(s, ids)):
@@ -425,28 +485,29 @@ def check_answer(s: Session, raw: dict[str, Any], last: bool,
                 continue
             if problem:
                 amount_error = problem
+            elif (item.get("calc") or {}).get("type") == "none":  # 정해진 계산 종류가 없다고 답함: 회계사가 금액을 정함
+                amount_error = "정해진 계산 종류로 금액을 정할 수 없다고 답함"
             else:
                 try:
-                    calcs = run_amount(s, item.get("amount") or [])
+                    calcs = run_calc(s, item.get("calc"))
                     amount = amount_of(calcs)
                     if not amount:
-                        raise ValueError("수정 금액식이 없거나 결과가 0")
-                    if amount < 0:
-                        raise ValueError(f"수정 금액 {amount:,}이 음수 (고칠 크기를 양수로, 방향은 summary에)")
+                        raise ValueError("계산 결과가 0")
                     total = sum(s.seen[i].amount for i in ids)
                     # 원장에 없는 금액(완전성)이 아니면 수정 금액은 판정한 거래 금액 안이다
                     if item["assertion"] != "completeness" and abs(amount) > total:
-                        raise ValueError(f"수정 금액 {amount:,}이 판정한 거래 금액 합계 {total:,}보다 큼 (식을 확인할 것)")
+                        raise ValueError(f"수정 금액 {amount:,}이 판정한 거래 금액 합계 {total:,}보다 큼 (계산 종류·값을 확인할 것)")
                 except ValueError as exc:  # 전제 거짓(PremiseFailed) 포함
                     if not last:
                         errors.append(f"판정 {n}: {exc}")
                         continue
-                    amount_error = f"금액식: {exc}"
+                    amount_error = f"계산: {exc}"
             if amount_error:
                 # 다시 물어도 LLM이 오류를 유지했는데 코드 검증을 통과하지 못함: 어느 쪽이 맞는지 모르므로
                 # 버리지 않고(통과시키지 않고) 회계사가 확인한다 (검토 필요). 근거 인용이 없는 판정은 위에서 버린다
                 calcs = []
-                errors.append(f"판정 {n}: 코드 검증과 엇갈려 회계사 확인으로 넘김 — {amount_error}")
+                if last:  # 기록으로 남긴다 (첫 시도의 none은 다시 물을 이유가 아님)
+                    errors.append(f"판정 {n}: 코드 검증과 엇갈려 회계사 확인으로 넘김 — {amount_error}")
         if status == "insufficient" and not (item.get("decisive_fact") or "").strip():
             if not last:
                 errors.append(f"판정 {n}: 자료 부족에는 decisive_fact(무엇이 확인되면 결론이 정해지는지)가 필요함. "

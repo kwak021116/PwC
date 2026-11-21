@@ -15,6 +15,7 @@ from atech_review.contract_review.agent import (
     check_answer,
     review_bundle,
     run_amount,
+    run_calc,
 )
 from atech_review.contract_review.checks import ReviewUnit
 from atech_review.contract_review_schema import BundleReview, ContractReviewResult
@@ -57,6 +58,14 @@ INCENTIVE = [step("sum_transactions", txn_ids=["T1", "T2"]), step("check_greater
              step("multiply", factors=["#1", "0.03"])]
 
 
+def calc(kind, **kw):
+    return {"type": kind, "txn_ids": [], "period_from": None, "period_to": None, "threshold": None, "rate": None,
+            "base": None, "evidence_amount": None, "source_amount": None} | kw
+
+
+INCENTIVE_CALC = calc("incentive", txn_ids=["T1", "T2"], threshold="1000000", rate="0.03", base="total")
+
+
 def test_amount_steps_need_sourced_inputs():
     s = session()
     assert amount_of(run_amount(s, INCENTIVE)) == 39_000  # 합계 1,300,000 > 기준 → × 원문 율 3%
@@ -87,9 +96,10 @@ NO_HIT = query(amount_min=39_000, amount_max=39_000)
 def _finding(**kw):
     return {"txn_ids": ["T1", "T2"], "assertion": "completeness", "status": "issue", "summary": "s",
             "expected": "장려금 39,000원 계상", "recorded": "원장에 장려금 없음", "decisive_fact": None,
+            "main_entry": "판매장려금 / 미지급금",
             "judgment_point": None,
             "quotes": [{"file": "c.pdf", "page": 1, "text": "전체 금액의 3%를 장려금으로 지급한다"}],
-            "amount": INCENTIVE, "ledger_check": NO_HIT, "missing_item": None} | kw
+            "calc": INCENTIVE_CALC, "ledger_check": NO_HIT, "missing_item": None} | kw
 
 
 def _answer(*findings, reviewed=("T1", "T2", "T3")):
@@ -101,7 +111,7 @@ def test_answer_checks_quotes_amount_coverage_and_ledger():
     out, errors, _ = check_answer(s, _answer(_finding()), last=False)
     assert not errors and out[0].finding.status == "issue" and out[0].finding.values == {"amount": 39_000}
     bad = _answer(_finding(quotes=[{"file": "c.pdf", "page": 1, "text": "원문에 없는 문장입니다"}]),
-                  _finding(amount=[]), _finding(txn_ids=["T9"]), reviewed=["T1"])
+                  _finding(calc=None), _finding(txn_ids=["T9"]), reviewed=["T1"])
     out, errors, _ = check_answer(s, bad, last=False)
     assert not out and len(errors) == 4  # 빠진 거래, 인용 없음, 금액식 없음, 묶음 밖 거래
     out, errors, dropped = check_answer(s, bad, last=True)  # 마지막: 금액식이 없는 오류 의심은 금액 미확정으로
@@ -113,8 +123,7 @@ def test_answer_checks_quotes_amount_coverage_and_ledger():
     assert not routed.packages and [h["state"] for h in routed.human] == ["review"]
     assert review.adjustments[0].status == "review" and review.adjustments[0].amount is None
     assert not errors and len(dropped) == 4  # 버린 판정 3 (빠진 거래·인용 없음·묶음 밖) + 회계사 확인으로 넘긴 이유 1
-    below = _finding(amount=[step("sum_transactions", txn_ids=["T1"]), step("check_greater", a="#1", b="1000000"),
-                             step("multiply", factors=["#1", "0.03"])])
+    below = _finding(calc=INCENTIVE_CALC | {"txn_ids": ["T1"]})
     assert "전제" in check_answer(s, _answer(below), last=False)[1][0]  # 먼저 다시 묻는다
     out, _, dropped = check_answer(s, _answer(below), last=True)  # 끝까지 유지하면 버리지 않고 회계사 확인
     assert out[0].finding.status == "issue" and "전제" in out[0].amount_error and "전제" in dropped[0]
@@ -132,20 +141,20 @@ def test_answer_checks_quotes_amount_coverage_and_ledger():
 
 def test_amount_must_stay_within_the_transactions_unless_unrecorded():
     s = session()
-    too_big = _finding(assertion="cutoff", txn_ids=["T1"], amount=[step("source_value", a="1200000")])
+    too_big = _finding(assertion="cutoff", txn_ids=["T1"], calc=calc("source_amount", source_amount="1200000"))
     assert "보다 큼" in check_answer(s, _answer(too_big), last=False)[1][0]
 
 
 def test_accuracy_issue_is_rejected_when_the_ledger_amount_is_in_its_evidence():
     s = session()
-    raw = _answer(_finding(txn_ids=["T3"], assertion="accuracy", amount=[step("source_value", a="1200000")],
+    raw = _answer(_finding(txn_ids=["T3"], assertion="accuracy", calc=calc("source_amount", source_amount="1200000"),
                            quotes=[{"file": "e.pdf", "page": 1, "text": "대가 1,200,000원 선지급"}]))
     out, errors, _ = check_answer(s, raw, last=False)
     assert not out and "증빙 원문에 있음" in errors[0]
 
 
 def test_review_bundle_answers_once_retries_failures_and_hands_off():
-    answers = iter([_answer(_finding(amount=[])), _answer(_finding())])  # 1차: 금액식 없음 → 이유를 붙여 다시
+    answers = iter([_answer(_finding(calc=None)), _answer(_finding())])  # 1차: 금액식 없음 → 이유를 붙여 다시
     prompts = []
 
     def ask(instructions, prompt, schema, name):
@@ -156,7 +165,7 @@ def test_review_bundle_answers_once_retries_failures_and_hands_off():
     matching = MatchingResult(bundles=[], total_transactions=0)  # 문서 목록용 (이 테스트에서는 비어 있음)
     findings, adjs, human, _, _, calls = review_bundle(unit(), TXNS, matching, CLOSING, cfg, ask, PAGES)
     assert human is None and calls == 2 and [a.amount for a in adjs] == [39_000]
-    assert "금액식" in prompts[1]  # 실패 이유가 다음 요청에 붙는다
+    assert "calc" in prompts[1]  # 실패 이유가 다음 요청에 붙는다
     review = ContractReviewResult(reviews=[BundleReview(review_id="계약 K-1", counterparty_names=["거래처A"],
                                                         txn_ids=["T1", "T2", "T3"], findings=findings)],
                                   adjustments=adjs)
@@ -172,16 +181,31 @@ def test_issue_must_show_expected_vs_recorded_ledger_check_and_positive_amount()
     assert "expected" in errors[0]
     errors = check_answer(s, _answer(_finding(assertion="valuation", ledger_check=None)), last=False)[1]
     assert "ledger_check" in errors[0]  # 원장에 없다는 판정은 원장 확인이 필수
-    negative = [step("sum_transactions", txn_ids=["T1"]), step("subtract", a="#1", b="700000")]
-    errors = check_answer(s, _answer(_finding(assertion="cutoff", txn_ids=["T1"], amount=negative)), last=False)[1]
-    assert "음수" in errors[0]
     out, errors, _ = check_answer(s, _answer(_finding()), last=False)
     assert not errors and "기준: 장려금 39,000원 계상" in out[0].finding.summary
 
 
+def test_agent_picks_a_calculation_type_and_code_computes_the_amount():
+    s = session()
+    assert amount_of(run_calc(s, calc("full", txn_ids=["T1", "T2"]))) == 1_300_000
+    assert amount_of(run_calc(s, calc("prorate", txn_ids=["T3"], period_from="2026-12-01",
+                                      period_to="2027-11-30"))) == 1_100_000  # 12개월 중 결산일 후 11개월
+    assert amount_of(run_calc(s, INCENTIVE_CALC)) == 39_000
+    assert amount_of(run_calc(s, INCENTIVE_CALC | {"base": "excess"})) == 9_000  # (1,300,000 − 1,000,000) × 3%
+    assert amount_of(run_calc(s, calc("rate_of", txn_ids=["T1", "T2"], rate="0.03"))) == 39_000
+    assert amount_of(run_calc(s, calc("amount_diff", txn_ids=["T1"], evidence_amount="1000000"))) == 400_000  # 큰 − 작은
+    assert amount_of(run_calc(s, calc("source_amount", source_amount="1200000"))) == 1_200_000
+    with pytest.raises(ValueError, match="출처"):  # 값은 원장·원문에 있어야 한다
+        run_calc(s, calc("rate_of", txn_ids=["T1"], rate="0.05"))
+    with pytest.raises(ValueError, match="전제"):  # 기준을 넘지 않으면 장려금 오류가 성립하지 않음
+        run_calc(s, INCENTIVE_CALC | {"txn_ids": ["T1"]})
+    out, errors, _ = check_answer(s, _answer(_finding(calc=calc("none"))), last=False)  # 정할 수 없다고 하면
+    assert not errors and "정해진 계산 종류" in out[0].amount_error  # 다시 묻지 않고 바로 회계사 확인
+
+
 def test_insufficient_needs_the_fact_that_would_decide_it():
     s = session()
-    vague = _finding(status="insufficient", amount=[], ledger_check=None, missing_item="연간 전체 내역")
+    vague = _finding(status="insufficient", calc=None, ledger_check=None, missing_item="연간 전체 내역")
     errors = check_answer(s, _answer(vague), last=False)[1]
     assert "decisive_fact" in errors[0]
     out, _, dropped = check_answer(s, _answer(vague), last=True)
@@ -193,7 +217,7 @@ def test_insufficient_needs_the_fact_that_would_decide_it():
 
 def test_judgment_needs_the_point_where_conclusions_split():
     s = session()
-    open_ = _finding(status="judgment", amount=[], ledger_check=None, expected=None, recorded=None)
+    open_ = _finding(status="judgment", calc=None, ledger_check=None, expected=None, recorded=None)
     errors = check_answer(s, _answer(open_), last=False)[1]
     assert "judgment_point" in errors[0]
     out, _, dropped = check_answer(s, _answer(open_), last=True)
@@ -206,9 +230,9 @@ def test_judgment_needs_the_point_where_conclusions_split():
 
 def test_judgment_goes_to_review_and_insufficient_to_hold():
     s = session()
-    judged = _finding(status="judgment", txn_ids=["T1"], amount=[], ledger_check=None, expected=None, recorded=None,
+    judged = _finding(status="judgment", txn_ids=["T1"], calc=None, ledger_check=None, expected=None, recorded=None,
                       judgment_point="해석 A면 적정, 해석 B면 오류")
-    waiting = _finding(status="insufficient", txn_ids=["T2"], amount=[], ledger_check=None, expected=None,
+    waiting = _finding(status="insufficient", txn_ids=["T2"], calc=None, ledger_check=None, expected=None,
                        recorded=None, missing_item="검수확인서", decisive_fact="검수일이 결산일 뒤면 기간귀속 오류")
     findings = [c.finding for c in check_answer(s, _answer(judged, waiting), last=False)[0]]
     review = ContractReviewResult(reviews=[BundleReview(review_id="계약 K-1", counterparty_names=["거래처A"],
@@ -246,7 +270,7 @@ def test_occurrence_issue_gets_the_transactions_own_row_back_once():
     pages = dict(PAGES) | {"e.pdf": {1: "거래처A 공급가액 900,000원", 2: "거래처A 2026-12-01\n공급가액 600,000원\n이행·검수"}}
     s = Session(unit(), list(TXNS), CLOSING, pages, seen={t.txn_id: t for t in TXNS}, row_check=True)
     claim = _finding(assertion="occurrence", txn_ids=["T1"], ledger_check=None,
-                     amount=[step("sum_transactions", txn_ids=["T1"])],
+                     calc=calc("full", txn_ids=["T1"]),
                      quotes=[{"file": "e.pdf", "page": 1, "text": "거래처A 공급가액 900,000원"}])
     errors = check_answer(s, _answer(claim), last=False)[1]
     assert "e.pdf 2쪽" in errors[0] and "600,000원" in errors[0]  # 판정을 버리지 않고 행을 보여 준다

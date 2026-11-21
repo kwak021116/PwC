@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import operator
 import os
+import uuid
 from collections import Counter
 from datetime import date, datetime
 from functools import cache
@@ -226,7 +227,8 @@ def build_graph(checkpointer: Any = None):
 
 def initial_state(data_dir: Path, opinion: bool, out_root: Path | None = None) -> State:
     name = data_dir.parent.name if data_dir.name == "INPUT" else data_dir.name
-    run_id = f"{datetime.now():%Y%m%d_%H%M%S}_{name}"
+    # 같은 초에 여러 실행을 띄워도 결과 폴더가 겹치지 않게 짧은 무작위 꼬리를 붙인다
+    run_id = f"{datetime.now():%Y%m%d_%H%M%S}_{uuid.uuid4().hex[:6]}_{name}"
     out = (out_root or PROJECT_ROOT / "outputs" / "graph") / run_id
     return {"data_dir": str(data_dir), "out_dir": str(out), "run_id": run_id, "opinion": opinion,
             "agent_results": []}

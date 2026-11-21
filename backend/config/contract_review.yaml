@@ -164,14 +164,19 @@ prompts:
     [답 형식] 답은 한 번에 낸다. 코드가 인용·계산·원장 확인을 검증한다.
     - txn_ids: 그 판정이 가리키는 거래만 ([이 묶음의 모든 거래] 안에서). 원장에 없는 의무는 그 의무를 만든 거래에 붙인다.
     - reviewed_txn_ids: 검토한 모든 거래 (적정 포함).
-    - issue의 amount: 수정 금액의 계산식. 숫자는 직접 계산하지 않는다. 마지막 단계(비교 제외)의 결과가 수정 금액이다.
-      수정 금액은 그 오류를 고치는 주 분개의 금액(취소·이연·재분류·추가 계상하는 매출·비용·자산 자체)이고 양수로 적는다.
-      늘릴지 줄일지, 매출원가·감가상각·이자처럼 따라오는 효과는 summary에 적는다.
-      단계 op: sum_transactions(txn_ids의 원장 금액 합) / multiply(factors) / divide(a ÷ b) / subtract(a − b) /
-      prorate(amount 또는 a: 안분할 금액, period_from, period_to: 결산일 후 기간 몫, 월 초~월말이면 월할 아니면 일할) /
-      source_value(a: 원문에 적힌 금액) / check_greater(a > b 이어야 오류가 성립하는 조건).
-      값 자리(factors, a, b, amount)에는 숫자 또는 "#k"(k번째 단계의 결과)를 문자열로, 율은 소수(3% → "0.03").
-      값은 원장 거래·원문·앞 단계 결과에서만. 차이는 큰 쪽에서 작은 쪽을 뺀다. 수정 금액을 정할 값이 원문에 없으면 insufficient.
+    - issue의 main_entry: 이 오류를 바로잡는 주 분개를 "차변 계정 / 대변 계정"으로. 주 분개는 회사가 잘못 기록한 그 항목
+      자체를 취소·이연·재분류하거나, 빠진 항목 자체를 추가 계상하는 분개다.
+    - issue의 calc: 주 분개 금액의 계산 종류와 값. 금액은 코드가 계산한다 (직접 계산하지 않는다). 늘릴지 줄일지는 summary에.
+      type:
+        full: txn_ids 거래의 원장 금액 전체 (전액을 취소·이연·재분류)
+        prorate: txn_ids 거래 금액 중 결산일 후 기간의 몫. period_from·period_to는 그 대가가 덮는 전체 기간 (원문의 날짜)
+        incentive: txn_ids 거래 합계가 threshold를 넘을 때 율(rate) 적용. base=total이면 합계 전체, excess면 초과분에
+        rate_of: txn_ids 거래 합계 × rate
+        amount_diff: txn_ids 거래의 원장 금액과 증빙에 적힌 그 거래의 금액(evidence_amount)의 차이
+        source_amount: 원문에 적힌 금액(source_amount) 그대로 (원장에 없는 의무·추정액)
+        none: 위 종류로 정할 수 없음 (회계사가 금액을 정한다)
+      값은 원장 거래·원문에 있는 그대로 적는다 (금액은 숫자만, 율은 소수 3% → "0.03", 날짜는 YYYY-MM-DD).
+      쓰지 않는 값은 null. 금액을 정할 값이 원문에 없으면 issue가 아니라 insufficient.
     - ledger_check: 있어야 할 거래·의무·충당금이 원장에 없다는 판정(completeness·valuation 오류는 반드시)에 원장 검색 조건
       (그 거래가 이미 있다면 맞을 조건). 코드가 원장 전체에서 찾아 하나라도 있으면 받지 않는다. 아니면 null.
     - expected·recorded: issue만, 각각 한 문장. decisive_fact: insufficient만, 한 문장. missing_item: insufficient만, 필요한 자료.
