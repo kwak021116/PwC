@@ -7,10 +7,11 @@
 
 from __future__ import annotations
 
+import re
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from ..config import PROJECT_ROOT
@@ -53,12 +54,27 @@ def unimplemented(path: str):
 @app.get("/", include_in_schema=False)
 @app.get("/index.html", include_in_schema=False)
 def index():
-    return FileResponse(FRONTEND / "index.html", headers={"Cache-Control": "no-cache"})
+    """스크립트·스타일 주소에 파일 수정 시각을 붙인다: 프론트를 고치면 브라우저가 캐시 대신 새 파일을 받는다."""
+    def versioned(m: re.Match) -> str:
+        path = FRONTEND / m.group(2)
+        return f'{m.group(1)}="{m.group(2)}?v={int(path.stat().st_mtime)}"' if path.is_file() else m.group(0)
+
+    html = re.sub(r'(src|href)="([^":?]+\.(?:js|css))"', versioned, (FRONTEND / "index.html").read_text(encoding="utf-8"))
+    return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
 
 
-app.mount("/assets", StaticFiles(directory=FRONTEND / "assets"), name="assets")
-app.mount("/js", StaticFiles(directory=FRONTEND / "js"), name="frontend-js")
-app.mount("/css", StaticFiles(directory=FRONTEND / "css"), name="frontend-css")
+class _Revalidated(StaticFiles):
+    """프론트를 고친 뒤 브라우저가 예전 JS·CSS를 쓰지 않게 매번 다시 확인시킨다 (변경 없으면 304)."""
+
+    def file_response(self, *args, **kwargs):
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
+app.mount("/assets", _Revalidated(directory=FRONTEND / "assets"), name="assets")
+app.mount("/js", _Revalidated(directory=FRONTEND / "js"), name="frontend-js")
+app.mount("/css", _Revalidated(directory=FRONTEND / "css"), name="frontend-css")
 
 
 @app.get("/{filename}", include_in_schema=False)

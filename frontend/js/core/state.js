@@ -72,7 +72,7 @@
 
   App.ui.uploadRunId = App.preferences.uploadRunId || null;
 
-  App.ui.firstVisit = !("datasetId" in App.preferences);
+  App.ui.wasReset = Boolean(App.preferences.wasReset); // "초기화"를 누른 브라우저는 빈 화면에서 시작
 
   App.ui.dashboardRun = null;
 
@@ -101,6 +101,7 @@
           runId: App.state.runId,
           jobs: App.state.jobs,
           uploadRunId: App.ui.uploadRunId,
+          wasReset: App.ui.wasReset && !App.state.datasetId,
         }),
       );
     } catch {}
