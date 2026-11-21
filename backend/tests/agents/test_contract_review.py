@@ -231,7 +231,8 @@ def test_cutoff_conflicting_evidence_dates_across_closing():
     two = {"e.pdf": DocumentReading(file_name="e.pdf", events=[event("acceptance", date(2026, 12, 30))]),
            "e2.pdf": DocumentReading(file_name="e2.pdf", events=[event("acceptance", date(2027, 1, 6), f="e2.pdf")])}
     found = check_cutoff(unit([txn("T1", 1, date(2026, 12, 29))], evidence=("e.pdf", "e2.pdf")), accept, two, CLOSING)
-    assert found == []  # 출고와 본선 적재처럼 다른 사건일 수도 있어 증빙 내용을 읽는 에이전트에게 넘긴다
+    # 같은 단계 증빙의 날짜가 결산일 앞뒤로 갈리면 상충: 어느 쪽도 고르지 않고 자료 부족
+    assert [(f.status, f.txn_ids) for f in found] == [("insufficient", ["T1"])] and "상충" in found[0].summary
 
 
 def test_recurring_event_with_period_satisfies_condition():
@@ -299,10 +300,12 @@ def test_judgment_keeps_only_assertions_it_was_asked_for():
 
     u = unit([txn("T1", 1, date(2026, 1, 1))])
     terms = [term(1, "right_obligation", right="lease")]
-    raw = {"findings": [_item(), _item(assertion="cutoff"), _item(assertion="completeness")]}
+    raw = {"findings": [_item(), _item(assertion="cutoff")]}  # 코드가 정하지 못한 인식 조건이 없으면 기간귀속은 버림
     findings, errors = check_judgment(raw, u, terms, allowed_assertions(terms))
     assert [f.assertion for f in findings] == ["classification"] and not errors
-    assert allowed_assertions([term(2, "recognition", trigger="other")]) == {"classification", "cutoff"}
+    always = {"classification", "valuation", "completeness"}  # 쟁점 검토는 모든 검토 단위에 같은 질문
+    assert allowed_assertions([]) == always
+    assert allowed_assertions([term(2, "recognition", trigger="other")]) == always | {"cutoff"}
 
 
 def test_agent_cutoff_status_is_decided_by_code_from_condition_date():
@@ -389,7 +392,8 @@ def test_contract_bundle_without_transactions_is_not_reviewed():
 
 # ── 보완: 성격·분류 상태, 충족일 범위, 진행 기준, 기간 단위 증빙, 부가세 ─────────────
 def test_classification_status_is_decided_by_code_from_treatments():
-    """에이전트가 'ok'로 답해도 기대 처리와 원장 처리가 다르거나 분리가 필요하면 오류 의심."""
+    """에이전트가 'ok'로 답해도 기대 처리와 원장 처리가 다르면 오류 의심.
+    분리가 필요한데 배분 가격이 없으면 자료 부족."""
     u = unit([txn("T1", 1, date(2026, 1, 1)), txn("T2", 1, date(2026, 1, 1), ledger="AP")])
     terms = [term(1, "right_obligation", right="other")]
     raw = {"findings": [
@@ -400,7 +404,8 @@ def test_classification_status_is_decided_by_code_from_treatments():
         _item(txn_ids=["T2"], expected_treatment=None),  # 기대 처리 없음 → 거절
     ]}
     findings, errors = check_judgment(raw, u, terms)
-    assert [f.status for f in findings] == ["ok", "issue", "issue"] and len(errors) == 2
+    assert [f.status for f in findings] == ["ok", "insufficient", "issue"] and len(errors) == 2
+    assert "개별 판매가격" in findings[1].missing_item and findings[1].calc is None
     assert findings[2].values["expected_treatment"] == "asset" and findings[2].summary.startswith("기대 처리 자산")
 
 
@@ -497,7 +502,7 @@ def test_valuation_status_is_decided_by_code_and_needs_evidence():
     readings = {"e.pdf": DocumentReading(file_name="e.pdf", events=[
         event("delivery", date(2026, 6, 1)), event("other", date(2026, 12, 15), description="회수 지연")])}
     assert len(valuation_facts(unit([t1]), readings)) == 1
-    assert allowed_assertions([], valuation=True) == {"valuation"}  # 판정 대상 조건이 없으면 성격·분류는 묻지 않는다
+    assert "valuation" in allowed_assertions([])  # 평가 대상 사실이 없어도 평가를 묻는다
     base = _item(assertion="valuation", term_ids=[], expected_treatment=None, recorded_treatment=None,
                  evidence_files=["e.pdf"])
     raw = {"findings": [base | {"adjustment_required": True}, base | {"adjustment_required": False},
@@ -632,12 +637,102 @@ def test_agent_values_are_typed_and_money_must_be_in_source():
 def test_split_keeps_only_priced_consideration_terms():
     u = unit([txn("T1", 1_000, date(2026, 6, 1))])
     terms = [term(1, "right_obligation", right="multiple_obligations"),
-             term(2, "consideration", amount=700), term(3, "consideration")]
+             term(2, "consideration", amount=700), term(3, "consideration"), term(4, "consideration", amount=300)]
     raw = {"findings": [_item(term_ids=["t1"], expected_treatment="revenue", recorded_treatment="revenue",
-                              split_required=True, price_term_ids=["t2", "t3"])]}
+                              split_required=True, price_term_ids=["t2", "t3", "t4"])]}
     f = check_judgment(raw, u, terms)[0][0]
-    assert f.calc == "allocate" and f.price_term_ids == ["c.pdf#2"] and "c.pdf#2" in f.term_ids
+    assert f.calc == "allocate" and f.price_term_ids == ["c.pdf#2", "c.pdf#4"] and "c.pdf#2" in f.term_ids
     assert f.values["split_required"] is True
     raw = {"findings": [_item(term_ids=["t1"], price_term_ids=["t2"])]}  # 재분류에는 배분 가격을 두지 않는다
     f = check_judgment(raw, u, terms)[0][0]
     assert f.calc == "reclassify" and f.price_term_ids == []
+
+
+# ── 재작업: 수행의무 분리·완전성·기간귀속 정리·계산 ────────────────────
+def test_split_is_ok_when_every_obligation_is_performed_before_closing():
+    u = unit([txn("T1", 1_000, date(2026, 6, 1))])
+    terms = [term(1, "right_obligation", right="multiple_obligations")]
+    readings = {"e.pdf": DocumentReading(file_name="e.pdf", events=[event("delivery", date(2026, 6, 1)),
+                                                                     event("completion", date(2026, 6, 20))])}
+    raw = {"findings": [_item(term_ids=["t1"], expected_treatment="revenue", recorded_treatment="revenue",
+                              split_required=True)]}
+    assert check_judgment(raw, u, terms, readings=readings, closing=CLOSING)[0][0].status == "ok"
+    later = {"e.pdf": DocumentReading(file_name="e.pdf", events=[
+        event("service_period", date(2027, 5, 31), period_from=date(2026, 6, 1), period_to=date(2027, 5, 31))])}
+    f = check_judgment(raw, u, terms, readings=later, closing=CLOSING)[0][0]
+    assert f.status == "insufficient"  # 결산일 후까지 이행이 남았는데 의무별 가격이 없음
+
+
+def test_unrecorded_performance_needs_the_amount_in_source():
+    u = unit([txn("T1", 1_000, date(2026, 6, 1))])
+    pages = {"e.pdf": {1: "12월 작업분 500,000원 미청구"}, "c.pdf": {1: ""}}
+    base = _item(assertion="completeness", term_ids=[], evidence_files=["e.pdf"], expected_treatment=None,
+                 recorded_treatment=None)
+    raw = {"findings": [base | {"values": [{"name": "unrecorded_amount", "value": "500000"}]},
+                        base | {"values": [{"name": "unrecorded_amount", "value": "900000"}]}]}
+    findings, errors = check_judgment(raw, u, [], {"completeness"}, pages=pages)
+    assert [(f.status, f.calc) for f in findings] == [("issue", "unrecorded"), ("ok", None)] and not errors
+    assert findings[0].values == {"unrecorded_amount": 500_000} and findings[0].sources["unrecorded_amount"] == "e.pdf"
+
+
+def test_unrecorded_is_dropped_when_the_ledger_has_it_elsewhere():
+    from atech_review.contract_review.run import verify_unrecorded
+    from atech_review.contract_review_schema import Finding
+
+    u = unit([txn("T1", 1_000, date(2026, 6, 1))])
+    f = Finding(assertion="completeness", status="issue", txn_ids=["T1"], decided_by="agent", summary="s",
+                calc="unrecorded", values={"unrecorded_amount": 500_000})
+    elsewhere = txn("T7", 500_000, date(2026, 4, 1))
+    assert verify_unrecorded(u, [f], [u.txns[0]], 0.1)[0].status == "issue"
+    assert verify_unrecorded(u, [f], [u.txns[0], elsewhere], 0.1)[0].status == "ok"
+    # 매월 같은 금액: 맞지 않은 행(12월)의 시기에 원장 거래가 없으면 다른 달 거래가 있어도 미계상
+    monthly = unit([txn("T1", 500_000, date(2026, 11, 30))])
+    monthly.own_files = ["e.pdf"]
+    readings = {"e.pdf": DocumentReading(file_name="e.pdf", events=[
+        event("service_period", date(2026, 11, 30), amount=500_000, period_from=date(2026, 11, 1),
+              period_to=date(2026, 11, 30)),
+        event("service_period", date(2026, 12, 31), amount=500_000, period_from=date(2026, 12, 1),
+              period_to=date(2026, 12, 31))])}
+    assert verify_unrecorded(monthly, [f], monthly.txns, 0.1, readings)[0].status == "issue"
+    assert verify_unrecorded(monthly, [f], [*monthly.txns, txn("T8", 500_000, date(2027, 1, 15))], 0.1,
+                             readings)[0].status == "ok"
+
+
+def test_treatment_must_fit_the_ledger():
+    u = unit([txn("T1", 1, date(2026, 1, 1))])
+    raw = {"findings": [_item(expected_treatment="expense", recorded_treatment="revenue")]}
+    findings, errors = check_judgment(raw, u, [term(1, "right_obligation", right="other")])
+    assert not findings and "맞지 않음" in errors[0]
+
+
+def test_settle_cutoff_code_first_and_window():
+    from atech_review.contract_review.run import settle_cutoff
+    from atech_review.contract_review_schema import Finding
+
+    near, far = txn("T1", 1, date(2026, 12, 20)), txn("T2", 1, date(2026, 3, 1))
+    u = unit([near, far])
+    code = [Finding(assertion="cutoff", status="ok", txn_ids=["T1"], decided_by="code", summary="s")]
+    agent = [Finding(assertion="cutoff", status="issue", txn_ids=["T1"], decided_by="agent", summary="s", calc="full")]
+    out = settle_cutoff(u, code, agent, {}, CLOSING, 31)
+    assert [(f.status, f.txn_ids, f.decided_by) for f in out] == [("ok", ["T1"], "code"), ("ok", ["T2"], "code")]
+    out = settle_cutoff(u, [], [], {}, CLOSING, 31)  # 판정이 없으면 결산일 근처 거래만 자료 부족
+    assert [(f.status, f.txn_ids) for f in out] == [("insufficient", ["T1"]), ("ok", ["T2"])]
+
+
+def test_calculation_and_pending():
+    from atech_review.contract_review.calc import calculate
+    from atech_review.contract_review_schema import BundleReview, Finding
+
+    t1 = txn("T1", 1_200, date(2026, 12, 1))
+    period = term(1, "period", period_from=date(2026, 12, 1), period_to=date(2027, 11, 30))
+    prorate = Finding(assertion="cutoff", status="issue", txn_ids=["T1"], decided_by="code", summary="s",
+                      calc="prorate", values={"period_from": "2026-12-01", "period_to": "2027-11-30"},
+                      sources={"period_from": "c.pdf#1", "period_to": "c.pdf#1"})
+    held = Finding(assertion="valuation", status="issue", txn_ids=["T1"], decided_by="agent", summary="s",
+                   calc="allowance", values={"adjustment_required": True})
+    r = BundleReview(review_id="계약 K-1", counterparty_names=[PARTY], txn_ids=["T1"], terms=[period],
+                     findings=[prorate, held])
+    done, pending = calculate([r], [], [t1], CLOSING)
+    assert (done.status, done.amount, done.formula) == ("done", 1_100, "1,200 × 11개월 ÷ 12개월")
+    assert done.steps[-1].operation == "multiply" and done.steps[-1].final
+    assert pending.status == "pending" and pending.amount is None and pending.missing_item

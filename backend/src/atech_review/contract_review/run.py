@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from pydantic import BaseModel, Field
@@ -16,10 +17,20 @@ from pydantic import BaseModel, Field
 from llm_runtime import ask_json, reset_budget
 
 from ..config import PROJECT_ROOT, load_settings, load_yaml
-from ..contract_review_schema import BundleReview, ContractReviewResult, DataRequest, Finding
+from ..contract_review_schema import (
+    Adjustment,
+    BundleReview,
+    ContractReviewResult,
+    DataRequest,
+    DocumentReading,
+    Finding,
+)
 from ..matching.documents import Ask
+from ..matching.link import same_party
 from ..matching_schema import MatchingResult
 from ..schema import Transaction
+from .agent import run_agent_review
+from .calc import calculate
 from .checks import (
     ReviewUnit,
     check_accuracy,
@@ -29,8 +40,9 @@ from .checks import (
     contract_amount,
     judgment_targets,
     recognition_terms,
+    txn_events,
 )
-from .judge import judge_unit, valuation_facts
+from .judge import judge_unit, unmatched_events
 from .reading import CACHE_DIR, read_documents
 
 
@@ -45,6 +57,7 @@ class ContractReviewReport(BaseModel):
     needs_human: int
     dropped_by_source_check: int  # 원문 대조에서 버린 조건·사건·값 수
     llm_usd: float = 0.0
+    llm_calls: int = 0  # 묶음 판단 모드의 호출 수 (툴 단계 포함)
     seconds: dict[str, float] = Field(default_factory=dict)  # 단계별 걸린 시간
 
 
@@ -69,7 +82,132 @@ def build_units(txns: list[Transaction], matching: MatchingResult) -> list[Revie
             txns=[by_id[m.txn_id] for m in ms], matches={m.txn_id: m for m in ms},
             evidence_files=sorted({d.file_name for m in ms for d in m.documents if d.role == "evidence"}),
         ))
+    used = Counter(f for u in units for f in u.evidence_files)
+    for u in units:
+        u.own_files = [f for f in u.evidence_files if used[f] == 1]
     return units
+
+
+RECORD_WINDOW_DAYS = 31  # 이행 행과 같은 기록으로 볼 원장 거래일의 범위 (이행 끝 + 이 일수)
+
+
+def verify_unrecorded(unit: ReviewUnit, findings: list[Finding], txns: list[Transaction], vat_rate: float,
+                      readings: dict[str, DocumentReading] | None = None) -> list[Finding]:
+    """에이전트가 원장에 없다고 한 이행 금액을 원장 전체에서 찾는다.
+
+    같은 거래처에 그 금액(또는 부가세 포함액)의 거래가 그 이행 시기에 있으면 다른 검토 단위에 기록된 것이므로
+    미계상이 아니다. 이행 시기는 맞지 않은 증빙 행의 날짜·기간에서 정하고, 그 행을 찾지 못하면 금액만으로 찾는다
+    (매월 같은 금액인 계약은 금액만으로는 어느 달인지 모른다).
+    """
+    names = unit.counterparty_names
+    rows = unmatched_events(unit, readings or {})
+    out = []
+    for f in findings:
+        amount = f.values.get("unrecorded_amount")
+        if f.calc != "unrecorded" or not isinstance(amount, int):
+            out.append(f)
+            continue
+
+        def same(t: Transaction, amount: int = amount) -> bool:
+            return any(same_party(n, t.counterparty_name) for n in names) \
+                and amount in (t.amount, round(t.amount * (1 + vat_rate)))
+
+        spans = [((e.period_from or e.date), (e.period_to or e.date)) for _, e in rows
+                 if e.amount in (amount, round(amount / (1 + vat_rate)))]
+        if spans:  # 행마다 그 시기의 원장 거래가 있어야 기록된 것
+            hits = []
+            for a, b in spans:
+                found = [t.txn_id for t in txns if same(t) and a <= t.date <= b + timedelta(days=RECORD_WINDOW_DAYS)]
+                if not found:
+                    hits = []
+                    break
+                hits += found
+        else:
+            hits = [t.txn_id for t in txns if same(t)]
+        if not hits:
+            out.append(f)
+            continue
+        out.append(f.model_copy(update={"status": "ok", "calc": None, "values": {}, "sources": {},
+                                        "summary": f"원장에 같은 거래처·금액 거래가 있음 ({', '.join(hits[:3])}) — "
+                                                   f"{f.summary}"}))
+    return out
+
+
+PERFORMANCE = {"order", "shipment", "delivery", "acceptance", "completion", "service_period"}  # 이행 사건
+
+
+def settle_cutoff(unit: ReviewUnit, code: list[Finding], agent: list[Finding], readings: dict[str, DocumentReading],
+                  closing: date, window: int) -> list[Finding]:
+    """④ 기간귀속을 거래마다 하나로 정리한다.
+
+    - 코드 판정이 있는 거래는 코드 판정을 쓴다 (에이전트 답은 코드가 정하지 못한 거래에만).
+    - 아직 판정이 없는 거래는 자료 부족.
+    - 결산일보다 window일 넘게 앞서 기록했고 이행 사건·기간도 그 전에 끝난 거래는 기간귀속 위험이 없다 → 적정.
+    """
+    decided = {i for f in code if f.assertion == "cutoff" for i in f.txn_ids}
+    kept = []
+    for f in agent:
+        if f.assertion == "cutoff":
+            rest = [i for i in f.txn_ids if i not in decided]
+            if not rest:
+                continue
+            f = f.model_copy(update={"txn_ids": rest})
+        kept.append(f)
+    findings = code + kept
+    decided = {i for f in findings if f.assertion == "cutoff" for i in f.txn_ids}
+    left = [t.txn_id for t in unit.txns if t.txn_id not in decided]
+    if left:
+        findings.append(Finding(assertion="cutoff", status="insufficient", txn_ids=left, decided_by="code",
+                                summary="인식 시점을 정할 조건·증빙이 부족해 기간귀속을 판정하지 못함",
+                                missing_item="이 거래에 적용되는 인식 조건(인도조건 등)과 그 충족일 증빙"))
+    edge = closing - timedelta(days=window)
+    by_id = {t.txn_id: t for t in unit.txns}
+
+    def far(i: str) -> bool:
+        t = by_id[i]
+        # 이행 사건만 본다 (재고 실사·회수 같은 이행 외 사실은 기간귀속의 날짜가 아니다)
+        events = [e for e in txn_events(unit, t, readings) if e.event in PERFORMANCE]
+        return t.date < edge and all((e.period_to or e.date) < edge for e in events)
+
+    out = []
+    for f in findings:
+        if f.assertion != "cutoff" or f.status != "insufficient" or not any(far(i) for i in f.txn_ids):
+            out.append(f)
+            continue
+        near = [i for i in f.txn_ids if not far(i)]
+        if near:
+            out.append(f.model_copy(update={"txn_ids": near}))
+        out.append(Finding(assertion="cutoff", status="ok", txn_ids=[i for i in f.txn_ids if far(i)],
+                           decided_by="code",
+                           summary=f"결산일 {window}일 전보다 앞서 기록했고 이행 사건·기간도 그 전에 끝나 "
+                                   "기간귀속 위험이 없음"))
+    return out
+
+
+def review_mode(cfg: dict | None = None) -> str:
+    """검토 방식. 환경 변수 ATECH_REVIEW_MODE가 있으면 설정보다 우선한다 (두 방식을 같은 데이터로 비교할 때)."""
+    return os.environ.get("ATECH_REVIEW_MODE") or (cfg or load_yaml("contract_review.yaml"))["review_mode"]
+
+
+def data_requests(matching: MatchingResult, reviews: list[BundleReview],
+                  adjustments: list[Adjustment]) -> list[DataRequest]:
+    """자료요청: 1번에서 문서가 없는 거래, 자료 부족 판정, 계산 보류. 같은 단위·같은 자료는 한 건으로 묶는다."""
+    requests = [DataRequest(txn_ids=[m.txn_id for m in matching.data_requests], item="계약서·이행 증빙",
+                            reason="1번 매칭에서 연결된 문서가 없음")] if matching.data_requests else []
+    for r in reviews:
+        needed: dict[str, list[Finding]] = defaultdict(list)
+        for f in r.findings:
+            if f.status == "insufficient":
+                needed[f.missing_item or ""].append(f)
+        requests += [DataRequest(txn_ids=list(dict.fromkeys(t for f in fs for t in f.txn_ids)), item=item,
+                                 reason=f"{r.review_id}: {fs[0].summary}") for item, fs in needed.items()]
+    pending: dict[tuple[str, str], list[str]] = defaultdict(list)
+    for a in adjustments:
+        if a.status == "pending":
+            pending[(a.review_id, a.missing_item or "")] += a.txn_ids
+    requests += [DataRequest(txn_ids=list(dict.fromkeys(ids)), item=item, reason=f"{rid}: 수정 금액 계산 보류")
+                 for (rid, item), ids in pending.items()]
+    return requests
 
 
 def run_contract_review(
@@ -78,6 +216,16 @@ def run_contract_review(
 ) -> tuple[ContractReviewResult, ContractReviewReport]:
     cfg = load_yaml("contract_review.yaml")
     units = build_units(txns, matching)
+    if review_mode(cfg) == "agent":  # 묶음 판단 모드: 문서 읽기·코드 판정 없이 묶음 원문으로 판단
+        reviews, adjustments, st = run_agent_review(units, txns, matching, data_dir, closing, cfg, ask)
+        result = ContractReviewResult(reviews=reviews, data_requests=data_requests(matching, reviews, adjustments),
+                                      adjustments=adjustments)
+        report = ContractReviewReport(
+            documents_read=0, units=len(units), empty_contracts=sum(not b.transactions for b in matching.bundles),
+            judged_units=len(units), needs_human=sum(1 for r in reviews if r.needs_human),
+            dropped_by_source_check=st["dropped"], llm_usd=round(st["usd"], 6), llm_calls=st["calls"],
+            seconds=st["seconds"])
+        return result, report
     names = {f for u in units for f in u.documents} | {d.file_name for d in matching.common_documents}
     t0 = time.perf_counter()
     readings, pages, usd = read_documents(data_dir, names, ask, cache_dir)
@@ -85,12 +233,12 @@ def run_contract_review(
     common_terms = [t for d in matching.common_documents if d.file_name in readings
                     for t in readings[d.file_name].terms]
 
+    tol = cfg["amount_tolerance"]
     plans = []
     for u in units:
         # 증빙으로 분류된 문서라도 계약 조건이 적혀 있으면(약정서 등) 그 조건을 쓴다
         terms = [t for f in u.documents if f in readings for t in readings[f].terms]
         recognition = recognition_terms(terms, [])
-        tol = cfg["amount_tolerance"]
         # 계약 조건이 없으면 일반 원칙으로 판정한다
         cutoff = check_cutoff(u, recognition, readings, closing, contract_amount(terms), tol, terms)
         if not recognition:
@@ -105,15 +253,13 @@ def run_contract_review(
         covered = {i for f in cutoff for i in f.txn_ids}
         if recognition and any(t.txn_id not in covered for t in u.txns):  # Code가 기간귀속을 정하지 못한 거래
             targets += [t for t in recognition if t not in targets]
-        plans.append((u, usable, code, targets, bool(valuation_facts(u, readings))))
+        plans.append((u, usable, code, targets))
 
     def judge(plan: tuple) -> tuple[list[Finding], str | None, float]:
-        u, usable, code, targets, valuation = plan
-        if not targets and not valuation:
-            return [], None, 0.0
+        # 쟁점 검토는 모든 검토 단위에 한다 (코드 조건에 걸린 단위만이 아니라)
+        u, usable, code, targets = plan
         context = usable + [c for c in common_terms if c not in usable]  # 회계정책은 모든 판단의 근거로 함께 준다
-        return judge_unit(u, targets, context, readings, code, cfg, ask, closing, valuation=valuation,
-                          pages=pages)
+        return judge_unit(u, targets, context, readings, code, cfg, ask, closing, pages=pages)
 
     t2 = time.perf_counter()
     with ThreadPoolExecutor(max_workers=cfg["workers"]) as pool:
@@ -121,40 +267,29 @@ def run_contract_review(
     t3 = time.perf_counter()
 
     reviews = []
-    for (u, usable, code, *_), (agent, human, cost) in zip(plans, judged, strict=True):
+    for (u, usable, code, _), (agent, human, cost) in zip(plans, judged, strict=True):
         usd += cost
-        # 기간귀속은 모든 거래에 판정이 있어야 한다. Code도 에이전트도 정하지 못한 거래는 자료 부족으로 남긴다
-        decided = {i for f in code + agent if f.assertion == "cutoff" for i in f.txn_ids}
-        left = [t.txn_id for t in u.txns if t.txn_id not in decided]
-        if left:
-            agent = agent + [Finding(assertion="cutoff", status="insufficient", txn_ids=left, decided_by="code",
-                                     summary="인식 시점을 정할 조건·증빙이 부족해 기간귀속을 판정하지 못함",
-                                     missing_item="이 거래에 적용되는 인식 조건(인도조건 등)과 그 충족일 증빙")]
+        agent = verify_unrecorded(u, agent, txns, cfg["vat_rate"], readings)
+        findings = settle_cutoff(u, code, agent, readings, closing, cfg["cutoff_window_days"])
         failed = [f for f in u.documents if f in readings and readings[f].agent_error]
         if failed and not human:
             human = f"문서를 읽지 못함: {', '.join(failed)}"
         reviews.append(BundleReview(
             review_id=u.review_id, contract_no=u.contract_no, counterparty_names=u.counterparty_names,
-            txn_ids=[t.txn_id for t in u.txns], documents=u.documents, terms=usable, findings=code + agent,
+            txn_ids=[t.txn_id for t in u.txns], documents=u.documents, terms=usable, findings=findings,
             needs_human=human,
             warnings=[f"{f}: {w}" for f in u.documents if f in readings for w in readings[f].warnings],
         ))
 
-    requests = [DataRequest(txn_ids=[m.txn_id for m in matching.data_requests], item="계약서·이행 증빙",
-                            reason="1번 매칭에서 연결된 문서가 없음")] if matching.data_requests else []
-    for r in reviews:  # 같은 검토 단위에서 같은 자료가 필요하면 한 건으로 묶는다
-        needed: dict[str, list[Finding]] = defaultdict(list)
-        for f in r.findings:
-            if f.status == "insufficient":
-                needed[f.missing_item or ""].append(f)
-        requests += [DataRequest(txn_ids=list(dict.fromkeys(t for f in fs for t in f.txn_ids)), item=item,
-                                 reason=f"{r.review_id}: {fs[0].summary}") for item, fs in needed.items()]
-    result = ContractReviewResult(reviews=reviews, common_terms=common_terms, data_requests=requests)
+    # ⑤ 계산: 오류 의심마다 수정 금액. 값이 모자라 보류된 계산은 자료요청으로
+    adjustments = calculate(reviews, common_terms, txns, closing, cfg["proration"])
+    result = ContractReviewResult(reviews=reviews, common_terms=common_terms,
+                                  data_requests=data_requests(matching, reviews, adjustments), adjustments=adjustments)
     report = ContractReviewReport(
         documents_read=len(readings),
         failed_documents=sorted(n for n, r in readings.items() if r.agent_error),
         units=len(units), empty_contracts=sum(not b.transactions for b in matching.bundles),
-        judged_units=sum(1 for p in plans if p[3] or p[4]),
+        judged_units=len(plans),
         needs_human=sum(1 for r in reviews if r.needs_human),
         dropped_by_source_check=sum(len(r.warnings) for r in readings.values()), llm_usd=round(usd, 6),
         seconds={"read": round(t1 - t0, 1), "code_checks": round(t2 - t1, 1), "judge": round(t3 - t2, 1)},

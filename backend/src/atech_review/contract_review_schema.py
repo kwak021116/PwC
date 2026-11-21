@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import datetime as dt
 from collections import Counter
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -50,10 +50,12 @@ VALUE_KEYS: dict[str, str] = {
     "expected_recovery": "회수 예상액", "receivable_amount": "판정 거래의 채권 금액(원장 합계)",
     "after_from": "결산일 후 몫의 시작", "after_to": "결산일 후 몫의 끝",
     "period_price": "기간 단가 (월·일 대가)", "period_unit": "기간 단가의 단위 (month|day)",
+    "unrecorded_amount": "원장에 없는 이행 금액 (증빙 원문)",
 }
 # 오류 의심 판정에 붙이는 계산 종류. 계산 노드는 이것으로 식을 고른다
 Calc = Literal["full", "prorate", "progress_excess", "limit_excess", "incentive", "amount_diff", "unit_price_diff",
-               "reclassify", "allocate", "allowance"]
+               "reclassify", "allocate", "allowance", "unrecorded",
+               "tool"]  # tool: 묶음 판단 모드에서 에이전트가 계산 툴로 구한 금액
 TermCategory = Literal["recognition", "consideration", "period", "right_obligation", "other"]
 ConsiderationKind = Literal["unit_price", "limit", "volume_incentive", "discount", "return", "other"]
 RightKind = Literal["consignment", "repurchase", "lease", "deposit", "warranty", "multiple_obligations",
@@ -171,12 +173,67 @@ class DataRequest(BaseModel):
     reason: str = Field(min_length=1)
 
 
+# ── 계산 (오류 의심의 수정 금액, 코드) ─────────────────────────────────
+CalcStatus = Literal["done", "pending"]
+CALC_STATUS_LABELS: dict[str, str] = {"done": "계산됨", "pending": "계산 보류(자료요청)"}
+# 4번(통제 검수)이 다시 계산할 수 있는 연산. changhoon_review.models.CalculationOperation과 같아야 한다
+Operation = Literal["sum_transactions", "multiply", "percentage_of", "threshold_percentage"]
+
+
+class CalcInput(BaseModel):
+    """계산에 쓴 값 하나와 그 출처 (원장 거래, 조건 번호, 증빙 파일)."""
+
+    name: str
+    value: int | float | str
+    source: str
+
+
+class Step(BaseModel):
+    """계산 한 단계를 4번이 같은 연산으로 다시 계산할 수 있게 적은 것."""
+
+    name: str
+    operation: Operation
+    inputs: dict[str, Any] = Field(default_factory=dict)
+    result: int
+    txn_ids: list[str] = Field(default_factory=list)
+    term_ids: list[str] = Field(default_factory=list)
+    final: bool = False  # 이 단계의 결과가 곧 수정 금액
+
+
+class Adjustment(BaseModel):
+    """오류 의심 판정 하나의 수정 금액."""
+
+    calc_id: str = Field(min_length=1)
+    review_id: str
+    assertion: Assertion
+    calc: Calc
+    txn_ids: list[str] = Field(min_length=1)
+    status: CalcStatus
+    formula: str = ""
+    inputs: list[CalcInput] = Field(default_factory=list)
+    amount: int | None = None
+    upper_bound: bool = False  # 거래 금액 전체를 옮기지만 실제 수정액은 후속 측정에 따라 다름 (재분류)
+    breakdown: dict[str, int] = Field(default_factory=dict)  # 의무별 배분 등
+    steps: list[Step] = Field(default_factory=list)
+    effect: str = ""  # 회계 영향 한 줄
+    missing_item: str | None = None
+
+    @model_validator(mode="after")
+    def validate_status(self) -> Adjustment:
+        if self.status == "pending" and not (self.missing_item or "").strip():
+            raise ValueError("계산 보류에는 필요한 자료(missing_item)가 있어야 합니다.")
+        if self.status == "done" and self.amount is None:
+            raise ValueError("계산됨에는 금액이 있어야 합니다.")
+        return self
+
+
 class ContractReviewResult(BaseModel):
     """2번 노드의 최종 출력."""
 
     reviews: list[BundleReview]
     common_terms: list[ContractTerm] = Field(default_factory=list)  # 회계정책 등 모든 거래에 적용
     data_requests: list[DataRequest] = Field(default_factory=list)
+    adjustments: list[Adjustment] = Field(default_factory=list)  # 오류 의심마다 수정 금액
 
     @property
     def findings(self) -> list[Finding]:

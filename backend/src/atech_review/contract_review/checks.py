@@ -28,6 +28,7 @@ class ReviewUnit:
     matches: dict[str, TxnMatch]
     contract_files: list[str] = field(default_factory=list)
     evidence_files: list[str] = field(default_factory=list)
+    own_files: list[str] = field(default_factory=list)  # 이 검토 단위에만 연결된 증빙
 
     @property
     def documents(self) -> list[str]:
@@ -374,7 +375,10 @@ def check_cutoff(unit: ReviewUnit, terms: list[ContractTerm], readings: dict[str
         if done:
             day, last = min(e.date for e in done), max(e.date for e in done)
             if day <= closing < last and t.date <= closing:
-                continue  # 같은 단계 증빙의 날짜가 결산일 앞뒤로 갈리면, 증빙 내용을 읽어 에이전트가 정한다
+                # 같은 단계 증빙의 날짜가 결산일 앞뒤로 갈리면 결론이 바뀌는 상충이다. 어느 쪽도 고르지 않는다
+                add(t, "insufficient", f"{label} 증빙끼리 날짜가 결산일 앞뒤로 다름 ({day} / {last}) — 상충", done,
+                    f"{label} 일자가 서로 다른 증빙 중 유효한 것을 확인할 자료 (최종본·정정 사유)")
+                continue
             if day <= closing or t.date > closing:
                 add(t, "ok", f"{label} 조건 충족일 {day}이 결산일 {closing} 이전", done)
             else:

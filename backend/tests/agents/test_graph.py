@@ -64,6 +64,23 @@ def test_route_sends_issues_to_agents_and_the_rest_to_save_or_human():
     assert [r.quote for r in package.evidence_review.references] == ["1,000원을   초과하면 전체 구매금액의 3%를 지급"]
 
 
+def test_route_holds_pending_calculation_and_passes_steps():
+    from atech_review.contract_review.calc import calculate
+
+    txns = [txn("T1", 600), txn("T2", 700)]
+    issue = finding("issue", ["T1", "T2"], calc="incentive", term_ids=["c.pdf#1"],
+                    values={"threshold": 1_000, "rate": 0.03}, sources={"threshold": "c.pdf#1", "rate": "c.pdf#1"})
+    held = finding("issue", ["T1"], assertion="valuation", calc="allowance")
+    units = [unit("계약 K-1", [issue], txns), unit("계약 K-2", [held], txns[:1])]
+    review = ContractReviewResult(reviews=units, adjustments=calculate(units, [], txns, CLOSING))
+    out = route(txns, review, CLOSING, page_text, "run-1")
+    assert [h["review_id"] for h in out.human] == ["계약 K-2"] and "계산 보류" in out.human[0]["reason"]
+    package = ReviewPackage.model_validate(out.packages[0].model_dump(mode="json"))
+    [step] = package.calculation.results
+    assert (step.operation, step.result, step.source_transaction_ids) == ("threshold_percentage", 39, ["T1", "T2"])
+    assert step.evidence_reference_ids  # 율·기준금액이 나온 조건의 인용
+
+
 def test_case_is_split_by_ledger_and_counterparty():
     txns = [txn("T1", 1), txn("T2", 2, ledger="AP", code="C2")]
     review = ContractReviewResult(reviews=[unit("계약 K-1", [finding("issue", ["T1", "T2"], calc="amount_diff")],

@@ -28,7 +28,7 @@ from llm_runtime import ask_json, reset_budget, spent_usd
 
 from ..config import PROJECT_ROOT, load_settings
 from ..contract_review.reading import CACHE_DIR, read_documents
-from ..contract_review.run import ContractReviewReport, run_contract_review
+from ..contract_review.run import ContractReviewReport, review_mode, run_contract_review
 from ..contract_review_schema import ContractReviewResult
 from ..document_reader import read_pdf
 from ..intake import IntakeResult, run_intake
@@ -69,7 +69,9 @@ def normalize_node(s: State) -> State:
 
 
 def read_node(s: State) -> State:
-    """2번 문서 읽기는 매칭 결과와 무관하므로 매칭과 동시에 해 둔다."""
+    """2번 문서 읽기는 매칭 결과와 무관하므로 매칭과 동시에 해 둔다 (묶음 판단 모드는 읽기 단계가 없다)."""
+    if review_mode() == "agent":
+        return {"prefetch_usd": 0.0}
     _, _, usd = read_documents(Path(s["data_dir"]), None, ask_json, CACHE_DIR)
     return {"prefetch_usd": usd}
 

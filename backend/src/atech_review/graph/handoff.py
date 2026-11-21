@@ -3,11 +3,11 @@
 | 갈 곳 | 조건 |
 | --- | --- |
 | 저장만 (종결) | 모든 판정이 적정 |
-| 사람 검토 | 2번이 검토 단위를 넘김(needs_human), 자료 부족 판정 (자료요청) |
-| 3·4번 | 오류 의심 판정 |
+| 사람 검토 | 2번이 검토 단위를 넘김(needs_human), 자료 부족 판정·계산 보류 (자료요청) |
+| 3·4번 | 오류 의심 판정 (수정 금액 계산 완료) |
 
-임시 규칙이다. 어떤 판정을 3·4번으로 넘길지는 2번 재작업에서 다시 정한다 (docs/architecture.md).
 3·4번 입력은 원장 하나·거래처 하나 단위(Case)라서, 검토 단위를 (원장, 거래처)로 나눈다.
+수정 금액은 2번 계산 단계(steps)를 3·4번 계산 형식(CalculationBundle)으로 옮겨, 4번이 같은 연산으로 다시 계산하게 한다.
 인용은 4번이 원본 PDF에서 다시 찾으므로 원문 그대로의 구간으로 바꿔 넘긴다.
 """
 
@@ -20,6 +20,7 @@ from datetime import date
 
 from changhoon_review.models import (
     CalculationBundle,
+    CalculationResultInput,
     CaseInput,
     EvidenceReference,
     EvidenceReviewInput,
@@ -31,6 +32,7 @@ from changhoon_review.models import (
 from ..contract_review_schema import (
     ASSERTION_LABELS,
     STATUS_LABELS,
+    Adjustment,
     BundleReview,
     ContractReviewResult,
     ContractTerm,
@@ -108,8 +110,36 @@ def finding_row(f: Finding) -> dict:
     return row
 
 
+def adjustment_key(review_id: str, f: Finding | Adjustment) -> tuple:
+    return review_id, f.assertion, f.calc, tuple(f.txn_ids)
+
+
+def _calculation(adjs: list[Adjustment], case_ids: set[str], term_refs: dict[str, list[str]]) -> CalculationBundle:
+    """계산 단계 → 3·4번 계산 결과. Case 밖 거래를 쓰는 계산은 넘기지 않는다 (4번이 Case 원장으로 다시 계산한다)."""
+    results = []
+    for a in adjs:
+        if not set(a.txn_ids) <= case_ids:
+            continue
+        if not a.steps:  # 원장에 없는 금액(미계상) 등 다시 계산할 연산이 없는 계산
+            results.append(CalculationResultInput(
+                calculation_id=a.calc_id, name=a.effect, status="Skipped", formula=a.formula, result=a.amount,
+                explanation="원장 밖 증빙 금액이라 재계산 연산 없음 · "
+                            + ", ".join(f"{i.name} {i.value}" for i in a.inputs)))
+            continue
+        for k, step in enumerate(a.steps, start=1):
+            results.append(CalculationResultInput(
+                calculation_id=f"{a.calc_id}-{k}", name=step.name, status="Completed", operation=step.operation,
+                inputs=step.inputs, formula=a.formula, result=step.result,
+                source_transaction_ids=[i for i in step.txn_ids if i in case_ids],
+                evidence_reference_ids=list(dict.fromkeys(x for t in step.term_ids for x in term_refs.get(t, []))),
+                explanation=f"{a.effect}" + (" · 수정 금액" if step.final else "")
+                            + (" (상한: 실제 수정액은 후속 측정에 따름)" if a.upper_bound and step.final else "")))
+    return CalculationBundle(status="Completed" if results else "Skipped", required=bool(results), results=results)
+
+
 def _package(case_id: str, r: BundleReview, txns: list[Transaction], findings: list[Finding],
-             terms: dict[str, ContractTerm], page_text: PageText, closing: date, run_id: str | None) -> ReviewPackage:
+             terms: dict[str, ContractTerm], page_text: PageText, closing: date, run_id: str | None,
+             adjs: list[Adjustment] | None = None) -> ReviewPackage:
     refs = _Refs(case_id, page_text)
     term_refs: dict[str, list[str]] = {}
     for f in findings:
@@ -148,14 +178,14 @@ def _package(case_id: str, r: BundleReview, txns: list[Transaction], findings: l
         # 유형별 필수 근거가 없는 범용 유형(evidence_only)으로 넘긴다 (3·4번 담당과 합의 필요)
         evidence_review=EvidenceReviewInput(status=status, review_type="evidence_only", references=refs.items,
                                             conditions=conditions, missing_items=[], notes=notes),
-        # 금액 계산은 2번 재작업에서 위치를 정한다. 지금은 넘기지 않는다
-        calculation=CalculationBundle(status="Skipped", required=False, results=[]),
+        calculation=_calculation(adjs or [], {t.txn_id for t in txns}, term_refs),
     )
 
 
 def route(txns: list[Transaction], review: ContractReviewResult, closing: date, page_text: PageText,
           run_id: str | None = None) -> Routed:
     by_id = {t.txn_id: t for t in txns}
+    calcs = {adjustment_key(a.review_id, a): a for a in review.adjustments}
     out = Routed()
     for n, r in enumerate(review.reviews, start=1):
         flagged = [f for f in r.findings if f.status != "ok"]
@@ -172,6 +202,13 @@ def route(txns: list[Transaction], review: ContractReviewResult, closing: date, 
             out.human.append({**base, "reason": "자료요청: " + "; ".join(items),
                               "findings": [finding_row(f) for f in waiting]})
         issues = [f for f in flagged if f.status == "issue"]
+        # 수정 금액을 계산하지 못한(값이 모자란) 오류 의심은 자료요청으로 사람에게
+        held = [f for f in issues if (a := calcs.get(adjustment_key(r.review_id, f))) and a.status == "pending"]
+        if held:
+            items = dict.fromkeys(calcs[adjustment_key(r.review_id, f)].missing_item for f in held)
+            out.human.append({**base, "reason": "자료요청 (계산 보류): " + "; ".join(i for i in items if i),
+                              "findings": [finding_row(f) for f in held]})
+        issues = [f for f in issues if f not in held]
         if not issues:
             continue
         terms = {t.term_id: t for t in [*r.terms, *review.common_terms]}
@@ -183,5 +220,6 @@ def route(txns: list[Transaction], review: ContractReviewResult, closing: date, 
             case_id = f"CR{n:03d}" + (f"-{k}{ledger}" if len(groups) > 1 else "")
             ids = {t.txn_id for t in rows}
             fs = [f for f in issues if ids & set(f.txn_ids)]
-            out.packages.append(_package(case_id, r, rows, fs, terms, page_text, closing, run_id))
+            adjs = [calcs[k] for f in fs if (k := adjustment_key(r.review_id, f)) in calcs]
+            out.packages.append(_package(case_id, r, rows, fs, terms, page_text, closing, run_id, adjs))
     return out
