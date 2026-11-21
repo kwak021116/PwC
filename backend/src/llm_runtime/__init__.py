@@ -6,7 +6,7 @@
 """
 
 from .client import BudgetExceeded, ask_json, first_json_object, reset_budget, spent_usd
-from .crewai_llm import crewai_max_iter, make_crewai_llm
+from .crewai_llm import crewai_max_iter, crewai_spent, make_crewai_llm, reset_crewai_spent
 from .settings import LLMSettings, load_llm_settings
 
 __all__ = [
@@ -14,6 +14,8 @@ __all__ = [
     "LLMSettings",
     "ask_json",
     "crewai_max_iter",
+    "crewai_spent",
+    "reset_crewai_spent",
     "first_json_object",
     "load_llm_settings",
     "make_crewai_llm",
