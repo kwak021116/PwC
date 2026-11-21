@@ -72,6 +72,8 @@
 
   App.ui.uploadRunId = App.preferences.uploadRunId || null;
 
+  App.ui.firstVisit = !("datasetId" in App.preferences);
+
   App.ui.dashboardRun = null;
 
   App.ui.detailTab = "overview";

@@ -36,6 +36,13 @@
     }
     try {
       if (!routeOnly) {
+        if (!App.state.datasetId && App.ui.firstVisit) {
+          // 처음 연 브라우저면 서버의 가장 최근 실행을 연다 (다른 브라우저에서 올린 실행). 초기화 후에는 하지 않음
+          App.ui.firstVisit = false;
+          const latest = (await App.api.listRuns(null)).items?.[0];
+          if (token !== App.ui.epoch) return;
+          if (latest) App.state.datasetId = latest.dataset_id;
+        }
         const dataset = App.state.datasetId ? await App.api.getDataset(App.state.datasetId) : null;
         if (token !== App.ui.epoch) return;
         App.state.dataset = dataset;
