@@ -42,10 +42,7 @@ __MACOSX/
 .vscode/
 
 # Course originals and local replay results (docs/ holds team design docs and is tracked)
-/data/*
-!/data/raw/
-/data/raw/*
-!/data/raw/**
+/data/
 /_강사용/
 /snapshots/
 /Atech_backend_handoff_v0.1/

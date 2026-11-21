@@ -24,7 +24,7 @@
 | `backend/tests/` | 자동 테스트 (외부 LLM 호출 없음) |
 | `tools/evaluation/` | 1번 매칭 평가 (`evaluate_matching.py`), 그래프 결과 채점 (`score_review.py`) |
 | `frontend/` | 화면 (`atech_review.web` 서버가 제공) |
-| `data/raw/` | 수업용 입력 자료 |
+| `data/` | 수업용 입력 자료·평가 세트 (git 제외, 각자 둠) |
 
 ## 설치
 
