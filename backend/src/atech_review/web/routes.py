@@ -111,7 +111,8 @@ async def upload(dataset_id: str, files: Annotated[list[UploadFile], File()],
                           "relative_paths는 파일 순서와 일치하는 문자열 배열이어야 합니다.") from None
     report: dict[str, list] = {"accepted": [], "excluded": [], "errors": []}
     for up, relative in zip(files, paths, strict=True):
-        name = unicodedata.normalize("NFC", up.filename or "")
+        # 폴더 선택 업로드는 브라우저가 filename에 "폴더/하위/파일" 경로를 넣어 보낸다 → 파일 이름만 쓴다.
+        name = unicodedata.normalize("NFC", PurePosixPath((up.filename or "").replace("\\", "/")).name)
         relative = unicodedata.normalize("NFC", relative.replace("\\", "/"))
         parts = PurePosixPath(relative).parts
         if any(p.startswith(".") for p in parts) or name.startswith("~$"):  # 숨김·임시 파일

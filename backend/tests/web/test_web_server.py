@@ -174,3 +174,12 @@ def test_run_is_refused_without_a_ledger_or_while_another_runs(client):
     r = client.post("/api/v1/runs", json={"manifest_id": mf["manifest_id"]}, headers={"Idempotency-Key": "k9"})
     assert r.status_code == 400 and r.json()["error"]["code"] == "MISSING_REQUIRED_FILES"
     assert client.get("/api/v1/runs/none").json()["error"]["code"] == "NOT_FOUND"
+
+
+def test_folder_upload_keeps_only_the_file_name(client):
+    # 폴더 선택 업로드는 브라우저가 filename에 하위 경로까지 넣어 보낸다
+    ds = client.post("/api/v1/datasets", json={"client_name": "가상회사", "closing_date": "2026-12-31"}).json()
+    up = client.post(f"/api/v1/datasets/{ds['dataset_id']}/files", data={"relative_paths": '["INPUT/계약서/c.pdf"]'},
+                     files=[("files", ("INPUT/계약서/c.pdf", b"%PDF-1.4 fake", "application/pdf"))]).json()
+    assert not up["errors"] and up["accepted"][0]["name"] == "c.pdf"
+    assert up["accepted"][0]["relative_path"] == "INPUT/계약서/c.pdf"
