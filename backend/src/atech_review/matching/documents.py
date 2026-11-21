@@ -235,11 +235,12 @@ def interpret_document(
 
 def interpret_documents(
     data_dir: Path, txn_ids: list[str], ask: Ask = ask_json, cache_dir: Path | None = CACHE_DIR,
-    max_workers: int = 8, party_names: Iterable[str] = (),
+    max_workers: int | None = None, party_names: Iterable[str] = (),
 ) -> tuple[dict[str, DocumentFacts], dict[str, str], float]:
-    """폴더의 PDF 전부 (하위 폴더 제외). → ({파일: 해석}, {파일: 원문}, 총비용)"""
+    """폴더의 PDF 전부 (하위 폴더 제외). 문서마다 LLM 호출 1번을 동시에. → ({파일: 해석}, {파일: 원문}, 총비용)"""
     party_names = sorted(set(party_names))
     cfg = load_yaml("matching.yaml")
+    max_workers = max_workers or cfg["interpret_workers"]
     pdfs = sorted(data_dir.glob("*.pdf"), key=lambda p: p.name)
     by_name = {unicodedata.normalize("NFC", p.name): p for p in pdfs}
     with ThreadPoolExecutor(max_workers=max_workers) as pool:
