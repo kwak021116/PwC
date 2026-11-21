@@ -10,13 +10,6 @@
   }
 }
 @media (max-width: 1100px) {
-  .sidebar {
-    width: 196px;
-    padding: 25px 15px;
-  }
-  .shell {
-    margin-left: 196px;
-  }
   main {
     padding: 26px 23px;
   }

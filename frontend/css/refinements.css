@@ -181,14 +181,6 @@
   object-fit: contain;
 }
 
-@media (min-width: 721px) and (max-width: 1100px) {
-  .sidebar nav a {
-    padding-left: 8px;
-    padding-right: 8px;
-    gap: 8px;
-  }
-}
-
 @media (min-width: 721px) {
   .sidebar nav a {
     padding-left: 6px;
