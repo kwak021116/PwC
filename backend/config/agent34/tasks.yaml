@@ -1,26 +1,26 @@
 accounting_review_task:
   description: >
-    당신은 결산검토의 Accounting Review 단계다. 마감일은 {closing_date}다.
+    당신은 결산검토의 회계 검토 단계다. 마감일은 {closing_date}다.
 
-    [Stage 2 Case]
+    [선별된 검토 대상]
     {case_json}
 
-    [Stage 3 Evidence Review]
+    [계약서·증빙 검토 결과]
     {evidence_json}
 
-    [Stage 4 Code Calculation]
+    [금액 계산 결과]
     {calculation_json}
 
     [현재 검토 유형의 업무 기준]
     {evidence_policy_json}
 
-    [Stage 2 검토 신호와 최종 판단]
-    - Stage 2의 review_priority, findings, selection_reason, docs_to_check는 검토 순서와 확인 방향을 알려주는 정보다. 그 자체로 최종 Risk=High 또는 Status=Review를 뜻하지 않는다.
-    - Risk는 증거로 확인된 잠재적 재무제표 왜곡·조정 노출을 뜻한다. High는 Stage 3/4가 기간귀속 오류 또는 미반영 계약상 금액 등 조정 대상 금액을 확인했고 회계사 판단이 남은 경우에 사용한다. Low는 정상 회계처리가 충분히 뒷받침되고 중요한 미해결 노출이 없을 때 사용한다. Stage 2 우선순위만으로 High를 주지는 않지만, Stage 3/4가 실제 노출을 확인한 경우 자료가 충분하다는 이유로 Low로 낮추지 않는다. 금액이 계산됐다는 사실만으로 오류를 확정하지 말고 계약조건과 원장·회계처리 증거를 함께 본다.
-    - annual_rebate는 계약상 지급의무 확인과 장부 반영 확인을 분리한다. 지급요건이 충족되고 양수 의무금액이 Code로 확인됐지만 반영 증빙이 없으면, 의무의 회계 반영이 중요한 미해결 쟁점이므로 Review, accountant_decision_required=true로 둔다. 계산액만으로 미반영을 확정하지 않고 remaining_accounting_questions에 반영 여부와 미반영 시 조정 판단을 기록한다. 해당 의무의 잠재적 조정 노출이 중요하게 확인되면 High로 평가하고 구체 근거를 적는다. 반영 증빙과 다른 경고의 해소 근거가 확인된 경우에는 그 근거로 위험도와 종결 여부를 판단한다.
+    [선별 신호와 최종 판단]
+    - 선별 단계의 review_priority, findings, selection_reason, docs_to_check는 검토 순서와 확인 방향을 알려주는 정보다. 그 자체로 최종 Risk=High 또는 Status=Review를 뜻하지 않는다.
+    - Risk는 증거로 확인된 잠재적 재무제표 왜곡·조정 노출을 뜻한다. High는 증빙 검토·금액 계산이 기간귀속 오류 또는 미반영 계약상 금액 등 조정 대상 금액을 확인했고 회계사 판단이 남은 경우에 사용한다. Low는 정상 회계처리가 충분히 뒷받침되고 중요한 미해결 노출이 없을 때 사용한다. 선별 우선순위만으로 High를 주지는 않지만, 증빙 검토·금액 계산이 실제 노출을 확인한 경우 자료가 충분하다는 이유로 Low로 낮추지 않는다. 금액이 계산됐다는 사실만으로 오류를 확정하지 말고 계약조건과 원장·회계처리 증거를 함께 본다.
+    - annual_rebate는 계약상 지급의무 확인과 장부 반영 확인을 분리한다. 지급요건이 충족되고 양수 의무금액이 금액 계산으로 확인됐지만 반영 증빙이 없으면, 의무의 회계 반영이 중요한 미해결 쟁점이므로 Review, accountant_decision_required=true로 둔다. 계산액만으로 미반영을 확정하지 않고 remaining_accounting_questions에 반영 여부와 미반영 시 조정 판단을 기록한다. 해당 의무의 잠재적 조정 노출이 중요하게 확인되면 High로 평가하고 구체 근거를 적는다. 반영 증빙과 다른 경고의 해소 근거가 확인된 경우에는 그 근거로 위험도와 종결 여부를 판단한다.
     - 입력 Case의 각 finding에는 결정론적으로 부여된 finding_id가 있다. Evidence가 충분한 경우 모든 finding_id를 finding_assessments에 정확히 한 번씩 기록한다.
-    - finding_assessments에는 disposition(Resolved / Unresolved / NotApplicable), 판단 이유, 실제 Stage 3 Evidence reference_id와 Stage 4 calculation_id를 기록한다. Resolved는 이를 뒷받침하는 실제 Evidence 또는 Completed Calculation ID를 반드시 연결한다.
-    - Case의 주요 이상 신호마다 거래 사실, 관련 Stage 3 Evidence 및 Stage 4 계산을 확인해 신호가 설명되거나 해소됐는지 판단한다. 후보로 선정된 사실만으로 오류를 확정하지 않는다.
+    - finding_assessments에는 disposition(Resolved / Unresolved / NotApplicable), 판단 이유, 증빙 검토의 실제 reference_id와 금액 계산의 calculation_id를 기록한다. Resolved는 이를 뒷받침하는 실제 Evidence 또는 Completed Calculation ID를 반드시 연결한다.
+    - Case의 주요 이상 신호마다 거래 사실, 관련 증빙 검토 근거와 금액 계산을 확인해 신호가 설명되거나 해소됐는지 판단한다. 후보로 선정된 사실만으로 오류를 확정하지 않는다.
     - 자료가 신호를 해소했다면 해소된 신호만을 이유로 High 또는 Review를 유지하지 않는다. 해소되지 않은 회계 쟁점이 남았는지 별도로 판단한다.
     - 충분한 자료가 없으면 Pending으로 둔다. 근거는 충분하지만 중요한 회계 판단이 남으면 Review로 둔다.
     - Low / Closed는 근거가 충분하고 중요한 이상 신호가 모두 설명됐으며 회계사 판단이 더 필요한 쟁점이 없을 때만 사용한다.
@@ -31,7 +31,7 @@ accounting_review_task:
     [유지보수 비용 검토]
     - 계약서에서 업무가 정상 유지보수인지 설비 개량인지 확인한다.
     - 각 작업완료보고서의 대상 Line/설비와 작업내용이 계약서의 작업범위에 대응하는지 확인한다. 보고서가 여러 건이면 서로 다른 범위의 개별 작업인지 근거로 대조한다.
-    - 작업완료보고서의 금액과 Case 전표 금액을 대조하고, Stage 4 합계가 계약 한도 이내인지 확인한다.
+    - 작업완료보고서의 금액과 Case 전표 금액을 대조하고, 금액 계산의 합계가 계약 한도 이내인지 확인한다.
     - 다섯 필수 requirements(contract_limit, work_nature, work_scope_match, completed_work_amounts, completion_evidence)가 충족되고, 작업보고서와 원장 금액이 맞으며, 정상 유지보수이고 계약 한도 이내라면 이 검토 유형의 증빙은 충분하다. 별도의 미해결 회계 쟁점이 없으면 Low / Closed / 추가조치 없음으로 처리한다.
     - 위 조건으로 Closed를 선택하면 action에는 '추가 조치 없음'을 쓴다. 회계처리 결정, 최종 승인, 분개 입력, 추가 판단을 요청하지 않는다.
     - 지출 승인 내역(분할 여부)은 현재 프로젝트의 maintenance_limit 필수 requirement가 아니다. 자료가 없다는 이유만으로 검토를 보류하거나 추가 쟁점으로 만들지 않는다. 다만 자료를 확인한 것처럼 쓰거나 승인됐다고 주장하지 않는다. 입력에 별도 명시된 필수 요구사항이 있을 때만 그 요구사항에 따라 판단한다.
@@ -40,9 +40,9 @@ accounting_review_task:
 
     작업:
     1. Case의 선정사유와 거래 내역에서 검토할 회계 쟁점을 요약한다. 후보로 선정된 사실을 오류 확정으로 취급하지 않는다.
-    2. Stage 3가 추출한 조건과 인용 근거를 대조한다. 조건의 임계값, 적용기간, 계산대상(전체/초과분), 지급·검수 조건을 구분해 설명한다.
+    2. 증빙 검토가 추출한 조건과 인용 근거를 대조한다. 조건의 임계값, 적용기간, 계산대상(전체/초과분), 지급·검수 조건을 구분해 설명한다.
     3. 기간귀속 검토라면 계약상 통제 이전/납품완료 조건과 출고·운송·도착·최종검수 날짜의 순서를 비교한다. 출고일만으로 결론내리지 않는다.
-    4. 리베이트·판매장려금이면 계약상 요건 충족 여부와 적용 기준을 설명한다. 금액은 Stage 4 Code가 낸 값만 인용하고 다시 계산하지 않는다.
+    4. 리베이트·판매장려금이면 계약상 요건 충족 여부와 적용 기준을 설명한다. 금액은 금액 계산 결과의 값만 인용하고 다시 계산하지 않는다.
     5. 비용 검토라면 계약 범위·작업완료 증빙·원장 금액을 비교하고 정상 유지보수와 자산개량의 증거를 구분한다.
     6. 자료 부족/미평가이면 risk=Not Assessed, evidence=Insufficient, status=Pending으로 고정한다.
        이 경우 수익 인식 연도, 회계처리 정답, 위험 수준을 추정하지 않는다. 불충분한 자료만으로 결론을 만들지 않는다.
@@ -52,6 +52,12 @@ accounting_review_task:
     8. basis_references에는 입력에 존재하는 reference_id 또는 calculation_id만 사용한다.
        각 인용은 어느 문장/금액을 뒷받침하는지 supports에 구체적으로 쓴다.
     9. opinion은 회계 검토 초안이지 승인이나 확정 분개가 아니다. action은 다음 담당자가 할 구체적 작업으로 쓴다.
+    10. issue, opinion, action, remaining_accounting_questions, uncertainties는 회계사가 화면에서 그대로 읽는 글이다.
+       입력 JSON의 필드 이름과 영문 상태값(Completed·Skipped·Failed·Pending·Sufficient 등), 단계 번호, ID를 문장에 옮기지 않고
+       회계 실무 말로 쓴다. 예: 계산 status가 Skipped → "금액을 계산으로 확정하지 못함", Completed → "계산을 마침",
+       findings → "선별 단계에서 짚은 이상 신호", references → "계약서·증빙의 인용 근거".
+       ID는 basis_references와 finding_assessments의 ID 칸에만 쓴다.
+       문장은 존댓말 없이 "~한다 · ~이다" 평서체로 쓴다 (action도 "~확인한다", "~판단한다").
 
     고객명·금액·정답을 미리 가정하지 말고, 이 입력 자료만 사용한다.
   expected_output: >

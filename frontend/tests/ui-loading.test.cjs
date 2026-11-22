@@ -4,7 +4,7 @@ const vm = require("node:vm");
 const assert = require("node:assert/strict");
 
 function loadModule(file, context) {
-  const uiNames = ["epoch", "initialized", "uploadRunId", "dashboardRun"];
+  const uiNames = ["epoch", "initialized", "loadedKey", "newProject", "newProjectId"];
   const App = {
     ...context,
     state: context.s,
@@ -14,7 +14,6 @@ function loadModule(file, context) {
     ui: Object.fromEntries(uiNames.map((key) => [key, context[key]])),
     activeRun: () => false,
   };
-  App.state.jobs ||= [];
   context.window = { ATECH_APP: App };
   vm.createContext(context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, "../", file), "utf8"), context);
@@ -37,8 +36,7 @@ async function checkRefreshes() {
   const context = {
     epoch: 0,
     initialized: true,
-    uploadRunId: "run-1",
-    dashboardRun: { run_id: "run-1" },
+    loadedKey: "dataset-1~",
     s: {
       datasetId: "dataset-1",
       runId: "run-1",
@@ -53,16 +51,19 @@ async function checkRefreshes() {
     clearTimeout,
     document: { querySelectorAll: () => [] },
     $: () => ({ setAttribute() {}, removeAttribute() {} }),
-    route: () => ({ name: page }),
+    route: () => ({ name: page, project: "dataset-1", run: null }),
+    markNav() {},
+    runLocked: () => false,
     stopPoll() {},
-    remember() {},
     schedulePoll() {},
     render: () => {
       assert.equal(context.s.loading, false);
       renders++;
     },
     API: {
-      async listCases() {
+      async listCases(id, params) {
+        // 검토 마감 버튼용 전체 Case 읽기 (page_size 100)는 필터 순서 검사와 따로 센다
+        if (params?.page_size === 100) return { items: [], total: 0 };
         const number = ++requestNumber;
         await wait(number === 1 ? 240 : 10);
         return { items: [{ case_id: String(number) }], total: 1 };
@@ -96,25 +97,32 @@ async function checkRefreshes() {
   );
   assert.equal(renders, 1);
 
-  page = "dashboard";
+  page = "overview";
   await context.loadPage({ navigation: true, background: true });
-  page = "upload";
   await context.loadPage({ background: true });
   assert.equal(context.s.loading, false);
+  assert.equal(context.s.runId, "run-1", "a project address without a run opens the latest run");
   console.log(
-    "PASS: slow filters, stale responses, dashboard filters, upload background refresh without loading screens",
+    "PASS: slow filters, stale responses, overview filters, background refresh without loading screens",
   );
 }
 
 async function checkUpload() {
   const events = [];
   const button = { textContent: "자료 등록" };
+  const form = {
+    "#project-client": { value: "A테크" },
+    "#project-closing": { value: "2026-12-31" },
+  };
   const context = {
     s: { busy: false, files: [{ name: "ledger.xlsx" }], datasetId: null },
     cfg: { clientName: "A테크", closingDate: "2026-12-31" },
-    uploadRunId: null,
-    $: () => button,
-    remember() {},
+    newProject: null,
+    newProjectId: null,
+    location: { hash: "#new" },
+    route: () => ({ name: "new" }),
+    closingDateWarning: () => "",
+    $: (selector) => form[selector] || button,
     toast: () => events.push("toast"),
     modal: () => events.push("report"),
     API: {
@@ -144,6 +152,7 @@ async function checkUpload() {
       events.push("begin");
       await work();
       events.push("refresh");
+      context.s.datasetId = null; // 새 프로젝트 화면을 다시 불러오면 보던 프로젝트가 비워진다
       return true;
     },
   };
@@ -159,9 +168,9 @@ async function checkUpload() {
     "refresh",
     "toast",
   ]);
-  assert.equal(context.uploadRunId, "run-1");
+  assert.equal(context.location.hash, "#p/dataset-1/run", "a new project opens its run screen");
   console.log(
-    "PASS: registration and workflow start share one update without an intermediate registration screen",
+    "PASS: new project registration and workflow start share one update, then open the run screen",
   );
 }
 
@@ -185,7 +194,6 @@ function checkLoadingOverlay() {
   const context = {
     s: { loading: true, run: null, requestTotal: 0, error: null },
     cfg: { mode: "mock" },
-    uploadRunId: null,
     route: () => ({ name: "test-page" }),
     document: { querySelectorAll: () => [] },
     $: (selector) =>
@@ -197,7 +205,7 @@ function checkLoadingOverlay() {
             ? null
             : text,
     noResults: () => "restored-page",
-    alignCaseColumns() {},
+    viewingOldRun: () => false,
   };
   loadModule("js/core/render.js", context);
   context.render();

@@ -46,17 +46,6 @@
     };
   };
 
-  App.track = function track(j) {
-    App.state.job = j;
-    App.state.jobs = App.state.jobs.filter((x) => x.job_id !== j.job_id);
-    App.state.jobs.push({
-      job_id: j.job_id,
-      run_id: j.run_id,
-      case_id: j.case_id,
-    });
-    App.remember();
-  };
-
   App.action = async function action(name) {
     if (name === "close") {
       App.close();
@@ -80,16 +69,6 @@
     }
     if (name === "finish-upload") {
       App.close();
-      location.hash = "upload";
-      return;
-    }
-    if (name === "view-completed-cases") {
-      if (App.state.run?.status !== "Completed" || App.state.run.run_id !== App.ui.uploadRunId)
-        return;
-      App.state.runId = App.ui.uploadRunId;
-      App.ui.uploadRunId = null;
-      App.remember();
-      location.hash = "cases";
       return;
     }
     if (name === "manifest") {
@@ -130,16 +109,10 @@
         App.state.run = await App.api.startRun(ctx.manifestId, ctx.key);
         App.state.runId = App.state.run.run_id;
         App.state.casePage = 1;
-        App.state.filter = "";
+        App.state.filter = "Todo";
         App.state.search = "";
-        App.state.version = null;
-        App.remember();
       });
-      if (App.state.run?.status === "Running") {
-        App.ui.uploadRunId = App.state.runId;
-        App.remember();
-        location.hash = "upload";
-      }
+      if (App.state.run?.status === "Running") location.hash = App.link("run", null, null);
       return;
     }
     if (name === "retry-run") {
@@ -150,113 +123,112 @@
     }
     if (name === "approve") {
       if (!App.has("Approve")) return;
+      const { amount } = App.reviewerValues(App.state.detail);
       App.modal(
-        "검토의견 승인",
-        /* HTML */ `<p class="description">
-            ${App.esc(App.state.detail.customer_name)} · v${App.state.detail.case_version}
-          </p>
+        "검토 완료",
+        /* HTML */ `<p class="description">${App.esc(App.state.detail.customer_name)}</p>
           <div class="notice info">
-            현재 버전의 의견을 승인합니다. 업무 Status는 유지되며 전표는 반영되지 않습니다.
-          </div>
-          <label for="decision-memo">승인 메모 (선택)</label
-          ><textarea id="decision-memo"></textarea>`,
-        '<button class="primary" data-action="save-approval">승인 저장</button>',
+            지금의 회계사 메모와 조정
+            금액(${amount === null ? "미산정" : `${App.money(amount)}원`})으로 확정합니다. 완료한
+            뒤에는 고칠 수 없습니다.
+          </div>`,
+        '<button class="primary" data-action="save-approval">검토 완료</button>',
         App.currentContext(),
       );
       return;
     }
     if (name === "save-approval") {
-      const ctx = App.ui.modalContext,
-        memo = App.query("#decision-memo").value;
+      const ctx = App.ui.modalContext;
       await App.mutation(async () => {
+        await App.saveReview();
         await App.api.decide(
           ctx.runId,
           ctx.caseId,
           {
             expected_case_version: ctx.version,
             decision: "Approved",
-            memo,
-            return_stage: null,
+            memo: App.reviewerValues(App.state.detail).memo,
           },
           ctx.key,
         );
-        App.toast("검토의견 승인을 저장했습니다.");
+        delete App.ui.reviewDraft?.[ctx.caseId];
+        // 마지막 Case였으면 마감할 때가 됐다고 알린다
+        const left = await Promise.all(
+          ["Todo", "Waiting"].map((stage) => App.api.listCases(ctx.runId, { stage, page_size: 1 })),
+        );
+        App.toast(
+          left.some((x) => x.total)
+            ? "검토를 완료했습니다."
+            : "모든 Case를 검토했습니다. 오른쪽 위 검토 마감으로 끝낼 수 있습니다.",
+        );
       });
       return;
     }
-    if (name === "reject") {
-      if (!App.has("Reject")) return;
+    if (name === "close-review") {
+      const t = App.reviewTotals();
       App.modal(
-        "반려 후 재실행",
+        "검토 마감",
         /* HTML */ `<p class="description">
-            ${App.esc(App.state.detail.customer_name)} · v${App.state.detail.case_version}
+            마감하면 결과를 저장하고 모든 Case가 읽기 전용이 됩니다. 되돌릴 수 없습니다.
           </p>
-          <label for="return-stage">복귀 단계</label
-          ><select id="return-stage">
-            <option>Evidence</option>
-            <option>Calculation</option>
-            <option>Accounting</option></select
-          ><label for="reject-reason">반려 사유 (필수)</label
-          ><textarea id="reject-reason"></textarea>`,
-        '<button class="primary" data-action="save-rejection">반려 후 재실행</button>',
-        App.currentContext(),
+          <dl class="summary-rows">
+            <div>
+              <dt>검토한 Case</dt>
+              <dd>${t.decided}건</dd>
+            </div>
+            <div>
+              <dt>확정 조정</dt>
+              <dd>
+                ${App.eok(t.confirmed)}억 원 <small>AI 조정 후보 ${App.eok(t.proposed)}억 원</small>
+              </dd>
+            </div>
+            <div>
+              <dt>자료를 받지 못한 요청</dt>
+              <dd>${t.sent}건</dd>
+            </div>
+          </dl>`,
+        '<button class="primary" data-action="confirm-close-review">검토 마감</button>',
+        { runId: App.state.runId },
       );
       return;
     }
-    if (name === "save-rejection") {
-      const memo = App.query("#reject-reason").value.trim(),
-        stage = App.query("#return-stage").value,
-        ctx = App.ui.modalContext;
-      if (!memo) {
-        App.query("#form-error").textContent = "반려 사유를 입력하세요.";
-        return;
-      }
+    if (name === "confirm-close-review") {
+      const ctx = App.ui.modalContext;
       await App.mutation(async () => {
-        App.track(
-          await App.api.decide(
-            ctx.runId,
-            ctx.caseId,
-            {
-              expected_case_version: ctx.version,
-              decision: "Rejected",
-              memo,
-              return_stage: stage,
-            },
-            ctx.key,
-          ),
-        );
-        App.state.version = null;
-        App.toast("반려를 접수하고 재평가를 시작했습니다.");
+        await App.api.closeRun(ctx.runId);
+        App.toast("검토를 마감했습니다. 결과를 저장합니다.");
+      });
+      return;
+    }
+    if (name === "received") {
+      const c = App.state.detail;
+      await App.mutation(async () => {
+        await App.api.markReceived(App.state.runId, c.case_id);
+        App.toast("자료를 받아 미결로 옮겼습니다.");
       });
       return;
     }
     if (name === "latest") {
-      App.state.version = null;
       App.close();
       await App.loadPage();
       return;
     }
     if (name === "request") {
       if (!App.has("CreateRequest")) return;
+      const c = App.state.detail;
       App.modal(
-        "추가자료 요청 초안",
-        /* HTML */ `<p class="description">
-            ${App.esc(App.state.detail.customer_name)} · v${App.state.detail.case_version}
-          </p>
-          <label for="request-items">필요 자료 · 줄바꿈으로 구분</label
-          ><textarea id="request-items">
-${App.esc(App.state.detail.missing_items.join("\n"))}</textarea
+        "추가자료 요청",
+        /* HTML */ `<p class="description">${App.esc(c.customer_name)}</p>
+          <label for="request-items">필요 자료</label
+          ><textarea id="request-items">${App.esc(c.missing_items.join("\n"))}</textarea
           ><label for="request-reason">요청 사유</label
-          ><textarea id="request-reason">
-${App.esc(App.state.detail.action)}에 필요한 근거 확인</textarea
-          >
-          <p class="source">초안만 저장합니다. 실제 발송은 하지 않습니다.</p>`,
-        '<button class="primary" data-action="save-request">초안 저장</button>',
+          ><textarea id="request-reason">${App.esc(c.action)}에 필요한 근거 확인</textarea>`,
+        '<button data-action="copy-request">요청서 복사</button><button class="primary" data-action="send-request">요청</button>',
         App.currentContext(),
       );
       return;
     }
-    if (name === "save-request") {
+    if (name === "copy-request" || name === "send-request") {
       const ctx = App.ui.modalContext,
         items = App.query("#request-items")
           .value.split("\n")
@@ -267,74 +239,32 @@ ${App.esc(App.state.detail.action)}에 필요한 근거 확인</textarea
         App.query("#form-error").textContent = "필요 자료와 요청 사유를 입력하세요.";
         return;
       }
-      await App.mutation(async () => {
-        await App.api.createRequest({
-          run_id: ctx.runId,
-          case_id: ctx.caseId,
-          expected_case_version: ctx.version,
-          required_items: items,
-          reason,
-        });
-        App.toast("추가자료 요청 초안을 저장했습니다.");
-      });
-      return;
-    }
-    if (name === "upload") {
-      if (!App.has("AddEvidence")) return;
-      App.state.files = [];
-      App.modal(
-        "자료 추가 후 재평가",
-        /* HTML */ `<p class="description">
-            ${App.esc(App.state.detail.customer_name)} · v${App.state.detail.case_version}
-          </p>
-          <div class="upload-zone" id="upload-zone" tabindex="0" role="button">
-            <strong>PDF · Excel 파일 선택 또는 드래그</strong>
-            <p>등록 후 서버의 재평가 완료를 확인합니다.</p>
-            <button data-action="pick-evidence">파일 선택</button>
-          </div>
-          <div id="staged-files" class="file-list"></div> `,
-        '<button class="primary" data-action="save-upload">등록 후 재평가</button>',
-        App.currentContext(),
-      );
-      return;
-    }
-    if (name === "pick-evidence") {
-      App.query("#evidence-input").click();
-      return;
-    }
-    if (name === "save-upload") {
-      const ctx = App.ui.modalContext;
-      if (!App.state.files.length) {
-        App.query("#form-error").textContent = "PDF 또는 Excel 파일을 선택하세요.";
+      if (name === "copy-request") {
+        await App.copyRequest(App.state.detail.customer_name, items, reason);
         return;
       }
       await App.mutation(async () => {
-        const uploaded =
-          ctx.uploaded || (await App.api.uploadFiles(App.state.datasetId, App.state.files));
-        ctx.uploaded = uploaded;
-        if (!uploaded.accepted.length)
-          throw new App.api.ApiError(400, {
-            error: {
-              message: uploaded.errors[0]?.message || "등록할 수 있는 파일이 없습니다.",
-            },
-          });
-        if (uploaded.errors.length || uploaded.excluded.length)
-          App.toast(
-            `접수 ${uploaded.accepted.length}개 · 제외/실패 ${uploaded.errors.length + uploaded.excluded.length}개`,
-          );
-        App.track(
-          await App.api.reevaluate(
-            ctx.runId,
-            ctx.caseId,
-            {
-              expected_case_version: ctx.version,
-              added_file_ids: uploaded.accepted.map((f) => f.file_id),
-            },
-            ctx.key,
-          ),
-        );
-        App.state.version = null;
-        App.toast("자료를 등록하고 재평가를 시작했습니다.");
+        const saved =
+          ctx.saved ||
+          (await App.api.createRequest({
+            run_id: ctx.runId,
+            case_id: ctx.caseId,
+            expected_case_version: ctx.version,
+            required_items: items,
+            reason,
+          }));
+        ctx.saved = saved;
+        await App.api.recordSent(saved.request_id, { sent_at: new Date().toISOString(), note: "" });
+        App.toast("요청했습니다. 자료 대기로 옮겼고, 자료를 받으면 '자료 받음'을 누르세요.");
+      });
+      return;
+    }
+    if (name === "received-request") {
+      const r = App.state.requests.find((x) => x.request_id === App.ui.receivedRequest);
+      if (!r) return;
+      await App.mutation(async () => {
+        await App.api.markReceived(r.run_id, r.case_id);
+        App.toast("자료를 받아 미결로 옮겼습니다.");
       });
       return;
     }
@@ -364,32 +294,6 @@ ${App.esc(App.state.detail.action)}에 필요한 근거 확인</textarea
       });
       return;
     }
-    if (name === "reset") {
-      App.modal(
-        "새 결산검토 시작",
-        '<p class="description">새 자료를 등록할 수 있도록 최초 화면으로 돌아갑니다. 서버에 저장한 검토 결과는 보존됩니다.</p>',
-        '<button class="danger" data-action="confirm-reset">초기화</button>',
-      );
-      return;
-    }
-    if (name === "confirm-reset") {
-      App.stopPoll();
-      App.ui.uploadRunId = null;
-      App.ui.dashboardRun = null;
-      App.state.runId = null;
-      App.state.datasetId = App.config.datasetId;
-      App.ui.wasReset = true;
-      App.state.jobs = [];
-      App.state.job = null;
-      App.state.version = null;
-      App.state.filter = "";
-      App.state.search = "";
-      App.remember();
-      App.close();
-      location.hash = "upload";
-      await App.loadPage();
-      return;
-    }
     if (name === "save-sent") {
       const ctx = App.ui.modalContext,
         sent = App.query("#sent-at").value;
@@ -407,18 +311,84 @@ ${App.esc(App.state.detail.action)}에 필요한 근거 확인</textarea
     }
   };
 
+  // 보관함 ↔ 업무함. 되돌릴 수 있는 이동이라 확인 창 없이 바로 옮긴다
+  App.moveProjects = async function moveProjects(ids, archived) {
+    if (App.state.busy || !ids.length) return;
+    App.state.busy = true;
+    try {
+      for (const id of ids) {
+        const saved = await App.api.setArchived(id, archived);
+        const p = App.state.projects.find((x) => x.dataset_id === id);
+        if (p) p.archived = saved.archived;
+        if (App.state.dataset?.dataset_id === id) App.state.dataset = saved;
+      }
+      App.ui.selectedProjects.clear();
+      const count = ids.length > 1 ? `${ids.length}개 프로젝트를 ` : "";
+      App.toast(archived ? `${count}보관함으로 옮겼습니다.` : `${count}업무함으로 꺼냈습니다.`);
+    } catch (e) {
+      App.state.error = e;
+    } finally {
+      App.state.busy = false;
+      App.render();
+    }
+  };
+
+  // 요청서 글: 거래처에 그대로 보낼 수 있게
+  App.requestText = (customer, items, reason) =>
+    `추가자료 요청\n대상: ${customer || "-"}\n필요 자료:\n${items.map((x) => `- ${x}`).join("\n")}\n사유: ${reason}`;
+  App.copyRequest = async function copyRequest(customer, items, reason) {
+    const text = App.requestText(customer, items, reason);
+    try {
+      await navigator.clipboard.writeText(text);
+      App.toast("요청서를 복사했습니다.");
+    } catch {
+      App.modal("요청서 복사", /* HTML */ `<textarea id="copy-text">${App.esc(text)}</textarea>`);
+      App.query("#copy-text").select();
+    }
+  };
+
+  // 회계사 의견·조정 금액 저장 (고친 것이 있을 때만). 화면 전체를 다시 그리지 않는다 (입력 중 커서 유지)
+  App.saveReview = async function saveReview() {
+    const c = App.state.detail;
+    if (!c || c.stage === "Done") return;
+    const { memo, amount } = App.reviewerValues(c);
+    if (memo === c.reviewer_memo && amount === c.reviewer_adjustment_krw) return;
+    const saved = await App.api.saveReview(c.run_id, c.case_id, {
+      memo,
+      adjustment_amount_krw: amount,
+    });
+    Object.assign(c, {
+      reviewer_memo: saved.reviewer_memo,
+      reviewer_adjustment_krw: saved.reviewer_adjustment_krw,
+    });
+    const state = App.query("#review-save-state");
+    if (state) state.textContent = "임시 저장했습니다.";
+  };
+
+  // 색 플래그: 바로 표에 반영하고 저장한다. 실패하면 되돌린다
+  App.setFlag = async function setFlag(caseId, flag) {
+    const c = App.state.cases.find((x) => x.case_id === caseId);
+    const before = c?.flag ?? null;
+    App.ui.flagMenu = null;
+    if (c) c.flag = flag;
+    App.render();
+    try {
+      await App.api.setFlag(App.state.runId, caseId, flag);
+    } catch (e) {
+      if (c) c.flag = before;
+      App.state.error = e;
+      App.render();
+    }
+  };
+
   App.showCase = async function showCase(id, runId = App.state.runId) {
-    App.ui.detailTab = "overview";
-    App.state.runId = runId;
-    App.state.version = null;
+    App.ui.detailTab = "calc";
+    App.ui.caseLedgerPage = 1;
     App.state.selectedDoc = 0;
     App.state.previewPage = 1;
     App.state.detail = null;
-    App.state.latest = null;
-    App.state.job = null;
-    App.remember();
-    const hash = "case/" + encodeURIComponent(id);
-    if (location.hash.slice(1) === hash) await App.loadPage();
+    const hash = App.link("case", id, runId === App.latestRunId() ? null : runId);
+    if (location.hash === hash) await App.loadPage();
     else location.hash = hash;
   };
 })();

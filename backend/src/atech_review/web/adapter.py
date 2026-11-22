@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import re
 import unicodedata
 from typing import Any
 
@@ -77,11 +78,63 @@ def _primary(calcs: list[dict]) -> dict | None:
     return (final or done or calcs or [None])[-1]
 
 
+def verified_amount(state: dict, review_id: str | None, txn_ids: set[str]) -> int | None:
+    """2번이 코드로 검증을 마친(done) 수정 금액: 그 검토 단위에서 이 Case 거래에 걸린 판정의 금액을 더한다. 없으면 None.
+    의견 생성 Case의 조정 후보가 비었을 때만 쓴다 (case_dto). 의견 생성 계산이 "수정 금액"을 정했으면 그것이 우선."""
+    review = state.get("review")
+    if not review_id or not review:
+        return None
+    amounts = [a.amount for a in review.adjustments
+               if a.review_id == review_id and a.status == "done" and a.amount is not None and set(a.txn_ids) & txn_ids]
+    return sum(amounts) if amounts else None
+
+
 def _status(item: dict, queued: bool, decision: str | None) -> str:
     """검토 완료 / 판단 보류(자료가 있어야 결론을 냄, 그래프가 state=hold로 표시) / 검토 필요."""
     if decision or not queued:
         return "Closed"
     return "Pending" if item.get("state") == HOLD else "Review"
+
+
+# 검토 사유: Case가 목록에 오른 이유. 목록 열과 요약 분류가 같은 말을 쓴다 (docs/회계사-검토-흐름.md)
+REASONS = ("Adjust", "Judge", "Data", "Link")  # 조정 후보 · 판단 필요 · 자료 필요 · 연결 확인 (앞이 우선)
+
+
+def review_reason(c: dict) -> str:
+    """조정 금액을 냈으면 조정 후보, 자료가 없어 못 봤으면 자료 필요,
+    0번 대사·1번 매칭이 넘긴 나머지(미해결·안 이어진 문서·빈 계약)는 연결 확인, 그 밖(2번이 넘김)은 판단 필요."""
+    if c.get("adjustment_amount_krw"):
+        return "Adjust"
+    if c["case_id"].startswith("1번-자료요청") or c.get("missing_items"):
+        return "Data"
+    if c["case_id"].startswith(("0번-", "1번-")):
+        return "Link"
+    return "Judge"
+
+
+# 유형: 목록·상세 제목 위 한 줄. AI가 쓴 글을 줄이지 않고, 항목 종류(Case ID·노드)로 정해진 이름을 고른다.
+# AI 글(1번 미해결 사유, 2번이 넘긴 판단 글)은 상세의 검토 의견·근거에 그대로 남는다
+ISSUE_LABELS = {"0번-": "원장 대사 불일치", "1번-미해결": "문서와 거래 연결 미확정",
+                "1번-문서-": "거래와 이어지지 않은 문서", "1번-빈계약-": "거래가 없는 계약 (미계상 의심)",
+                "2번-판정다름": "계약마다 판정이 다른 거래"}
+# 2번이 넘긴 항목은 코드가 붙인 머리말(graph/handoff.py)로 고르고, 머리말 없는 글(needs_human, AI 글)은 한 이름으로
+HANDOFF_LABELS = {"자료요청": "자료요청", "판단 필요": "판단 필요", "오류 의심": "오류 의심 · 코드 검증과 엇갈림"}
+
+
+def issue_label(case_id: str, issue: str, bundle: str | None = None) -> str:
+    """저장된 실행에도 쓰도록 저장된 유형 글("<노드> · <사유>" 또는 의견 생성 Case의 "<계약> · <쟁점>")에서
+    다시 만든다. 이미 바꾼 값을 다시 넣어도 그대로."""
+    label = next((v for k, v in ISSUE_LABELS.items() if case_id.startswith(k)), None)
+    if label:
+        return label
+    node, sep, body = issue.partition(" · ")
+    if not sep or not re.fullmatch(r"[0-2]번|의견 생성.*", node):
+        node, body = "", issue
+    if bundle and body.startswith(f"{bundle} · "):  # 쟁점 이름은 코드가 만듦 (graph/handoff.py perspective)
+        return body[len(bundle) + 3:]
+    if node == "2번":
+        return next((v for k, v in HANDOFF_LABELS.items() if body.startswith(k)), "AI가 판단을 넘김")
+    return body
 
 
 def case_dto(item: dict, state: dict, run: dict, files: list[dict], decisions: dict[str, Any],
@@ -105,6 +158,7 @@ def case_dto(item: dict, state: dict, run: dict, files: list[dict], decisions: d
         missing = list(evidence.get("missing_items", []))
         evidence_state = accounting.get("evidence") or evidence["status"]
         selection = case["selection_reason"]
+        bundle = (case.get("facts") or {}).get("review_id")
     else:
         unit = next((r for r in (state["review"].reviews if state.get("review") else [])
                      if r.review_id == item.get("review_id")), None)
@@ -118,10 +172,16 @@ def case_dto(item: dict, state: dict, run: dict, files: list[dict], decisions: d
         missing = list(dict.fromkeys(f.missing_item for f in findings if f.missing_item))
         evidence_state = "Insufficient" if missing else "Not Assessed"
         selection = f"{item.get('node', '')} 사람 검토 항목"
+        bundle = item.get("review_id") or (
+            "계약 " + cid.removeprefix("1번-빈계약-") if cid.startswith("1번-빈계약-") else None)
 
+    issue = issue_label(cid, issue, bundle)
     rows = [transaction(t, files) for t in txns]
     primary = _primary(calcs)
     final = primary if primary and "수정 금액" in (primary.get("explanation") or "") else None
+    # 조정 후보: 의견 생성 계산이 정한 수정 금액, 없으면 2번 검증 금액 (의견 생성 Case만. 2번이 사람에게 넘긴 항목은
+    # 코드 검증과 엇갈려 넘어온 것이라 금액을 붙이지 않는다. 같은 거래의 의견 생성 Case와 겹쳐 두 번 세지 않게)
+    verified = verified_amount(state, bundle, {r["transaction_id"] for r in rows}) if package else None
     first = rows[0] if rows else {}
     parties = list(dict.fromkeys(r["customer_name"] for r in rows if r["customer_name"]))
     if len(parties) > 1:  # 여러 거래처에 걸친 항목 (예: 문서 없는 거래 전체)
@@ -130,11 +190,11 @@ def case_dto(item: dict, state: dict, run: dict, files: list[dict], decisions: d
         first = {"customer_code": None, "customer_name": extra[0]}
     status = _status(item, queued, decision)
     return {
-        "run_id": run["run_id"], "case_id": cid, "case_version": 1,
+        "run_id": run["run_id"], "case_id": cid, "case_version": 1, "bundle": bundle,
         "customer_code": first.get("customer_code"), "customer_name": first.get("customer_name") or "-",
         "issue": issue, "accounting_issue": accounting.get("issue"),
         "transaction_amount_krw": sum(r["amount_krw"] for r in rows),
-        "adjustment_amount_krw": final["result"] if final else None,
+        "adjustment_amount_krw": final["result"] if final else verified,
         "risk": accounting.get("risk") or "Not Assessed", "evidence": evidence_state, "status": status,
         "human_decision": decision or ("Awaiting" if queued else "NotRequired"),
         "processing_state": "WaitingHuman" if queued and not decision else "Completed",
@@ -166,10 +226,43 @@ def items(state: dict, queue: list[dict]) -> list[dict]:
     return out
 
 
+def file_roles(state: dict) -> dict[str, str]:
+    """파일 이름 → 분류. 엑셀은 0번 시트 역할(매출원장·비용원장·대사), PDF는 1번 문서 종류(계약서·증빙·정책).
+    한 파일에 시트가 여럿이면 원장 역할을 앞세운다. 분석이 정하지 못한 파일은 빠진다 (화면에서 기타)."""
+    order = ["sales_ledger", "expense_ledger", "reconciliation", "unused"]
+    roles: dict[str, str] = {}
+    intake = _dump(state.get("intake")) or {}
+    for p in intake.get("plan", []):
+        name = _nfc(str(p["file"]).replace("\\", "/").rsplit("/", 1)[-1])
+        if name not in roles or order.index(p["role"]) < order.index(roles[name]):
+            roles[name] = p["role"]
+    report = _dump(state.get("matching_report")) or {}
+    for d in report.get("documents", []):
+        roles[_nfc(str(d["file_name"]).replace("\\", "/").rsplit("/", 1)[-1])] = d["kind"]
+    return roles
+
+
+def coverage(state: dict) -> dict:
+    """AI가 계약·증빙과 대조한 범위 (1번 매칭 기준). 계약 묶음에 든 거래만 2번이 계약과 맞춰 봤다.
+    묶음 밖은 증빙이 없거나(자료요청) 계약서 없이 증빙만 있는 거래. 매출 총액은 조정 후보의 비교 기준."""
+    txns = [_dump(t) for t in state.get("txns", [])]
+    amount = {t["txn_id"]: t["amount"] for t in txns}
+    m = _dump(state.get("matching")) or {}
+    checked = {t["txn_id"] for b in m.get("bundles", []) for t in b["transactions"]}
+    no_contract = {x["txn_id"] for x in m.get("unbundled", [])} - checked
+    no_evidence = {x["txn_id"] for x in m.get("data_requests", [])} - checked
+    total = lambda ids: sum(amount.get(i, 0) for i in ids)  # noqa: E731
+    return {"checked_transactions": len(checked), "checked_amount_krw": total(checked),
+            "no_contract_transactions": len(no_contract), "no_contract_amount_krw": total(no_contract),
+            "no_evidence_transactions": len(no_evidence), "no_evidence_amount_krw": total(no_evidence),
+            "total_amount_krw": sum(amount.values()),
+            "sales_amount_krw": sum(t["amount"] for t in txns if t.get("ledger") == "AR")}
+
+
 def counts(state: dict, cases: list[dict]) -> dict:
     total = len(state.get("txns", []))
     selected = {t["transaction_id"] for c in cases for t in c["transactions"]}
-    return {"total_transactions": total, "selected_transactions": len(selected),
+    return {**coverage(state), "total_transactions": total, "selected_transactions": len(selected),
             "not_selected_transactions": total - len(selected), "unresolved_transactions": 0,
             "case_count": len(cases), "review": sum(c["status"] == "Review" for c in cases),
             "pending": sum(c["status"] == "Pending" for c in cases),

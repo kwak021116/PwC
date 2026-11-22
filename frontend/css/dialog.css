@@ -15,7 +15,7 @@ dialog h2 {
   font-size: 20px;
 }
 dialog .description {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--muted);
   margin: 8px 0 19px;
 }
@@ -38,7 +38,7 @@ dialog .modal-actions {
   display: grid;
   grid-template-columns: 110px 1fr;
   gap: 10px;
-  font-size: 12px;
+  font-size: 13px;
   background: #f8f9fb;
   padding: 17px;
   border-radius: 7px;
@@ -52,7 +52,7 @@ dialog .modal-actions {
 .modal-files {
   max-height: 240px;
   overflow: auto;
-  font-size: 11px;
+  font-size: 12px;
   margin-top: 12px;
 }
 .modal-files > div {
@@ -69,14 +69,14 @@ dialog .modal-actions {
   margin: 17px 0;
 }
 .upload-zone p {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--muted);
   margin: 6px 0;
 }
 pre.export-preview {
   max-height: 280px;
   overflow: auto;
-  font-size: 11px;
+  font-size: 12px;
   background: #f7f8fa;
   padding: 17px;
   border-radius: 6px;
@@ -84,7 +84,7 @@ pre.export-preview {
 }
 .field-error {
   color: var(--red);
-  font-size: 11px;
+  font-size: 12px;
   margin-top: 7px;
 }
 #toast {
@@ -96,7 +96,7 @@ pre.export-preview {
   color: white;
   padding: 11px 22px;
   border-radius: 8px;
-  font-size: 12px;
+  font-size: 13px;
   z-index: 50;
   box-shadow: 0 4px 22px #0002;
   opacity: 0;
@@ -109,7 +109,7 @@ pre.export-preview {
 footer {
   padding: 18px 38px;
   border-top: 1px solid var(--line);
-  font-size: 10px;
+  font-size: 11px;
   color: #989ca5;
   display: flex;
   justify-content: space-between;
@@ -125,10 +125,10 @@ footer {
   gap: 7px;
 }
 .file-list {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted);
 }
 .version-link {
-  font-size: 10px;
+  font-size: 11px;
   color: var(--orange);
 }

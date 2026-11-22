@@ -1,10 +1,11 @@
-"""웹 실행: 그래프를 백그라운드 스레드로 돌리고, 사람 검토에서 멈추면 Case를 만들고, 결정이 모이면 재개한다.
+"""웹 실행: 그래프를 백그라운드 스레드로 돌리고, 사람 검토에서 멈추면 Case를 만들고,
+회계사가 검토를 마감하면 (결정이 모두 있을 때) 재개한다. docs/회계사-검토-흐름.md 4
 
 | 실행 상태 (`status`) | 그래프 (`graph_state`) | 뜻 |
 | --- | --- | --- |
 | Running | Running | 0·1·2번·의견 생성 진행 중 |
 | Completed | WaitingHuman | 사람 검토에서 멈춤 (Case 목록·결정 가능) |
-| Completed | Saving → Saved | 결정이 모두 모여 재개 → 저장 끝 |
+| Completed | Saving → Saved | 검토 마감 → 재개 → 저장 끝 |
 | Failed | Failed | 예외 (서버가 꺼져 중단된 실행 포함) |
 
 체크포인트는 SQLite(`outputs/web/checkpoints.sqlite3`)라서 서버를 다시 켜도 사람 검토에서 멈춘 실행을 재개할 수 있다.
@@ -27,9 +28,9 @@ from langgraph.types import Command
 from ..graph.pipeline import build_graph, serializer
 from . import adapter, store
 
-STEPS = [("normalize", "0 원장 정규화", "Code"), ("match", "1 계약·증빙 매칭", "AI"),
-         ("review", "2 계약·증빙 검토", "AI"), ("handoff", "검토 결과 인계", "Code"),
-         ("opinion", "의견 생성 (3·4번)", "AI"), ("hitl", "회계사 검토 대기", "Workflow"),
+STEPS = [("normalize", "원장 정규화", "Code"), ("match", "계약·증빙 매칭", "AI"),
+         ("review", "계약·증빙 검토", "AI"), ("handoff", "검토 결과 인계", "Code"),
+         ("opinion", "검토 의견 생성", "AI"), ("hitl", "회계사 검토 대기", "Workflow"),
          ("save", "결과 저장", "Workflow")]
 
 
@@ -159,21 +160,26 @@ def settle(run_id: str) -> dict:
                 s["status"] = "Skipped" if s["key"] == "opinion" else "Completed"
         run.update(status="Completed", graph_state="WaitingHuman" if waiting else "Saved",
                    finished_at=run["finished_at"] or now(), completed_stage="hitl" if waiting else "save",
-                   counts=adapter.counts(state, cases))
+                   counts=adapter.counts(state, cases), file_roles=adapter.file_roles(state))
         store.put("run", run_id, run)
     log(run_id, f"회계사 검토 대기 · {len(queue)}건" if waiting else "결정 반영 · 결과 저장 완료")
     return run
 
 
 def decide(run_id: str, case_id: str, decision: str, memo: str) -> dict:
-    """결정 저장. 사람 검토 목록의 모든 항목에 결정이 모이면 그래프를 재개한다 (백그라운드)."""
+    """결정 저장만 한다. 그래프 재개(결과 저장)는 검토 마감 때 (close)."""
     with store.LOCK:
         decisions = store.get("decisions", run_id) or {}
         decisions[case_id] = {"decision": decision, "memo": memo, "decided_at": now()}
         store.put("decisions", run_id, decisions)
     log(run_id, f"{case_id} · 회계사 {'승인' if decision == 'Approved' else '반려'}")
-    run = settle(run_id)
-    return _resume(run_id) or run
+    return settle(run_id)
+
+
+def close(run_id: str) -> dict | None:
+    """검토 마감: 사람 검토 목록의 모든 항목에 결정이 있으면 그래프를 재개해 저장한다 (백그라운드).
+    → 갱신된 실행 기록, 결정이 빠졌으면 None."""
+    return _resume(run_id)
 
 
 def _resume(run_id: str) -> dict | None:

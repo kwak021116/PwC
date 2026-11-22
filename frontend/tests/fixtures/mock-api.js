@@ -10,7 +10,6 @@
     manifests: {},
     runs: {},
     cases: {},
-    jobs: {},
     requests: [],
     activity: [],
     receipts: {},
@@ -72,6 +71,31 @@
       message,
     });
   }
+  // 회계사 쪽 단계: 결정했으면 완료, 요청을 보냈으면 자료 대기, 아니면 할 일
+  const waiting = new Set(),
+    reviews = new Map();
+  function staged(c) {
+    const stage = ["Approved", "Rejected", "NotRequired"].includes(c.human_decision)
+      ? "Done"
+      : waiting.has(c.run_id + "|" + c.case_id)
+        ? "Waiting"
+        : "Todo";
+    const r = reviews.get(c.run_id + "|" + c.case_id);
+    const reason = c.adjustment_amount_krw
+      ? "Adjust"
+      : c.case_id.startsWith("1번-자료요청") || (c.missing_items || []).length
+        ? "Data"
+        : /^[01]번-/.test(c.case_id)
+          ? "Link"
+          : "Judge";
+    return {
+      ...c,
+      stage,
+      reason,
+      reviewer_memo: r ? r.memo || "" : "",
+      reviewer_adjustment_krw: r ? r.adjustment_amount_krw : c.adjustment_amount_krw,
+    };
+  }
   function current(runId, caseId) {
     const versions = get(db.cases, runId)[caseId];
     if (!versions) fail(404, "NOT_FOUND", "Case가 없습니다.");
@@ -83,7 +107,6 @@
         expected_version: version,
         latest_version: c.case_version,
       });
-    if (c.processing_state === "Reprocessing") fail(409, "CASE_BUSY", "재평가가 진행 중입니다.");
   }
   function advanceRun(r) {
     if (r.status !== "Running") return;
@@ -96,6 +119,7 @@
     });
     if (index === 8) {
       r.status = "Completed";
+      r.graph_state = "WaitingHuman";
       r.finished_at = now();
       db.cases[r.run_id] = {};
       const sources = r.dataset_id === seed.dataset.dataset_id ? seed.cases : [];
@@ -128,85 +152,10 @@
       );
     }
   }
-  function advanceJob(j) {
-    if (j.status !== "Running" || Date.now() - j._startedMs < cfg.mockJobDurationMs) return;
-    const c = current(j.run_id, j.case_id);
-    if (j._fail) {
-      j.status = "Failed";
-      j.error = {
-        code: "DOCUMENT_PARSE_FAILED",
-        message: "자료 분석 실패 시뮬레이션",
-        details: {},
-        retryable: true,
-      };
-      c.processing_state = c.status === "Closed" ? "Completed" : "WaitingHuman";
-      c.allowed_actions = copy(j._actions);
-      event(j.run_id, j.case_id, "재평가 실패 · 이전 버전 보존");
-      return;
-    }
-    const next = copy(c);
-    next.case_version++;
-    next.human_decision = next.status === "Closed" ? "NotRequired" : "Awaiting";
-    next.human_review = null;
-    next.processing_state = next.status === "Closed" ? "Completed" : "WaitingHuman";
-    next.allowed_actions = copy(j._actions);
-    next.version_history.push({
-      case_version: next.case_version,
-      reason: j._reason,
-      created_at: now(),
-      human_decision: next.human_decision,
-    });
-    for (const fid of j._files) {
-      const f = get(db.datasets, get(db.runs, j.run_id).dataset_id).files.find(
-        (f) => f.file_id === fid,
-      );
-      if (f && !next.evidence_links.some((e) => e.file_id === fid))
-        next.evidence_links.push({
-          file_id: fid,
-          name: f.name,
-          kind: f.kind,
-          content_url: f.content_url,
-          page_count: f.page_count,
-          references: [],
-          link_reason: "목업 등록 · 파일 내용 미분석, 기존 판정 유지",
-        });
-    }
-    c.processing_state = c.status === "Closed" ? "Completed" : "WaitingHuman";
-    c.allowed_actions = copy(j._actions);
-    db.cases[j.run_id][j.case_id].push(next);
-    j.status = "Completed";
-    j.result_case_version = next.case_version;
-    event(
-      j.run_id,
-      j.case_id,
-      `재평가 데모 완료 · v${next.case_version} · 내용 미분석으로 판정 유지`,
-    );
-  }
   function publicValue(obj) {
     const d = copy(obj);
     for (const k of Object.keys(d)) if (k.startsWith("_")) delete d[k];
     return d;
-  }
-  function job(runId, c, stage, reason, fileIds) {
-    const j = {
-      job_id: id("job"),
-      run_id: runId,
-      case_id: c.case_id,
-      status: "Running",
-      resume_stage: stage,
-      previous_case_version: c.case_version,
-      result_case_version: null,
-      error: null,
-      _startedMs: Date.now(),
-      _reason: reason,
-      _files: fileIds,
-      _actions: copy(c.allowed_actions),
-    };
-    db.jobs[j.job_id] = j;
-    c.processing_state = "Reprocessing";
-    c.allowed_actions = [];
-    event(runId, c.case_id, "재평가 접수 · " + stage);
-    return publicValue(j);
   }
   function exportRun(r, format) {
     if (r.status !== "Completed") fail(409, "INVALID_STATE", "완료된 실행만 내보낼 수 있습니다.");
@@ -269,7 +218,6 @@
     await new Promise((r) => setTimeout(r, cfg.mockLatencyMs));
     sync();
     Object.values(db.runs).forEach(advanceRun);
-    Object.values(db.jobs).forEach(advanceJob);
     const u = new URL(path, "http://mock.local"),
       q = Object.fromEntries(u.searchParams),
       parts = u.pathname.split("/").filter(Boolean).map(decodeURIComponent),
@@ -282,8 +230,27 @@
       return copy(db.receipts[key].result);
     }
     let result;
-    if (parts[0] === "datasets") {
-      if (parts.length === 1 && method === "POST") {
+    if (parts[0] === "settings") result = { closing_date: cfg.closingDate || "2026-12-31" };
+    else if (parts[0] === "datasets") {
+      if (parts.length === 1 && method === "GET") {
+        const runs = Object.values(db.runs).reverse();
+        result = list(
+          Object.values(db.datasets).map((d) => {
+            const mine = runs.filter((r) => r.dataset_id === d.dataset_id);
+            return {
+              dataset_id: d.dataset_id,
+              client_name: d.client_name,
+              closing_date: d.closing_date,
+              archived: Boolean(d.archived),
+              file_count: d.files.length,
+              run_count: mine.length,
+              latest_run: mine[0] ? publicValue(mine[0]) : null,
+              updated_at: mine[0]?.started_at || null,
+            };
+          }),
+          q,
+        );
+      } else if (parts.length === 1 && method === "POST") {
         const did = id("dataset");
         db.datasets[did] = {
           dataset_id: did,
@@ -302,7 +269,10 @@
         };
       } else {
         const d = get(db.datasets, parts[1]);
-        if (parts.length === 2) result = d;
+        if (parts.length === 2 && method === "PATCH") {
+          d.archived = Boolean(body.archived);
+          result = d;
+        } else if (parts.length === 2) result = d;
         else if (parts[2] === "ledgers") {
           if (!["sales", "expenses"].includes(q.type))
             fail(400, "INVALID_INPUT", "원장 종류를 확인하세요.");
@@ -425,18 +395,95 @@
             q,
           );
         else if (parts[2] === "export") result = exportRun(r, q.format);
-        else if (parts[2] === "cases") {
+        else if (parts[2] === "customers") {
+          // 요약의 거래처 집중도: 원장 거래처별 합계, 금액 큰 순
+          const groups = {};
+          if (r.dataset_id === seed.dataset.dataset_id)
+            for (const type of ["sales", "expenses"])
+              for (const t of seed.ledgers[type]) {
+                const g = (groups[type + ":" + (t.customer_code || t.customer_name)] ||= {
+                  ledger_type: type,
+                  customer_code: t.customer_code,
+                  customer_name: t.customer_name,
+                  amount_krw: 0,
+                  count: 0,
+                });
+                g.amount_krw += t.amount_krw;
+                g.count++;
+              }
+          result = { items: Object.values(groups).sort((a, b) => b.amount_krw - a.amount_krw) };
+        } else if (parts[2] === "monthly") {
+          // 요약의 월별 거래: 그 실행 데이터셋 원장을 달별로 합친다
+          const months = {};
+          if (r.dataset_id === seed.dataset.dataset_id)
+            for (const type of ["sales", "expenses"])
+              for (const t of seed.ledgers[type]) {
+                const m = (months[String(t.date).slice(0, 7)] ||= {
+                  sales_krw: 0,
+                  sales_count: 0,
+                  expenses_krw: 0,
+                  expenses_count: 0,
+                });
+                m[type + "_krw"] += t.amount_krw;
+                m[type + "_count"]++;
+              }
+          result = {
+            items: Object.keys(months)
+              .sort()
+              .map((month) => ({ month, ...months[month] })),
+          };
+        } else if (parts[2] === "close" && method === "POST") {
+          // 검토 마감: 남은 검토(미결 · 자료 대기)가 없을 때만, 마감하면 저장 끝
+          if (r.graph_state !== "WaitingHuman")
+            fail(409, "INVALID_STATE", "마감할 수 있는 검토가 아닙니다.");
+          const left = Object.keys(db.cases[r.run_id] || {})
+            .map((k) => staged(current(r.run_id, k)))
+            .filter((c) => c.stage !== "Done").length;
+          if (left)
+            fail(409, "INVALID_STATE", `남은 검토가 ${left}건 있습니다.`, { remaining: left });
+          r.graph_state = "Saved";
+          event(r.run_id, null, "검토 마감");
+          result = publicValue(r);
+        } else if (parts[2] === "cases") {
           if (!db.cases[r.run_id]) fail(409, "INVALID_STATE", "완료된 Case 결과가 없습니다.");
           if (parts.length === 3) {
             let cs = Object.keys(db.cases[r.run_id]).map((k) => current(r.run_id, k));
             cs = cs.filter(
               (c) =>
                 (!q.status || c.status === q.status) &&
+                (!q.stage || staged(c).stage === q.stage) &&
                 (!q.q ||
                   `${c.customer_name} ${c.case_id} ${c.issue}`
                     .toLowerCase()
                     .includes(q.q.toLowerCase())),
             );
+            cs = cs.map(staged);
+            const rank = {
+              risk: { High: 3, Medium: 2, Low: 1 },
+              evidence: { Sufficient: 2, Insufficient: 1 },
+              stage: { Todo: 0, Waiting: 1, Done: 2 },
+              decision: { Awaiting: 0, Approved: 1, Rejected: 2, NotRequired: 3 },
+              reason: { Adjust: 4, Judge: 3, Data: 2, Link: 1 },
+            };
+            const key = {
+              customer: (c) => c.customer_name || "",
+              amount: (c) => c.transaction_amount_krw || 0,
+              risk: (c) => rank.risk[c.risk] || 0,
+              evidence: (c) => rank.evidence[c.evidence] || 0,
+              stage: (c) => rank.stage[c.stage],
+              decision: (c) => rank.decision[c.human_decision] || 0,
+              reason: (c) => rank.reason[c.reason],
+              progress: (c) => rank.stage[c.stage] * 10 + (rank.decision[c.human_decision] || 0),
+            }[q.sort];
+            if (key) {
+              const desc = String(q.desc) === "true";
+              cs.sort((a, b) => {
+                const x = key(a),
+                  y = key(b),
+                  order = typeof x === "number" ? x - y : String(x).localeCompare(String(y), "ko");
+                return desc ? -order : order;
+              });
+            }
             result = list(cs, q);
           } else {
             const c = current(r.run_id, parts[3]);
@@ -445,6 +492,22 @@
                 ? db.cases[r.run_id][c.case_id].find((c) => c.case_version === Number(q.version))
                 : c;
               if (!result) fail(404, "NOT_FOUND", "해당 버전이 없습니다.");
+              result = staged(result);
+            } else if (parts[4] === "review" && method === "PUT") {
+              if (staged(c).stage === "Done") fail(409, "INVALID_STATE", "완료한 건입니다.");
+              reviews.set(r.run_id + "|" + c.case_id, body);
+              result = staged(c);
+            } else if (parts[4] === "received" && method === "POST") {
+              waiting.delete(r.run_id + "|" + c.case_id);
+              for (const q of db.requests)
+                if (q.run_id === r.run_id && q.case_id === c.case_id && q.status === "Sent")
+                  Object.assign(q, { status: "Received", received_at: now() });
+              result = staged(c);
+            } else if (parts[4] === "flag" && method === "PUT") {
+              if (body.flag && !["red", "yellow", "green", "gray"].includes(body.flag))
+                fail(400, "INVALID_INPUT", "플래그 색을 확인하세요.");
+              for (const v of db.cases[r.run_id][c.case_id]) v.flag = body.flag || null;
+              result = { case_id: c.case_id, flag: body.flag || null };
             } else if (parts[4] === "decisions" && method === "POST") {
               check(c, body.expected_case_version);
               if (!c.allowed_actions.includes(body.decision === "Approved" ? "Approve" : "Reject"))
@@ -461,11 +524,7 @@
                 event(r.run_id, c.case_id, "검토의견 승인 · Status 유지");
                 result = c;
               } else if (body.decision === "Rejected") {
-                if (
-                  !body.memo?.trim() ||
-                  !["Evidence", "Calculation", "Accounting"].includes(body.return_stage)
-                )
-                  fail(400, "INVALID_INPUT", "반려 사유와 복귀 단계가 필요합니다.");
+                if (!body.memo?.trim()) fail(400, "INVALID_INPUT", "반려 사유가 필요합니다.");
                 c.human_decision = "Rejected";
                 c.human_review = {
                   decision: "Rejected",
@@ -474,32 +533,14 @@
                   reviewer_id: "mock-reviewer",
                   decided_at: now(),
                 };
-                result = job(r.run_id, c, body.return_stage, "반려: " + body.memo, []);
+                event(r.run_id, c.case_id, "반려 기록");
+                result = c;
               } else fail(400, "INVALID_INPUT", "결정 값을 확인하세요.");
-            } else if (parts[4] === "reevaluations" && method === "POST") {
-              check(c, body.expected_case_version);
-              if (!body.added_file_ids?.length)
-                fail(400, "INVALID_INPUT", "등록 자료가 필요합니다.");
-              const d = get(db.datasets, r.dataset_id);
-              if (body.added_file_ids.some((id) => !d.files.some((f) => f.file_id === id)))
-                fail(400, "INVALID_INPUT", "이 자료 묶음에 없는 파일입니다.");
-              result = job(
-                r.run_id,
-                c,
-                body.added_file_ids.some(
-                  (id) => d.files.find((f) => f.file_id === id).kind === "XLSX",
-                )
-                  ? "Screening"
-                  : "Evidence",
-                "자료 추가 · 목업 판정 유지",
-                body.added_file_ids,
-              );
             }
           }
         }
       }
-    } else if (parts[0] === "jobs") result = publicValue(get(db.jobs, parts[1]));
-    else if (parts[0] === "files") {
+    } else if (parts[0] === "files") {
       const f = Object.values(db.datasets)
         .flatMap((d) => d.files)
         .find((f) => f.file_id === parts[1]);
@@ -510,16 +551,15 @@
         result = { file_id: f.file_id, page_number: Number(parts[3]), text };
       }
     } else if (parts[0] === "requests") {
-      if (parts.length === 1 && method === "GET")
-        result = list(
-          db.requests.filter(
-            (r) =>
-              (!q.dataset_id || r.dataset_id === q.dataset_id) &&
-              (!q.status || r.status === q.status),
-          ),
-          q,
+      if (parts.length === 1 && method === "GET") {
+        const mine = db.requests.filter(
+          (r) =>
+            (!q.dataset_id || r.dataset_id === q.dataset_id) &&
+            (!q.status || r.status === q.status),
         );
-      else if (parts.length === 1 && method === "POST") {
+        // waiting: 보냈고 자료를 아직 못 받은 요청 (사이드바 숫자)
+        result = { ...list(mine, q), waiting: mine.filter((r) => r.status === "Sent").length };
+      } else if (parts.length === 1 && method === "POST") {
         const c = current(body.run_id, body.case_id);
         check(c, body.expected_case_version);
         if (!body.required_items?.length || !body.reason?.trim())
@@ -544,6 +584,7 @@
         const r = db.requests.find((r) => r.request_id === parts[1]);
         if (!r) fail(404, "NOT_FOUND", "요청이 없습니다.");
         r.status = "Sent";
+        waiting.add(r.run_id + "|" + r.case_id);
         r.sent_at = body.sent_at;
         r.note = body.note || null;
         event(r.run_id, r.case_id, "외부 발송 완료 기록");
@@ -578,9 +619,13 @@
       event(runId, null, "목업 실행 실패");
       persist();
     },
-    simulateJobFailure(jobId) {
+    // 테스트용: 남은 Case를 모두 검토 완료로 (예전 목업 Case는 판단 보류에서 승인이 막혀 있음. 실제 서버는 늘 승인 가능)
+    approveAll(runId) {
       sync();
-      get(db.jobs, jobId)._fail = true;
+      for (const k of Object.keys(db.cases[runId] || {})) {
+        const c = current(runId, k);
+        if (staged(c).stage !== "Done") c.human_decision = "Approved";
+      }
       persist();
     },
     storageKey: KEY,

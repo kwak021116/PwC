@@ -10,6 +10,7 @@
     <script defer src="api.js"></script>
     <script defer src="js/core/state.js"></script>
     <script defer src="js/core/ui.js"></script>
+    <script defer src="js/pages/projects.js"></script>
     <script defer src="js/pages/upload.js"></script>
     <script defer src="js/pages/dashboard.js"></script>
     <script defer src="js/pages/cases.js"></script>
@@ -24,7 +25,7 @@
   </head>
   <body>
     <aside class="sidebar">
-      <a class="brand" href="#upload" aria-label="현대회계법인 결산검토 업로드">
+      <a class="brand" href="#projects" aria-label="현대회계법인 프로젝트 목록">
         <img
           class="brand-logo"
           src="assets/images/hyundai-logo.png"
@@ -34,17 +35,24 @@
         />
       </a>
       <nav aria-label="주 메뉴">
-        <a href="#upload" data-nav="upload"><span>↑</span>결산검토 업로드</a>
-        <a href="#cases" data-nav="cases"><span>☷</span>결산검토 목록 <b id="case-count">0</b></a>
-        <a href="#dashboard" data-nav="dashboard"><span>▦</span>검토 대시보드</a>
-        <a href="#documents" data-nav="documents"><span>▤</span>원장 · 증빙자료</a>
-        <a href="#requests" data-nav="requests"
-          ><span>↗</span>추가자료 요청 <b id="request-count">0</b></a
-        >
-        <a href="#activity" data-nav="activity"><span>◷</span>실행 · 검토 이력</a>
+        <div class="nav-group" id="nav-home">
+          <a href="#projects" data-nav="projects"><span>☰</span>프로젝트 목록</a>
+          <a href="#new" data-nav="new"><span>＋</span>새 프로젝트</a>
+        </div>
+        <div class="nav-group" id="nav-project" hidden>
+          <div class="project-card" id="project-card"></div>
+          <a data-nav="overview" data-tab="overview"><span>▦</span>요약</a>
+          <a data-nav="cases" data-tab="cases"
+            ><span>☷</span>결산검토 목록 <b id="case-count">0</b></a
+          >
+          <a data-nav="documents" data-tab="documents"><span>▤</span>원장 · 증빙자료</a>
+          <a data-nav="requests" data-tab="requests"
+            ><span>↗</span>추가자료 요청 <b id="request-count">0</b></a
+          >
+          <a data-nav="activity" data-tab="activity"><span>◷</span>실행 · 검토 이력</a>
+        </div>
       </nav>
       <div class="sidebar-bottom">
-        <button class="text-button" id="reset-demo">↺ 초기화</button>
         <div class="profile">
           <span class="avatar">검</span>
           <div><strong>담당 회계사</strong><small>결산검토 담당자</small></div>

@@ -59,7 +59,8 @@ def index():
         path = FRONTEND / m.group(2)
         return f'{m.group(1)}="{m.group(2)}?v={int(path.stat().st_mtime)}"' if path.is_file() else m.group(0)
 
-    html = re.sub(r'(src|href)="([^":?]+\.(?:js|css))"', versioned, (FRONTEND / "index.html").read_text(encoding="utf-8"))
+    page = (FRONTEND / "index.html").read_text(encoding="utf-8")
+    html = re.sub(r'(src|href)="([^":?]+\.(?:js|css))"', versioned, page)
     return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
 
 

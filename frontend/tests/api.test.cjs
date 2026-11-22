@@ -31,7 +31,6 @@ ctx.window.ATECH_CONFIG = {
   mode: "live",
   mockLatencyMs: 0,
   mockRunDurationMs: 30,
-  mockJobDurationMs: 150,
 };
 for (const file of ["tests/fixtures/mock-api.js", "api.js"])
   vm.runInContext(fs.readFileSync(path.join(base, file), "utf8"), ctx);
@@ -90,13 +89,13 @@ const api = ctx.window.ATECH_API,
   await api.decide(
     run.run_id,
     b.case_id,
-    { expected_case_version: 1, decision: "Approved", memo: "확인", return_stage: null },
+    { expected_case_version: 1, decision: "Approved", memo: "확인" },
     decisionKey,
   );
   await api.decide(
     run.run_id,
     b.case_id,
-    { expected_case_version: 1, decision: "Approved", memo: "확인", return_stage: null },
+    { expected_case_version: 1, decision: "Approved", memo: "확인" },
     decisionKey,
   );
   let c = await api.getCase(run.run_id, b.case_id);
@@ -106,43 +105,25 @@ const api = ctx.window.ATECH_API,
     api.decide(
       run.run_id,
       b.case_id,
-      { expected_case_version: 1, decision: "Rejected", memo: "", return_stage: "Evidence" },
+      { expected_case_version: 1, decision: "Rejected", memo: "" },
       api.newKey(),
     ),
     err("INVALID_INPUT"),
   );
-  const job = await api.decide(
+  // 반려는 결정으로만 기록한다 (재평가 없음). 버전이 다르면 충돌
+  c = await api.decide(
     run.run_id,
     b.case_id,
-    {
-      expected_case_version: 1,
-      decision: "Rejected",
-      memo: "범위 재확인",
-      return_stage: "Calculation",
-    },
+    { expected_case_version: 1, decision: "Rejected", memo: "범위 재확인" },
     api.newKey(),
   );
-  assert.equal((await api.getCase(run.run_id, b.case_id)).processing_state, "Reprocessing");
+  assert.equal(c.human_decision, "Rejected");
+  assert.equal(c.case_version, 1);
   await assert.rejects(
     api.decide(
       run.run_id,
       b.case_id,
-      { expected_case_version: 1, decision: "Approved", memo: "", return_stage: null },
-      api.newKey(),
-    ),
-    err("CASE_BUSY"),
-  );
-  await wait(180);
-  assert.equal((await api.getJob(job.job_id)).result_case_version, 2);
-  c = await api.getCase(run.run_id, b.case_id);
-  assert.equal(c.human_decision, "Awaiting");
-  assert.equal(c.case_version, 2);
-  assert.equal((await api.getCase(run.run_id, b.case_id, 1)).human_decision, "Rejected");
-  await assert.rejects(
-    api.decide(
-      run.run_id,
-      b.case_id,
-      { expected_case_version: 1, decision: "Approved" },
+      { expected_case_version: 2, decision: "Approved" },
       api.newKey(),
     ),
     err("CASE_VERSION_CONFLICT"),
@@ -163,33 +144,13 @@ const api = ctx.window.ATECH_API,
   ]);
   assert.equal(upload.accepted.length, 1);
   assert.equal(upload.excluded.length, 1);
-  let j = await api.reevaluate(
-    run.run_id,
-    pending.case_id,
-    { expected_case_version: 1, added_file_ids: [upload.accepted[0].file_id] },
-    api.newKey(),
-  );
-  mock.simulateJobFailure(j.job_id);
-  await wait(180);
-  assert.equal((await api.getJob(j.job_id)).status, "Failed");
-  assert.equal((await api.getCase(run.run_id, pending.case_id)).case_version, 1);
-  j = await api.reevaluate(
-    run.run_id,
-    pending.case_id,
-    { expected_case_version: 1, added_file_ids: [upload.accepted[0].file_id] },
-    api.newKey(),
-  );
-  await wait(180);
-  await api.getJob(j.job_id);
   c = await api.getCase(run.run_id, pending.case_id);
-  assert.equal(c.case_version, 2);
   assert.equal(c.status, "Pending");
   assert.equal(c.adjustment_amount_krw, null);
-  assert.equal(c.calculation.status, "Skipped");
   const req = await api.createRequest({
     run_id: run.run_id,
     case_id: c.case_id,
-    expected_case_version: 2,
+    expected_case_version: 1,
     required_items: ["계약서"],
     reason: "조건 확인",
   });
@@ -199,7 +160,7 @@ const api = ctx.window.ATECH_API,
   assert.equal((await api.getLedgers(dataset.dataset_id, "sales", 2)).items.length, 50);
   const json = JSON.parse(await (await api.exportRun(run.run_id, "json")).text());
   assert.equal(json.pending.length, 1);
-  assert.equal(json.pending[0].case_version, 2);
+  assert.equal(json.pending[0].case_version, 1);
   assert.equal(json.requests.length, 1);
   assert.match(await (await api.exportRun(run.run_id, "csv")).text(), /거래합계/);
   const nextRun = await api.startRun(m.manifest_id, api.newKey());
@@ -210,11 +171,11 @@ const api = ctx.window.ATECH_API,
   vm.runInContext(fs.readFileSync(path.join(base, "tests/fixtures/mock-api.js"), "utf8"), ctx);
   assert.equal(
     (await ctx.window.ATECH_MOCK_API.request(`/runs/${run.run_id}/cases/${b.case_id}`))
-      .case_version,
-    2,
+      .human_decision,
+    "Rejected",
   );
   console.log(
-    "PASS: mock contract, idempotency, failure/retry, filter/search, amounts, approval/rejection, busy/conflict, pending gate, uploads, failed/successful jobs, requests, pagination, export, run isolation, reload persistence",
+    "PASS: mock contract, idempotency, failure/retry, filter/search, amounts, approval/rejection, conflict, pending gate, uploads, requests, pagination, export, run isolation, reload persistence",
   );
   const live = {
     window: {

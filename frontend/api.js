@@ -88,7 +88,11 @@
     request,
     absoluteUrl,
     newKey: () => globalThis.crypto?.randomUUID?.() || Date.now() + "-" + Math.random(),
+    getSettings: () => request("/settings"),
+    listDatasets: (page = 1) => request("/datasets" + query({ page, page_size: 50 })),
     createDataset: (body) => request("/datasets", { method: "POST", body }),
+    setArchived: (id, archived) =>
+      request("/datasets/" + segment(id), { method: "PATCH", body: { archived } }),
     getDataset: (id) => request("/datasets/" + segment(id)),
     uploadFiles: (id, files) => {
       const body = new FormData();
@@ -110,16 +114,23 @@
       request("/runs", { method: "POST", body: { manifest_id: manifestId }, idempotencyKey: key }),
     listRuns: (id, page = 1) => request("/runs" + query({ dataset_id: id, page, page_size: 20 })),
     getRun: (id) => request("/runs/" + segment(id)),
+    getMonthly: (id) => request(`/runs/${segment(id)}/monthly`),
+    getCustomers: (id) => request(`/runs/${segment(id)}/customers`),
     retryRun: (id, key) =>
       request(`/runs/${segment(id)}/retry`, { method: "POST", body: {}, idempotencyKey: key }),
     listCases: (id, params) =>
-      request(`/runs/${segment(id)}/cases` + query({ ...params, page_size: 20 })),
+      request(
+        `/runs/${segment(id)}/cases` + query({ ...params, page_size: params.page_size || 20 }),
+      ),
+    saveReview: (run, id, body) => request(casePath(run, id) + "/review", { method: "PUT", body }),
+    markReceived: (run, id) =>
+      request(casePath(run, id) + "/received", { method: "POST", body: {} }),
+    setFlag: (run, id, flag) =>
+      request(casePath(run, id) + "/flag", { method: "PUT", body: { flag } }),
     getCase: (run, id, version) => request(casePath(run, id) + query({ version })),
+    closeRun: (run) => request(`/runs/${segment(run)}/close`, { method: "POST", body: {} }),
     decide: (run, id, body, key) =>
       request(casePath(run, id) + "/decisions", { method: "POST", body, idempotencyKey: key }),
-    reevaluate: (run, id, body, key) =>
-      request(casePath(run, id) + "/reevaluations", { method: "POST", body, idempotencyKey: key }),
-    getJob: (id) => request("/jobs/" + segment(id)),
     getPage: (id, page) => request(`/files/${segment(id)}/pages/${page}`),
     createRequest: (body) => request("/requests", { method: "POST", body }),
     listRequests: (id, page = 1) =>

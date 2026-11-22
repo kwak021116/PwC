@@ -82,139 +82,221 @@
         };
       });
   };
-  App.calculationResult = function calculationResult(x) {
-    if (!x || x.status === "Skipped" || x.result === null) return "미산정";
-    return x.result_unit === "KRW"
-      ? App.money(x.result) + "원"
-      : typeof x.result === "boolean"
-        ? x.result
-          ? "조건 충족"
-          : "조건 미충족"
-        : App.esc(x.result);
+  // 줄바꿈을 살리는 글 칸(white-space: pre-line)은 코드 들여쓰기가 글에 섞이지 않게 문자열로 붙인다
+  App.paragraph = (className, text) => '<p class="' + className + '">' + App.esc(text) + "</p>";
+
+  // 의견은 접지 않고 전부 보인다: 회계사 검토 칸이 바로 아래라 읽고 바로 결정 (docs/회계사-검토-흐름.md 5)
+  App.opinionBlock = (text) => App.paragraph("detail-opinion", text);
+
+  // AI 검토의견·조정 후보는 고정. 회계사는 아래 메모와 조정 금액만 적는다 (검토 완료 전까지, 칸을 벗어나면 임시 저장).
+  // 입력 중인 값은 다시 그려도 남게 App.ui.reviewDraft에
+  App.reviewDraftOf = (c) => (App.ui.reviewDraft ||= {})[c.case_id] || {};
+  App.reviewerValues = function reviewerValues(c) {
+    const draft = App.reviewDraftOf(c);
+    return {
+      memo: draft.memo ?? c.reviewer_memo ?? "",
+      amount:
+        draft.amount !== undefined
+          ? draft.amount
+          : c.reviewer_adjustment_krw !== undefined
+            ? c.reviewer_adjustment_krw
+            : c.adjustment_amount_krw,
+    };
+  };
+  App.parseAmount = (text) => {
+    const digits = String(text).replace(/[^0-9-]/g, "");
+    return digits === "" || digits === "-" ? null : Number(digits);
+  };
+  App.reviewerOpinion = function reviewerOpinion(c) {
+    const { memo, amount } = App.reviewerValues(c),
+      editable = c.stage !== "Done" && App.has("Approve");
+    return /* HTML */ `<div>
+      <div class="detail-section-title">
+        <h2>회계사 검토</h2>
+        <span class="detail-muted">메모 · 조정 금액</span>
+      </div>
+      ${editable
+        ? /* HTML */ `<textarea
+              id="reviewer-memo"
+              class="memo-editor"
+              aria-label="회계사 메모"
+              maxlength="2000"
+              placeholder="AI 의견에 대한 판단, 확인한 근거, 다르게 본 점을 적습니다."
+            >
+${App.esc(memo)}</textarea
+            >
+            <div class="adjustment-row">
+              <label for="reviewer-adjustment">조정 금액</label
+              ><input
+                id="reviewer-adjustment"
+                inputmode="numeric"
+                value="${amount === null ? "" : App.money(amount)}"
+                placeholder="미산정"
+              /><span>원</span>
+              <small>조정이 필요 없으면 0</small>
+            </div>
+            <p class="detail-muted" id="review-save-state"></p>`
+        : /* HTML */ `${App.paragraph("detail-opinion", memo || "남긴 메모가 없습니다.")}
+            <div class="adjustment-row">
+              <span class="adjustment-label"
+                >${c.stage === "Done" ? "확정 조정 금액" : "조정 금액"}</span
+              ><strong>${amount === null ? "미산정" : `${App.money(amount)}원`}</strong>
+            </div>`}
+    </div>`;
   };
 
-  App.detailCalculation = function detailCalculation(c) {
-    const x = c.calculation;
-    if (!x) return "";
-    const labels = {
-      base_amount: "계산 대상 합계",
-      threshold_amount: "적용 기준 금액",
-      threshold_inclusive: "기준 금액 포함 여부",
-      condition_met: "조건 충족 여부",
-      annual_sales_krw: "연간 거래 합계",
-      threshold_krw: "적용 기준 금액",
-      rate: "적용률",
-      closing_date: "결산일",
-      inspection_date: "검수일",
-      acceptance_date: "최종 검수일",
-      maintenance_total_krw: "유지보수 비용 합계",
-      limit_krw: "계약 한도",
-      recognition_date: "인식 기준일",
-      transaction_date: "원장 기록일",
-      total_expense_krw: "비용 합계",
-      contract_limit_krw: "계약 한도",
-    };
+  // 금액 산정: AI 조정 후보가 어떻게 나왔는지. 설명은 회계 쟁점 글(단계별 설명은 2번이 80자로 잘라 저장해 쓰지 않음),
+  // 단계는 근거 거래 → 계산 → 결과 순
+  App.calcOperations = {
+    sum_transactions: "거래 합계",
+    multiply: "곱하기",
+    subtract: "빼기",
+    add: "더하기",
+    divide: "나누기",
+  };
+  App.calcValue = (v) => {
+    const n = Number(v);
+    return Number.isFinite(n) && Math.abs(n) >= 1 ? App.money(n) : App.esc(String(v));
+  };
+  App.detailCalc = function detailCalc(c) {
+    const steps = c.calculations?.length ? c.calculations : c.calculation ? [c.calculation] : [],
+      formula = steps.find((x) => x.formula)?.formula,
+      summary =
+        c.accounting_issue ||
+        (steps[0]?.status === "Skipped" ? "" : steps[0]?.explanation || "").replace(
+          /\s*·\s*수정 금액$/,
+          "",
+        );
+    if (!steps.length)
+      return /* HTML */ `<section class="detail-section">
+        <div class="detail-section-title"><h2>금액 산정</h2></div>
+        <p class="detail-muted">AI가 계산한 조정 금액이 없습니다.</p>
+      </section>`;
     return /* HTML */ `<section class="detail-section">
       <div class="detail-section-title">
-        <h2>계산 근거</h2>
-        <span class="detail-muted"
-          >${x.status === "Skipped"
-            ? "자료 부족으로 계산 보류"
-            : x.status === "Completed"
-              ? "계산 완료"
-              : App.esc(x.status)}</span
-        >
+        <h2>금액 산정</h2>
       </div>
-      ${x.status === "Skipped"
-        ? '<p class="detail-muted">핵심 근거자료가 확보되면 계산과 판단을 진행합니다.</p>'
-        : /* HTML */ `<dl class="detail-facts">
-            ${Object.entries(x.inputs || {})
-              .map(
-                ([k, v]) =>
-                  /* HTML */ `<div>
-                    <dt>${App.esc(labels[k] || k)}</dt>
-                    <dd>
-                      ${k === "rate"
-                        ? Number(v) * 100 + "%"
-                        : typeof v === "number"
-                          ? App.money(v)
-                          : typeof v === "boolean"
-                            ? v
-                              ? "예"
-                              : "아니요"
-                            : App.esc(v)}
-                    </dd>
-                  </div>`,
-              )
-              .join("")}
-            <div class="detail-result">
-              <dt>계산 결과</dt>
-              <dd>${App.calculationResult(x)}</dd>
-            </div>
-          </dl> `}
+      ${summary ? App.paragraph("detail-opinion calc-summary", summary) : ""}
+      <ol class="calc-steps">
+        ${steps
+          .map((x) => {
+            // 단계로 다시 계산하지 못한 계산(Skipped)은 2번이 검증한 금액 한 줄: "조정 금액" + 아래 산식
+            // (이름은 2번이 80자로 자른 설명이라 쓰지 않는다)
+            if (x.status === "Skipped")
+              return /* HTML */ `<li class="final">
+                <div><strong>조정 금액</strong></div>
+                <em
+                  >${x.result === null || x.result === undefined
+                    ? "—"
+                    : `${App.money(x.result)}원`}</em
+                >
+              </li>`;
+            const final = /수정 금액$/.test(x.explanation || ""),
+              detail =
+                x.operation === "sum_transactions"
+                  ? `원장 거래 ${(x.source_transaction_ids || []).length}건`
+                  : x.inputs?.factors
+                    ? x.inputs.factors.map(App.calcValue).join(" × ")
+                    : Object.entries(x.inputs || {})
+                        .map(([k, v]) => `${App.esc(k)} ${App.calcValue(v)}`)
+                        .join(" · ");
+            return /* HTML */ `<li class="${final ? "final" : ""}">
+              <div>
+                <strong>${App.esc(App.calcOperations[x.operation] || x.name)}</strong>
+                <small>${detail}</small>
+              </div>
+              <em
+                >${x.result === null || x.result === undefined
+                  ? "—"
+                  : `${App.money(x.result)}원`}</em
+              >
+            </li>`;
+          })
+          .join("")}
+      </ol>
+      ${formula
+        ? /* HTML */ `<div class="calc-formula">
+            <span>산식</span><code>${App.esc(formula)}</code>
+          </div>`
+        : ""}
     </section>`;
   };
 
+  // AI 검토의견 · 후속조치 (왼쪽 AI 영역). 회계사 메모·조정 금액·버튼은 오른쪽 패널 (App.reviewerOpinion)
   App.detailOverview = function detailOverview(c) {
-    return /* HTML */ `<div class="case-summary-grid">
-      <div>
-        <section class="detail-section">
-          <div class="detail-section-title"><h2>검토의견</h2></div>
-          <p class="detail-opinion">${App.esc(c.review_opinion)}</p>
-          <div class="detail-followup">
-            <span>후속조치</span><strong>${App.esc(c.action)}</strong>
+    return /* HTML */ `<div class="case-summary-stack">
+      <section class="detail-section">
+        <div class="detail-section-title">
+          <h2>AI 검토의견</h2>
+          <span class="detail-muted">AI</span>
+        </div>
+        ${App.opinionBlock(c.review_opinion)}
+        <div class="detail-followup">
+          <span>후속조치</span><strong>${App.esc(c.action)}</strong>
+        </div>
+        ${c.timeline?.length
+          ? /* HTML */ `<div class="detail-timeline">
+              ${c.timeline
+                .map(
+                  (t) =>
+                    /* HTML */ `<div>
+                      <span>${App.esc(t.label)}</span><strong>${App.date(t.date)}</strong>
+                    </div>`,
+                )
+                .join("")}
+            </div>`
+          : ""}
+      </section>
+    </div>`;
+  };
+
+  // 판단 근거: AI가 어떻게 판단했는지 (판단 값 · 판단 이유 · 검증)
+  App.detailProcess = function detailProcess(c) {
+    return /* HTML */ `<div class="case-process">
+      <section class="detail-section">
+        <div class="detail-section-title"><h2>AI 판단</h2></div>
+        <dl class="detail-facts inline-facts">
+          ${c.issue?.includes((c.bundle || "").replace(/^계약 /, "") || "\u0000")
+            ? ""
+            : /* HTML */ `<div>
+                <dt>계약</dt>
+                <dd>${App.esc((c.bundle || "계약 밖").replace(/^계약 /, ""))}</dd>
+              </div>`}
+          <div>
+            <dt>위험도</dt>
+            <dd>${App.reviewText(c.risk)}</dd>
           </div>
-          ${c.timeline?.length
-            ? /* HTML */ `<div class="detail-timeline">
-                ${c.timeline
-                  .map(
-                    (t) =>
-                      /* HTML */ `<div>
-                        <span>${App.esc(t.label)}</span><strong>${App.date(t.date)}</strong>
-                      </div>`,
-                  )
-                  .join("")}
-              </div>`
-            : ""}
-        </section>
-        ${App.detailCalculation(c)}
-      </div>
-      <aside>
-        <section class="detail-section">
-          <div class="detail-section-title"><h2>현재 판단</h2></div>
-          <dl class="detail-facts">
-            <div>
-              <dt>위험도</dt>
-              <dd>${App.reviewText(c.risk)}</dd>
-            </div>
-            <div>
-              <dt>자료</dt>
-              <dd>${App.reviewText(c.evidence)}</dd>
-            </div>
-            <div>
-              <dt>검토 결정</dt>
-              <dd>${App.reviewText(c.human_decision)}</dd>
-            </div>
-          </dl>
-        </section>
-        <section class="detail-section">
-          <div class="detail-section-title"><h2>검증 결과</h2></div>
-          ${App.controlSummary(c.control_checks)
-            .map(
-              (x) =>
-                /* HTML */ `<div class="detail-check">
-                  <span class="${x.passed === false ? "check-warning" : ""}"
-                    >${x.passed === null ? "—" : x.passed ? "✓" : "!"}</span
-                  >
-                  <div>
-                    <strong>${App.esc(x.label)}</strong>
-                    <p>${App.esc(x.message)}</p>
-                  </div>
-                </div>`,
-            )
-            .join("") || '<p class="detail-muted">검증 결과가 없습니다.</p>'}
-        </section>
-      </aside>
+          <div>
+            <dt>자료</dt>
+            <dd>${App.reviewText(c.evidence)}</dd>
+          </div>
+        </dl>
+      </section>
+      ${(c.finding_assessments || []).length
+        ? /* HTML */ `<section class="detail-section">
+            <div class="detail-section-title"><h2>판단 이유</h2></div>
+            ${c.finding_assessments
+              .map((f) => App.paragraph("detail-opinion finding-rationale", f.rationale))
+              .join("")}
+          </section>`
+        : ""}
+      <section class="detail-section">
+        <div class="detail-section-title"><h2>검증 결과</h2></div>
+        ${App.controlSummary(c.control_checks)
+          .map(
+            (x) =>
+              /* HTML */ `<div class="detail-check">
+                <span class="${x.passed === false ? "check-warning" : ""}"
+                  >${x.passed === null ? "—" : x.passed ? "✓" : "!"}</span
+                >
+                <div>
+                  <strong>${App.esc(x.label)}</strong>
+                  <p>${App.esc(x.message)}</p>
+                </div>
+              </div>`,
+          )
+          .join("") || '<p class="detail-muted">검증 결과가 없습니다.</p>'}
+      </section>
     </div>`;
   };
 
@@ -266,246 +348,207 @@
                   <span class="detail-muted">원문 확인</span>
                   <h2>${App.esc(doc.name)}</h2>
                 </div>
-                ${doc.page_count
-                  ? /* HTML */ `<select id="preview-page" aria-label="증빙 페이지">
-                      ${Array.from(
-                        {
-                          length: doc.page_count,
-                        },
-                        (_, i) =>
-                          /* HTML */ `<option
-                            value="${i + 1}"
-                            ${App.state.previewPage === i + 1 ? "selected" : ""}
-                          >
-                            ${i + 1} / ${doc.page_count} 페이지
-                          </option>`,
-                      ).join("")}
-                    </select>`
-                  : ""}
+                <div class="case-reader-tools">
+                  ${App.fileUrl(doc.content_url)
+                    ? /* HTML */ `<a
+                        href="${App.esc(App.fileUrl(doc.content_url))}"
+                        class="original-link"
+                        target="_blank"
+                        rel="noopener"
+                        >원본 ${App.esc(doc.kind)} 열기 ↗</a
+                      >`
+                    : ""}${doc.page_count
+                    ? /* HTML */ `<select id="preview-page" aria-label="증빙 페이지">
+                        ${Array.from(
+                          {
+                            length: doc.page_count,
+                          },
+                          (_, i) =>
+                            /* HTML */ `<option
+                              value="${i + 1}"
+                              ${App.state.previewPage === i + 1 ? "selected" : ""}
+                            >
+                              ${i + 1} / ${doc.page_count} 페이지
+                            </option>`,
+                        ).join("")}
+                      </select>`
+                    : ""}
+                </div>
               </div>
-              <div class="case-reader-text">
-                ${App.esc(
-                  App.state.pageError ||
-                    App.state.pageText ||
-                    (doc.kind === "XLSX"
-                      ? "원장 거래 탭 또는 원본 Excel에서 확인하세요."
-                      : "원문 자료가 제공되지 않았습니다."),
-                )}
-              </div>
-              <div class="case-reader-footer">
-                ${App.fileUrl(doc.content_url)
-                  ? /* HTML */ `<a
-                      href="${App.esc(App.fileUrl(doc.content_url))}"
-                      class="original-link"
-                      target="_blank"
-                      rel="noopener"
-                      >원본 ${App.esc(doc.kind)} 열기 ↗</a
-                    >`
-                  : ""}
-              </div> `
+              ${doc.kind === "PDF" && App.fileUrl(doc.content_url)
+                ? /* HTML */ `<iframe
+                    class="case-reader-pdf"
+                    title="${App.esc(doc.name)} 원문"
+                    src="${App.esc(App.fileUrl(doc.content_url))}#page=${App.state.previewPage ||
+                    1}&view=FitH"
+                  ></iframe>`
+                : /* HTML */ `<div class="case-reader-text">
+                    ${App.esc(
+                      App.state.pageError ||
+                        App.state.pageText ||
+                        (doc.kind === "XLSX"
+                          ? "원장 거래 탭 또는 원본 Excel에서 확인하세요."
+                          : "원문 자료가 제공되지 않았습니다."),
+                    )}
+                  </div>`} `
           : '<p class="detail-muted">왼쪽에서 근거자료를 선택하세요.</p>'}
       </section>
     </div>`;
   };
 
   App.detailHistory = function detailHistory(c) {
-    const history = App.state.latest?.version_history || c.version_history || [];
     return /* HTML */ `<section class="detail-section">
-        <div class="detail-section-title"><h2>결과 변경 이력</h2></div>
-        <div class="case-history">
-          ${history
-            .map(
-              (v) =>
-                /* HTML */ `<div>
-                  <span>v${v.case_version}</span>
-                  <div>
-                    <strong>${App.esc(v.reason)}</strong><small>${App.date(v.created_at)}</small>
-                  </div>
-                  ${App.reviewText(v.human_decision)}
-                </div>`,
-            )
-            .join("") || '<p class="detail-muted">변경 이력이 없습니다.</p>'}
-        </div>
-      </section>
-      <section class="detail-section">
-        <div class="detail-section-title"><h2>회계사 검토 기록</h2></div>
-        ${c.human_review
-          ? /* HTML */ `<dl class="detail-facts">
-                <div>
-                  <dt>결정</dt>
-                  <dd>${App.reviewText(c.human_review.decision)}</dd>
-                </div>
-                <div>
-                  <dt>검토일</dt>
-                  <dd>${App.date(c.human_review.decided_at)}</dd>
-                </div>
-                <div>
-                  <dt>검토자</dt>
-                  <dd>${App.esc(c.human_review.reviewer_id)}</dd>
-                </div>
-              </dl>
-              <p class="detail-opinion">
-                ${App.esc(c.human_review.memo || "기록된 메모가 없습니다.")}
-              </p>`
-          : '<p class="detail-muted">이 버전에 기록된 회계사 결정이 없습니다.</p>'}
-        <details class="detail-disclosure">
-          <summary>결과 식별 정보</summary>
-          <p>실행 ${App.esc(c.run_id)} · 사례 ${App.esc(c.case_id)} · 버전 ${c.case_version}</p>
-        </details>
-      </section>`;
+      <div class="detail-section-title"><h2>회계사 검토 기록</h2></div>
+      ${c.human_review
+        ? /* HTML */ `<dl class="detail-facts">
+              <div>
+                <dt>결정</dt>
+                <dd>${App.reviewText(c.human_review.decision)}</dd>
+              </div>
+              <div>
+                <dt>검토일</dt>
+                <dd>${App.date(c.human_review.decided_at)}</dd>
+              </div>
+              <div>
+                <dt>검토자</dt>
+                <dd>${App.esc(c.human_review.reviewer_id)}</dd>
+              </div>
+            </dl>
+            ${App.paragraph("detail-opinion", c.human_review.memo || "기록된 메모가 없습니다.")}`
+        : '<p class="detail-muted">기록된 회계사 결정이 없습니다.</p>'}
+      <details class="detail-disclosure">
+        <summary>결과 식별 정보</summary>
+        <p>실행 ${App.esc(c.run_id)} · 사례 ${App.esc(c.case_id)}</p>
+      </details>
+    </section>`;
   };
+
+  // 원장 거래 정렬: 기본 거래일순 (머리글 화살표로 보임)
+  App.caseLedgerSort = () => (App.ui.caseLedgerSort ||= { key: "date", desc: false });
+  // 원장 거래 쪽 번호: 다른 Case에서 넘긴 쪽이 이 Case의 쪽 수를 넘으면 마지막 쪽으로
+  // (주소·뒤로 가기로 들어오면 쪽 번호가 남아 있어 빈 표가 보이던 문제)
+  App.caseLedgerPage = (c) =>
+    Math.min(
+      Math.max(1, App.ui.caseLedgerPage || 1),
+      Math.max(1, Math.ceil(c.transactions.length / 20)),
+    );
 
   App.detail = function detail() {
     const c = App.state.detail;
     if (!c) return App.noResults("검토 결과가 없습니다", "목록에서 결과를 선택하세요.");
-    const old = App.state.latest && c.case_version !== App.state.latest.case_version,
-      tabs = [
-        ["overview", "검토 요약"],
-        ["ledger", "원장 거래"],
-        ["evidence", "근거자료"],
-        ["history", "검토 기록"],
-      ];
+    const tabs = [
+      ["calc", "금액 산정"],
+      ["process", "판단 근거"],
+      ["ledger", "원장 거래"],
+      ["evidence", "근거자료"],
+      ["history", "검토 기록"],
+    ];
     return /* HTML */ `<article class="case-detail">
-      <a class="back" href="#cases">← 결산검토 목록</a>
+      <a class="back" href="${App.link("cases")}">← 결산검토 목록</a>
       <header class="case-title">
         <div>
           <p>${App.esc(c.issue)}</p>
           <h1>${App.esc(c.customer_name)}</h1>
           <div class="case-title-state">
-            ${App.reviewText(c.status)}${old
-              ? '<span class="detail-muted">이전 버전 열람</span>'
-              : ""}
+            <span
+              class="review-value ${{ Todo: "review", Waiting: "pending", Done: "closed" }[
+                c.stage
+              ] || ""}"
+              >${App.esc(App.stageLabels[c.stage] || "")}</span
+            >
           </div>
         </div>
-        <div class="case-version">
-          <label for="case-version">결과 버전</label
-          ><select id="case-version">
-            ${(App.state.latest?.version_history || c.version_history || [])
+      </header>
+      <div class="case-layout">
+        <div class="case-ai">
+          <div class="case-key-figures">
+            <div>
+              <span>거래 합계</span
+              ><strong>${App.money(c.transaction_amount_krw)}<small>원</small></strong>
+            </div>
+            <div>
+              <span>조정 후보</span
+              ><strong
+                >${App.money(c.adjustment_amount_krw)}${c.adjustment_amount_krw !== null
+                  ? "<small>원</small>"
+                  : ""}</strong
+              >
+            </div>
+          </div>
+          ${c.missing_items.length
+            ? /* HTML */ `<div class="case-missing">
+                <strong>추가자료가 필요합니다</strong>
+                <p>${c.missing_items.map(App.esc).join(" · ")}</p>
+              </div>`
+            : ""}
+          ${App.detailOverview(c)}
+        </div>
+        <aside class="reviewer-panel" aria-label="회계사 검토">
+          ${App.reviewerOpinion(c)}
+          <div class="actions reviewer-actions">
+            ${c.stage === "Waiting" && !App.viewingOldRun()
+              ? /* HTML */ `<button data-action="received" ${App.state.busy ? "disabled" : ""}>
+                  자료 받음
+                </button>`
+              : ""}${App.has("CreateRequest")
+              ? /* HTML */ `<button data-action="request" ${App.state.busy ? "disabled" : ""}>
+                  추가자료 요청
+                </button>`
+              : ""}${App.has("Approve")
+              ? /* HTML */ `<button
+                  class="primary"
+                  data-action="approve"
+                  ${App.state.busy ? "disabled" : ""}
+                >
+                  검토 완료
+                </button>`
+              : ""}
+          </div>
+        </aside>
+        <div class="case-evidence-area">
+          <nav class="case-tabs" aria-label="근거">
+            ${tabs
               .map(
-                (v) =>
-                  /* HTML */ `<option
-                    value="${v.case_version}"
-                    ${v.case_version === c.case_version ? "selected" : ""}
+                ([key, label]) =>
+                  /* HTML */ `<button
+                    class="${App.ui.detailTab === key ? "active" : ""}"
+                    data-detail-tab="${key}"
+                    aria-current="${App.ui.detailTab === key ? "page" : "false"}"
                   >
-                    v${v.case_version}${App.state.latest?.case_version === v.case_version
-                      ? " · 최신"
-                      : ""}
-                  </option>`,
+                    ${label}${key === "ledger"
+                      ? ` <span>${c.transactions.length}</span>`
+                      : key === "evidence"
+                        ? ` <span>${App.evidenceDocuments(c).length}</span>`
+                        : ""}
+                  </button>`,
               )
               .join("")}
-          </select>
-        </div>
-      </header>
-      <div class="case-key-figures">
-        <div>
-          <span>거래 합계</span
-          ><strong>${App.money(c.transaction_amount_krw)}<small>원</small></strong>
-        </div>
-        <div>
-          <span>조정 후보</span
-          ><strong
-            >${App.money(c.adjustment_amount_krw)}${c.adjustment_amount_krw !== null
-              ? "<small>원</small>"
-              : ""}</strong
-          >
-        </div>
-        <div>
-          <span>연결 거래</span
-          ><strong
-            >${App.money(c.linked_transaction_count ?? c.transactions.length)}<small
-              >건</small
-            ></strong
-          >
-        </div>
-      </div>
-      ${c.missing_items.length
-        ? /* HTML */ `<div class="case-missing">
-            <strong>추가자료가 필요합니다</strong>
-            <p>${c.missing_items.map(App.esc).join(" · ")}</p>
-          </div>`
-        : ""}${App.state.job
-        ? /* HTML */ `<div
-            class="notice ${App.state.job.status === "Failed" ? "error" : "info"}"
-            role="status"
-          >
-            <strong
-              >${App.state.job.status === "Failed"
-                ? "재평가 실패"
-                : App.state.job.status === "Completed"
-                  ? "재평가 완료"
-                  : "재평가 진행 중"}</strong
-            >${App.esc(
-              App.state.job.error?.message || "완료 후 새 버전의 결과를 확인할 수 있습니다.",
-            )}
-          </div>`
-        : ""}
-      <nav class="case-tabs" aria-label="상세 정보">
-        ${tabs
-          .map(
-            ([key, label]) =>
-              /* HTML */ `<button
-                class="${App.ui.detailTab === key ? "active" : ""}"
-                data-detail-tab="${key}"
-                aria-current="${App.ui.detailTab === key ? "page" : "false"}"
-              >
-                ${label}${key === "ledger"
-                  ? ` <span>${c.transactions.length}</span>`
-                  : key === "evidence"
-                    ? ` <span>${App.evidenceDocuments(c).length}</span>`
-                    : ""}
-              </button>`,
-          )
-          .join("")}
-      </nav>
-      <div class="case-tab-content">
-        ${App.ui.detailTab === "overview"
-          ? App.detailOverview(c)
-          : App.ui.detailTab === "ledger"
-            ? /* HTML */ `<section class="detail-section">
-                <div class="detail-section-title">
-                  <h2>검토에 연결된 원장 거래</h2>
-                  <span class="detail-muted">${c.transactions.length}건</span>
-                </div>
-                ${App.ledgerTable(c.transactions)}
-              </section>`
-            : App.ui.detailTab === "evidence"
-              ? App.detailEvidence(c)
-              : App.detailHistory(c)}
-      </div>
-      <div class="case-actions">
-        <p>
-          ${c.status === "Closed"
-            ? "근거 확인 후 검토를 완료한 건입니다."
-            : c.status === "Pending"
-              ? "자료를 확보한 뒤 다시 검토하세요."
-              : "근거를 확인한 뒤 검토의견을 결정하세요."}
-        </p>
-        <div class="actions">
-          ${App.has("AddEvidence")
-            ? /* HTML */ `<button data-action="upload" ${App.state.busy ? "disabled" : ""}>
-                자료 추가
-              </button>`
-            : ""}${App.has("CreateRequest")
-            ? /* HTML */ `<button data-action="request" ${App.state.busy ? "disabled" : ""}>
-                추가자료 요청
-              </button>`
-            : ""}${App.has("Reject")
-            ? /* HTML */ `<button
-                class="danger"
-                data-action="reject"
-                ${App.state.busy ? "disabled" : ""}
-              >
-                반려
-              </button>`
-            : ""}${App.has("Approve")
-            ? /* HTML */ `<button
-                class="primary"
-                data-action="approve"
-                ${App.state.busy ? "disabled" : ""}
-              >
-                검토의견 승인
-              </button>`
-            : ""}
+          </nav>
+          <div class="case-tab-content">
+            ${App.ui.detailTab === "calc"
+              ? App.detailCalc(c)
+              : App.ui.detailTab === "process"
+                ? App.detailProcess(c)
+                : App.ui.detailTab === "ledger"
+                  ? /* HTML */ `<section class="detail-section">
+                      <div class="detail-section-title">
+                        <h2>검토에 연결된 원장 거래</h2>
+                        <span class="detail-muted">${c.transactions.length}건</span>
+                      </div>
+                      ${App.ledgerTable(
+                        App.sortLedger(c.transactions, App.caseLedgerSort()).slice(
+                          (App.caseLedgerPage(c) - 1) * 20,
+                          App.caseLedgerPage(c) * 20,
+                        ),
+                        App.caseLedgerSort(),
+                      )}${c.transactions.length > 20
+                        ? App.pager(App.caseLedgerPage(c), c.transactions.length, 20, "caseLedger")
+                        : ""}
+                    </section>`
+                  : App.ui.detailTab === "evidence"
+                    ? App.detailEvidence(c)
+                    : App.detailHistory(c)}
+          </div>
         </div>
       </div>
     </article>`;
