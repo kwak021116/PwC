@@ -125,7 +125,7 @@ def start(client):
     return ds, run.json()
 
 
-def test_run_stops_for_human_review_and_resumes_when_every_case_is_decided(client):
+def test_run_stops_for_human_review_and_resumes_when_review_is_closed(client):
     ds, run = start(client)
     run = wait(client, run["run_id"], lambda r: r["status"] != "Running")
     assert run["status"] == "Completed" and run["graph_state"] == "WaitingHuman", run["error"]
@@ -139,26 +139,85 @@ def test_run_stops_for_human_review_and_resumes_when_every_case_is_decided(clien
     assert gap["status"] == "Pending" and gap["missing_items"] == ["검수확인서"]
     assert any(c["case_id"].startswith("1번-미해결") for c in cases.values())
     assert run["counts"]["case_count"] == len(cases)
+    c = run["counts"]  # AI가 계약·증빙과 맞춰 본 범위 (가짜 매칭은 묶음이 없어 0건), 조정 후보 비교 기준인 매출 총액
+    assert c["checked_transactions"] == 0 and c["total_amount_krw"] == sum(t.amount for t in TXNS)
+    assert run["file_roles"] == {}  # 가짜 0·1번은 시트 계획·문서 해석이 없어 분류할 파일이 없음
+    assert c["sales_amount_krw"] == sum(t.amount for t in TXNS if t.ledger == "AR") > 0
     ledger = client.get(f"/api/v1/datasets/{ds['dataset_id']}/ledgers", params={"type": "expenses"}).json()
     assert [r["transaction_id"] for r in ledger["items"]] == ["T3"]
+    months = client.get(f"/api/v1/runs/{run['run_id']}/monthly").json()["items"]  # 요약의 월별 거래 막대
+    assert [m["month"] for m in months] == sorted({str(t.date)[:7] for t in TXNS})
+    assert sum(m["sales_krw"] for m in months) == c["sales_amount_krw"]
+    assert sum(m["sales_count"] + m["expenses_count"] for m in months) == len(TXNS)
+    groups = client.get(f"/api/v1/runs/{run['run_id']}/customers").json()["items"]  # 거래처 집중도
+    assert sum(g["count"] for g in groups) == len(TXNS)
+    assert [g["amount_krw"] for g in groups] == sorted((g["amount_krw"] for g in groups), reverse=True)
+    assert sum(g["amount_krw"] for g in groups if g["ledger_type"] == "sales") == c["sales_amount_krw"]
+
+    # 회계사 단계: 요청을 보내면 자료 대기 (할 일에서 빠짐), 자료를 받으면 다시 할 일
+    url = f"/api/v1/runs/{run['run_id']}/cases"
+    first = next(iter(cases))
+    assert all(c["stage"] == "Todo" for c in cases.values())
+    req = client.post("/api/v1/requests", json={"run_id": run["run_id"], "case_id": first,
+                                                "expected_case_version": 1, "required_items": ["검수확인서"],
+                                                "reason": "확인"}).json()
+    assert client.get(f"{url}/{first}").json()["stage"] == "Todo"  # 초안만으로는 그대로
+    client.post(f"/api/v1/requests/{req['request_id']}/sent-record", json={"sent_at": "2026-12-31T09:00:00"})
+    assert client.get("/api/v1/requests", params={"dataset_id": ds["dataset_id"]}).json()["waiting"] == 1
+    assert client.get(f"{url}/{first}").json()["stage"] == "Waiting"
+    assert first not in [c["case_id"] for c in client.get(url, params={"stage": "Todo"}).json()["items"]]
+    assert client.post(f"{url}/{first}/received").json()["stage"] == "Todo"
+    assert client.get("/api/v1/requests", params={"dataset_id": ds["dataset_id"]}).json()["items"][0]["status"] == "Received"
+    # 회계사 메모·조정 금액: AI 검토의견·조정 후보는 그대로, 회계사 값은 따로. 완료 뒤엔 고칠 수 없음
+    fresh = client.get(f"{url}/CR001").json()
+    assert fresh["reviewer_memo"] == "" and fresh["reviewer_adjustment_krw"] == 39_000
+    saved = client.put(f"{url}/CR001/review", json={"memo": "회계사 메모", "adjustment_amount_krw": 0}).json()
+    assert saved["reviewer_memo"] == "회계사 메모" and saved["reviewer_adjustment_krw"] == 0
+    assert saved["review_opinion"] == cases["CR001"]["review_opinion"] and saved["adjustment_amount_krw"] == 39_000
+    amounts = [c["transaction_amount_krw"] for c in client.get(url, params={"sort": "amount", "desc": True}).json()["items"]]
+    assert amounts == sorted(amounts, reverse=True)
+    assert cases["CR001"]["bundle"] == "계약 K-1" and cases["계약 K-2"]["bundle"] == "계약 K-2"
+    # 검토 사유: 조정 금액을 냈으면 조정 후보, 1번 매칭이 넘긴 미해결은 연결 확인. 내림차순이면 조정 후보부터
+    by_id = {c["case_id"]: c for c in client.get(url, params={"page_size": 100}).json()["items"]}
+    assert by_id["CR001"]["reason"] == "Adjust"
+    assert all(c["reason"] == "Link" for k, c in by_id.items() if k.startswith("1번-미해결"))
+    # 유형: 0·1번 항목은 노드 이름 없이 짧은 이름
+    assert all(c["issue"] == "문서와 거래 연결 미확정" for k, c in by_id.items() if k.startswith("1번-미해결"))
+    assert not any(c["issue"].startswith(("0번 · ", "1번 · ", "2번 · ", "계약 ")) for c in by_id.values())
+    assert client.get(url, params={"sort": "reason", "desc": True}).json()["items"][0]["reason"] == "Adjust"
+    assert client.get(url, params={"sort": "progress"}).status_code == 200
 
     def decide(case_id, decision, key):
-        body = {"expected_case_version": 1, "decision": decision, "memo": "확인", "return_stage": None}
+        body = {"expected_case_version": 1, "decision": decision, "memo": "확인"}
         return client.post(f"/api/v1/runs/{run['run_id']}/cases/{case_id}/decisions", json=body,
                            headers={"Idempotency-Key": key})
 
     ids = list(cases)
     assert decide(ids[0], "Approved", "d0").json()["human_decision"] == "Approved"
     assert decide(ids[0], "Approved", "d0").status_code == 200  # 같은 키는 같은 응답
+    locked = client.put(f"/api/v1/runs/{run['run_id']}/cases/{ids[0]}/review", json={"memo": "x"})
+    assert locked.status_code == 409
+    # 플래그: 결과와 따로 저장돼 결정 뒤에도 남고, 떼면 사라진다
+    url = f"/api/v1/runs/{run['run_id']}/cases"
+    assert client.put(f"{url}/{ids[0]}/flag", json={"flag": "red"}).json()["flag"] == "red"
+    assert client.put(f"{url}/{ids[0]}/flag", json={"flag": "blue"}).status_code != 200
+    assert client.get(f"{url}/{ids[0]}").json()["flag"] == "red"
+    client.put(f"{url}/{ids[0]}/flag", json={"flag": None})
+    assert client.get(f"{url}/{ids[0]}").json()["flag"] is None
     assert client.get(f"/api/v1/runs/{run['run_id']}").json()["graph_state"] == "WaitingHuman"  # 아직 남음
     from atech_review.web import runs
 
     runs.graph.cache_clear()  # 서버를 다시 켠 것처럼: 체크포인트는 SQLite에서 다시 읽는다
-    job = decide(ids[1], "Rejected", "d1").json()
-    assert job["status"] == "Completed" and client.get(f"/api/v1/jobs/{job['job_id']}").status_code == 200
+    assert decide(ids[1], "Rejected", "d1").json()["human_decision"] == "Rejected"  # 반려도 결정으로만 기록
+    close = f"/api/v1/runs/{run['run_id']}/close"
+    assert client.post(close).status_code == 409  # 남은 검토가 있으면 마감 안 됨
     for n, cid in enumerate(ids[2:], start=2):
         decide(cid, "Approved", f"d{n}")
+    # 결정이 다 모여도 저장은 검토 마감 때
+    assert client.get(f"/api/v1/runs/{run['run_id']}").json()["graph_state"] == "WaitingHuman"
+    assert client.post(close).json()["graph_state"] == "Saving"
     run = wait(client, run["run_id"], lambda r: r["graph_state"] in ("Saved", "Failed"))
+    assert client.post(close).status_code == 409  # 이미 마감
     assert run["graph_state"] == "Saved" and all(s["status"] in ("Completed", "Skipped") for s in run["steps"])
     import json
 
@@ -201,3 +260,19 @@ def test_projects_list_summarizes_each_dataset_newest_work_first(client):
     assert moved.status_code == 200 and moved.json()["archived"] is True
     listed = {p["dataset_id"]: p["archived"] for p in client.get("/api/v1/datasets").json()["items"]}
     assert listed == {ds["dataset_id"]: False, idle["dataset_id"]: True}  # 보관해도 목록에는 남는다
+
+
+def test_adjustment_candidate_comes_from_verified_2번_amounts():
+    """조정 후보는 2번이 검증을 마친(done) 금액: 설명 글과 상관없이, 그 검토 단위에서 Case 거래에 걸린 것만 더한다."""
+    from types import SimpleNamespace as N
+
+    from atech_review.web.adapter import verified_amount
+
+    adj = [N(review_id="계약 K-1", status="done", amount=80_000_000, txn_ids=["T1"]),
+           N(review_id="계약 K-1", status="review", amount=None, txn_ids=["T1"]),  # 검증 엇갈림: 금액 없음
+           N(review_id="계약 K-1", status="done", amount=5_000, txn_ids=["T9"]),  # 다른 거래
+           N(review_id="계약 K-2", status="done", amount=7, txn_ids=["T1"])]  # 다른 검토 단위
+    state = {"review": N(adjustments=adj)}
+    assert verified_amount(state, "계약 K-1", {"T1", "T2"}) == 80_000_000
+    assert verified_amount(state, "계약 K-3", {"T1"}) is None
+    assert verified_amount(state, None, {"T1"}) is None

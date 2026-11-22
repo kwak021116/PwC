@@ -3,7 +3,7 @@
   margin: 0 auto;
 }
 .case-detail .back {
-  margin-bottom: 20px;
+  margin-bottom: 15px;
 }
 .case-title {
   display: flex;
@@ -44,7 +44,7 @@
 }
 .case-key-figures {
   display: grid;
-  grid-template-columns: 1fr 1fr 0.65fr;
+  grid-template-columns: 1fr 1fr;
   border-top: 1px solid var(--line);
   border-bottom: 1px solid var(--line);
   margin-bottom: 26px;
@@ -117,7 +117,7 @@
 }
 .case-tab-content {
   padding-top: 26px;
-  min-height: 250px;
+  min-height: 1100px; /* 탭을 바꿔도 아래 길이가 변하지 않게: 가장 긴 탭(원장 거래 20건 · PDF 원문) 높이 */
 }
 .case-summary-grid {
   display: grid;
@@ -330,30 +330,6 @@
   margin-top: 14px;
   font-size: 11px;
   color: var(--muted);
-}
-.case-history > div {
-  display: flex;
-  align-items: center;
-  gap: 20px;
-  padding: 15px 0;
-  border-bottom: 1px solid var(--line);
-}
-.case-history > div > span:first-child {
-  font-size: 13px;
-  color: var(--muted);
-  min-width: 28px;
-}
-.case-history > div > div {
-  flex: 1;
-}
-.case-history strong {
-  font-size: 14px;
-  font-weight: 500;
-}
-.case-history small {
-  display: block;
-  font-size: 12px;
-  margin-top: 4px;
 }
 .case-actions {
   display: flex;

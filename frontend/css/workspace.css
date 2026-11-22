@@ -16,18 +16,17 @@
 .nav-group[hidden] {
   display: none;
 }
+/* 프로젝트 이름표: 아래 탭들의 제목. 로고(우리 회사)와는 로고 아래 선으로 나누고, 탭과는 선 없이 여백으로만 잇는다 */
 .project-card {
   display: grid;
   gap: 3px;
-  margin: 4px 0 6px;
-  padding: 12px;
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  background: white;
+  margin: 0 0 14px; /* 이름표와 탭 사이 여백 */
+  padding: 10px 6px 0;
   font-size: 14px;
 }
 .project-card strong {
   font-size: 16px;
+  line-height: 1.3;
 }
 .project-card:empty {
   display: none;
@@ -35,11 +34,18 @@
 .project-card small {
   color: var(--muted);
   font-size: 13px;
+  line-height: 1.4;
 }
 /* 제목 아래 선이 있으므로 바로 이어지는 패널의 윗선은 겹치지 않게 뺀다 */
 .review-dashboard.has-review-results > .page-heading + .panel,
+#main.completed-case-list > .page-heading + .panel,
 .new-project > .panel + .panel {
   border-top: 0;
+}
+/* 프로젝트 목록: 표가 패널 윗선과 같은 너비가 되게 좌우 여백을 뺀다 */
+.panel.project-list-panel {
+  padding-left: 0;
+  padding-right: 0;
 }
 .sort-button {
   border: 0;
@@ -51,6 +57,59 @@
 }
 .sort-button:hover {
   color: var(--ink);
+}
+/* 검토 실행 상태: 회전 원과 지금 하는 일 한 줄 */
+.run-now {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 26px 4px 8px;
+}
+.run-now strong {
+  font-size: 17px;
+  font-weight: 600;
+}
+/* 진행 중 회전 원: 얇게, 느렸다 빨라졌다 (화면 로딩 원은 그대로) */
+.run-now .loading-spinner,
+.spinner-inline {
+  /* 시작·끝 속도가 0이 아니라 멈추지 않고, 가운데서만 빨라진다 */
+  animation: run-spin 1.4s cubic-bezier(0.45, 0.25, 0.55, 0.75) infinite;
+}
+@keyframes run-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.run-now .loading-spinner {
+  width: 22px;
+  height: 22px;
+  border-width: 2px;
+  flex-shrink: 0;
+}
+.workflow-panel > .actions {
+  margin-top: 18px;
+}
+/* 진행 중 표시: 화면 로딩과 같은 주황 회전 원을 글자 크기로 */
+.spinner-inline {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  margin-right: 6px;
+  vertical-align: -1px;
+  border: 1.5px solid #e7e8eb;
+  border-top-color: var(--orange);
+  border-radius: 50%;
+}
+@media (prefers-reduced-motion: reduce) {
+  .spinner-inline,
+  .run-now .loading-spinner {
+    animation: none;
+  }
+}
+/* 실행 중·실패엔 결과 탭을 흐리게, 누를 수 없게 */
+.sidebar nav a.disabled {
+  opacity: 0.4;
+  pointer-events: none;
 }
 .stage-note,
 td .stage-note {
@@ -159,7 +218,9 @@ td .stage-note {
   background: #f6f7f9;
 }
 .project-table th:last-child,
-.project-table td:last-child {
+.project-table td:last-child,
+.case-table th:last-child,
+.case-table td:last-child {
   text-align: right;
 }
 .project-table td.empty {
@@ -172,8 +233,16 @@ td .stage-note {
 .project-table tbody tr[data-row-project] .select-cell {
   cursor: default;
 }
-.project-table tbody tr:hover .link-button {
+.project-table tbody tr:hover .link-button,
+.case-table tbody tr:hover .link-button {
   text-decoration: underline;
+}
+/* 결산검토 목록도 행을 누르면 상세가 열린다 (맨 앞 플래그 칸은 플래그만) */
+.case-table tbody tr[data-case] {
+  cursor: pointer;
+}
+.case-table tbody tr[data-case] .flag-cell {
+  cursor: default;
 }
 /* 화살표는 글자 옆 여백에 띄워 글자 정렬에 영향을 주지 않는다 */
 .sort-button {
@@ -550,18 +619,8 @@ td .stage-note {
 .review-value.notrequired {
   color: var(--muted);
 }
-.review-value.reprocessing {
-  color: #476cb0;
-}
 
-.case-panel td > .case-pending-button {
-  color: var(--amber);
-}
-.case-panel td > .case-report-button {
-  color: var(--ink);
-}
-
-.case-panel .equal-case-columns td > .link-button {
+.case-table td > .link-button {
   padding-left: 6px;
   padding-right: 6px;
 }
@@ -581,4 +640,774 @@ td .stage-note {
   white-space: nowrap;
   font-size: 12px;
   padding: 7px 10px;
+}
+
+/* 색 플래그: 결산검토 목록 맨 앞 칸. 프로젝트 목록 고르기 칸과 같은 너비·여백.
+   없을 땐 숨기고 행에 마우스를 올리면 빈 깃발이 보인다 */
+.case-table .flag-cell {
+  position: relative;
+  width: 56px;
+  padding-left: 20px;
+  padding-right: 0;
+}
+.flag-icon {
+  display: block;
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: #a4a9b1;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.flag-icon.flag-red {
+  --flag: var(--red);
+}
+.flag-icon.flag-yellow {
+  --flag: var(--amber);
+}
+.flag-icon.flag-green {
+  --flag: var(--green);
+}
+.flag-icon.flag-gray {
+  --flag: #8b9098;
+}
+.flag-icon:is(.flag-red, .flag-yellow, .flag-green, .flag-gray) {
+  fill: var(--flag);
+  stroke: var(--flag);
+}
+.case-table .flag-button {
+  display: block;
+  min-height: 0;
+  margin-left: -3px;
+  padding: 3px;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  cursor: pointer;
+  opacity: 0;
+}
+.case-table tbody tr:hover .flag-button,
+.case-table .flagged .flag-button,
+.case-table .flag-button[aria-expanded="true"],
+.case-table .flag-button:focus-visible {
+  opacity: 1;
+}
+.case-table .flag-button:hover .flag-icon:not(.flag-red, .flag-yellow, .flag-green, .flag-gray) {
+  stroke: #6b7079;
+}
+.flag-menu {
+  position: absolute;
+  z-index: 5;
+  top: calc(50% + 14px);
+  left: 14px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: white;
+  box-shadow: 0 4px 14px rgb(20 24 31 / 10%);
+}
+.flag-menu button {
+  min-height: 0;
+  padding: 6px;
+  border: 0;
+  border-radius: 3px;
+  background: none;
+  box-shadow: none;
+  cursor: pointer;
+}
+.flag-menu button:hover,
+.flag-menu button.active {
+  background: #f1f2f4;
+}
+.flag-menu .flag-clear {
+  padding: 4px 8px;
+  color: var(--muted);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+/* 요약: 위 AI 검토 결과, 아래 검토 진행. 두 칸 사이 구분선은 한 줄.
+   각 칸은 왼쪽 큰 숫자(재무 KPI 글자), 오른쪽 막대(진행 막대)·범례(월별 매출 그래프 범례) */
+.summary-stack .panel {
+  margin-bottom: 0;
+  border-bottom: 0;
+  padding-bottom: 30px;
+}
+.summary-stack .panel:first-child {
+  border-top: 0;
+}
+.summary-stack .panel:last-child {
+  border-bottom: 1px solid var(--line);
+}
+.summary-body {
+  display: grid;
+  grid-template-columns: 240px 1fr;
+  gap: 56px;
+  align-items: start;
+}
+.summary-stack .kpi-value {
+  font-size: 34px;
+  margin-top: 4px;
+}
+.summary-bar-title {
+  margin: 4px 0 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+.summary-bar-title small {
+  margin-left: 6px;
+  color: var(--muted);
+  font-weight: 400;
+}
+.split-bar {
+  display: flex;
+  height: 10px;
+  margin: 12px 0 10px;
+}
+.split-bar > div {
+  height: 100%;
+}
+.split-current {
+  background: var(--orange);
+}
+.split-mid {
+  background: #9aa1ad;
+}
+.split-rest {
+  background: #e3e5eb;
+}
+/* 전체 거래 분류: 조정 후보만 주황, 나머지 사유는 짙은 회색부터, 이상 없음은 가장 옅게 */
+.split-adjust,
+.chart-legend i.split-adjust {
+  background: var(--orange);
+}
+.split-judge,
+.chart-legend i.split-judge {
+  background: #f2b48e;
+}
+.split-data,
+.chart-legend i.split-data {
+  background: #9aa1ad;
+}
+.split-link,
+.chart-legend i.split-link {
+  background: #c9ccd3;
+}
+.split-clear,
+.chart-legend i.split-clear {
+  background: #e3e5eb;
+}
+.chart-legend i[class^="split-"] {
+  border-radius: 2px;
+}
+.chart-legend i.split-current {
+  background: var(--orange);
+}
+.chart-legend i.split-mid {
+  background: #9aa1ad;
+}
+.chart-legend i.split-rest {
+  background: #e3e5eb;
+}
+.summary-rows {
+  margin: 18px 0 0;
+}
+.summary-rows > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}
+.summary-rows dt {
+  color: #676c75;
+}
+.summary-rows dd {
+  margin: 0;
+  font-weight: 600;
+}
+.summary-rows dd small {
+  margin-left: 8px;
+  color: var(--muted);
+  font-weight: 400;
+}
+
+/* 검토의견 (프로토타입): 줄바꿈 유지, 접지 않음 */
+.detail-opinion {
+  white-space: pre-line;
+}
+
+/* 원장 · 증빙자료: 입력 자료를 분류별로 */
+.file-group + .file-group {
+  margin-top: 30px;
+}
+.file-group .registered-files > div {
+  padding: 11px 0;
+}
+.file-group .registered-files > div:last-child {
+  border-bottom: 0;
+}
+.file-group .registered-files small {
+  margin-top: 0;
+  min-width: 56px;
+  text-align: right;
+}
+.file-group h3 {
+  margin: 0 0 4px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid #eceef0;
+  font-size: 13px;
+  font-weight: 600;
+  color: #4a4f58;
+}
+.file-group h3 .muted {
+  margin-left: 4px;
+  font-weight: 400;
+}
+
+/* 원장 표 (원장 미리보기 · Case 원장 거래): 행이 많아 세로 간격을 좁게 */
+.ledger-table tbody td {
+  padding-top: 8px;
+  padding-bottom: 8px;
+  line-height: 1.5;
+}
+
+/* 회계사 메모: AI 검토의견 아래 따로. 메모 칸과 조정 금액 한 줄 */
+/* 검토 요약: AI 블록과 회계사 블록을 위아래로. 구분선은 블록의 아랫선 하나만 (마지막 칸은 아래 규칙으로 뺌) */
+.reviewer-section .memo-editor {
+  margin-top: 2px;
+}
+.memo-editor {
+  width: 100%;
+  min-height: 110px;
+  padding: 10px 12px;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.7;
+  resize: vertical;
+}
+.adjustment-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+  font-size: 14px;
+}
+.adjustment-row label,
+.adjustment-row .adjustment-label {
+  color: #676c75;
+  margin-right: 6px;
+}
+.adjustment-row input {
+  width: 180px;
+  text-align: right;
+}
+.adjustment-row small {
+  margin-left: 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+#review-save-state {
+  min-height: 18px;
+  margin: 6px 0 0;
+}
+
+/* AI 검토 결과 탭: AI 판단은 한 줄로, 그 아래 검증 결과 */
+.inline-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 48px;
+}
+.inline-facts > div {
+  gap: 16px;
+}
+/* 근거자료: 원본 PDF를 그대로 */
+.case-reader-pdf {
+  display: block;
+  width: 100%;
+  height: 982px; /* 탭 높이 1100px을 채움 (위 제목 줄·여백을 뺀 나머지) */
+  border: 1px solid var(--line);
+  background: #f4f5f7;
+}
+
+/* 겹치는 가로선 정리:
+   Case 상세 탭의 마지막 칸 아랫선은 아래 버튼줄 윗선과 겹치고, 검토 기록 마지막 줄 아랫선은 칸 아랫선과 겹친다.
+   추가자료 요청 표는 패널 윗선 바로 아래 머리글 윗선이 또 있다 */
+.case-tab-content .detail-section:last-child {
+  border-bottom: 0;
+  margin-bottom: 0;
+}
+.request-table th {
+  border-top: 0;
+}
+
+/* Case 상세: 결론·작업은 탭 위, 탭은 근거만 */
+.case-detail > .case-summary-stack {
+  margin: 8px 0 8px;
+}
+/* 금액 산정: 단계(이름 · 근거 · 결과)와 산식 */
+.calc-summary {
+  margin-bottom: 18px;
+}
+.calc-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  counter-reset: step;
+}
+.calc-steps li {
+  counter-increment: step;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 0;
+  border-bottom: 1px solid #eceef0;
+}
+.calc-steps li::before {
+  content: counter(step);
+  flex: 0 0 22px;
+  height: 22px;
+  border: 1px solid #d5d8df;
+  border-radius: 50%;
+  font-size: 12px;
+  line-height: 20px;
+  text-align: center;
+  color: #676c75;
+}
+.calc-steps li > div {
+  flex: 1;
+}
+.calc-steps li strong {
+  display: block;
+  font-size: 14px;
+}
+.calc-steps li small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.calc-steps li em {
+  font-style: normal;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.calc-steps li.final em {
+  color: var(--orange);
+}
+.calc-formula {
+  display: flex;
+  gap: 14px;
+  margin-top: 16px;
+  font-size: 12px;
+  color: #676c75;
+}
+.calc-formula span {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.calc-formula code {
+  font-family: inherit;
+  overflow-wrap: anywhere;
+}
+.finding-rationale + .finding-rationale {
+  margin-top: 12px;
+}
+
+.case-reader-tools {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-shrink: 0;
+}
+
+/* Case 상세: 위에서 아래로 한 줄. AI(숫자 · 의견) → 회계사 검토(전체 폭) → 근거 탭.
+   읽는 순서 = 일하는 순서라 의견이 길어져도 결정 칸은 늘 의견 바로 다음 (docs/회계사-검토-흐름.md 2) */
+.case-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: 24px;
+}
+.case-ai,
+.case-evidence-area {
+  min-width: 0;
+}
+.case-ai .detail-section:last-child {
+  margin-bottom: 0;
+}
+/* 의견 글은 읽기 좋은 폭으로 (전체 폭 1,200px 넘게 퍼지면 한 줄이 너무 길다) */
+.case-ai .detail-opinion,
+.case-ai .detail-followup {
+  max-width: 860px;
+}
+/* 회계사 검토: 왼쪽 메모(넓게) | 오른쪽 조정 금액 → 저장 상태 → 버튼.
+   버튼은 칸 오른쪽 아래 = 쓰기 → 금액 → 끝내기 순서의 끝. 보조 버튼 왼쪽, 검토 완료 맨 오른쪽 */
+.reviewer-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  grid-template-rows: auto auto auto 1fr;
+  column-gap: 32px;
+  padding: 20px 22px;
+  border: 1px solid var(--line);
+  background: white;
+}
+.reviewer-panel > div:first-child {
+  display: contents;
+}
+.reviewer-panel .detail-section-title {
+  grid-column: 1 / -1;
+}
+.reviewer-panel .memo-editor,
+.reviewer-panel > div > .detail-opinion {
+  grid-column: 1;
+  grid-row: 2 / 5;
+  min-height: 150px;
+}
+.reviewer-panel .adjustment-row {
+  grid-column: 2;
+  grid-row: 2;
+  flex-wrap: wrap;
+  margin-top: 0;
+}
+.reviewer-panel .adjustment-row input {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+}
+.reviewer-panel .adjustment-row small {
+  flex-basis: 100%;
+  margin-left: 0;
+}
+.reviewer-panel #review-save-state {
+  grid-column: 2;
+  grid-row: 3;
+  margin-top: 8px;
+}
+.reviewer-actions {
+  grid-column: 2;
+  grid-row: 4;
+  align-self: end;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+@media (max-width: 900px) {
+  .reviewer-panel {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .reviewer-panel .memo-editor,
+  .reviewer-panel > div > .detail-opinion,
+  .reviewer-panel .adjustment-row,
+  .reviewer-panel #review-save-state,
+  .reviewer-actions {
+    grid-column: 1;
+    grid-row: auto;
+  }
+  .reviewer-panel .adjustment-row,
+  .reviewer-actions {
+    margin-top: 14px;
+  }
+}
+
+/* 추가자료 요청 탭: 상태 칸 */
+.request-table .request-state {
+  width: 150px;
+  white-space: nowrap;
+}
+.request-state strong {
+  display: block;
+  font-size: 13px;
+}
+.request-state strong.waiting {
+  color: var(--amber);
+}
+.request-state small {
+  color: var(--muted);
+}
+
+/* 결산검토 목록: 검토 사유 */
+.review-value.reason-adjust {
+  color: var(--red);
+}
+.review-value.reason-judge {
+  color: var(--amber);
+}
+.review-value.reason-data {
+  color: #526786;
+}
+.review-value.reason-link {
+  color: var(--muted);
+}
+
+/* 결산검토 목록 열 비율: 플래그·열기는 고정, 유형 · 금액이 남는 폭을 모두 받는다 (내용이 가장 긴 칸).
+   거래처는 이름과 Case ID 두 줄, 짧은 값 칸(검토 사유 · 자료 · 진행)은 한 단어 폭 */
+.case-table {
+  table-layout: fixed;
+}
+/* 1,280px 창에서 표 칸(949px)에 들어가도록 */
+.case-panel table.case-table {
+  min-width: 900px;
+}
+.case-table .col-flag {
+  width: 56px;
+}
+.case-table .col-case {
+  width: 24%;
+}
+.case-table .col-reason {
+  width: 11%;
+}
+.case-table .col-evidence {
+  width: 8%;
+}
+.case-table .col-progress {
+  width: 11%;
+}
+.case-table .col-open {
+  width: 96px;
+}
+.case-table td:nth-child(2) small {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* 빈 목록 안내는 가운데 (마지막 칸 오른쪽 정렬보다 뒤에) */
+.case-table td.empty {
+  text-align: center;
+}
+
+/* 요약의 월별 거래: 왼쪽 눈금 칸(56px) + 달 칸. 막대·격자·축 글자는 한 격자를 같이 쓴다.
+   매출 짙은 회색, 비용 옅은 회색, 결산월은 축 글자만 굵게. 격자·축은 흐리게 */
+.flow {
+  --axis: 56px;
+  margin-top: 6px;
+}
+.flow-plot {
+  position: relative;
+  height: 190px;
+  margin-left: var(--axis);
+}
+.flow-grid {
+  position: absolute;
+  left: 0;
+  right: 0;
+  border-top: 1px solid #eef0f3;
+}
+.flow-grid:first-child {
+  border-top-color: #c9ccd3;
+}
+.flow-grid span {
+  position: absolute;
+  right: calc(100% + 10px);
+  top: -8px;
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.flow-cols {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: repeat(var(--months), 1fr);
+}
+.flow-col {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  align-items: flex-end;
+  gap: 2px;
+  outline: none;
+}
+.flow-col:hover,
+.flow-col:focus-visible {
+  background: #f6f7f9;
+}
+.flow-bar {
+  width: 14px;
+  border-radius: 3px 3px 0 0;
+}
+.flow-sales,
+.chart-legend i.flow-sales {
+  background: #5f6672;
+}
+.flow-expenses,
+.chart-legend i.flow-expenses {
+  background: #c9ccd3;
+}
+.flow-axis,
+.flow-cases {
+  display: grid;
+  grid-template-columns: var(--axis) repeat(var(--months), 1fr);
+  font-size: 11px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.flow-axis {
+  color: var(--muted);
+  padding: 8px 0 12px;
+}
+.flow-axis .closing {
+  color: var(--ink);
+  font-weight: 600;
+}
+.flow-cases {
+  border-top: 1px solid var(--line);
+  color: #b4b8bf;
+}
+.flow-cases > span {
+  padding-top: 10px;
+}
+.flow-cases > span:first-child {
+  text-align: left;
+  color: var(--muted);
+}
+.flow-cases .has {
+  color: var(--ink);
+  font-weight: 600;
+}
+/* 달 칸에 올리면 금액·건수. 글자는 본문 색, 색 칸만 계열 표시 */
+.flow-tip {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 4px 14px;
+  padding: 10px 12px;
+  background: white;
+  border: 1px solid var(--line);
+  box-shadow: 0 4px 14px rgba(20, 24, 31, 0.08);
+  font-size: 12px;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  z-index: 5;
+}
+.flow-col:first-child .flow-tip {
+  left: 0;
+  transform: none;
+}
+.flow-col:last-child .flow-tip {
+  left: auto;
+  right: 0;
+  transform: none;
+}
+.flow-col:hover .flow-tip,
+.flow-col:focus-visible .flow-tip {
+  opacity: 1;
+  visibility: visible;
+}
+.flow-tip strong {
+  grid-column: 1 / -1;
+  font-size: 12px;
+}
+.flow-tip span {
+  color: var(--muted);
+}
+.flow-tip em {
+  font-style: normal;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.flow-tip i {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 5px;
+  border-radius: 2px;
+}
+
+/* 검토 마감: 본문 오른쪽 위 고정 자리. 높이 0인 float라 본문 여백은 따르되 제목 줄 · 구분선은 줄이지 않는다.
+   제목 줄 오른쪽 버튼(회차 선택 등)은 마감 버튼 폭만큼 왼쪽으로 */
+.main-close {
+  float: right;
+  height: 0;
+  position: relative;
+  z-index: 2;
+}
+.main-close ~ .page-heading > .actions,
+.main-close ~ * > .page-heading > .actions {
+  margin-right: 104px;
+}
+
+/* 요약 거래처 집중도: 매출 · 비용 두 칸. 막대 색은 월별 거래와 같은 계열 색, 글자는 본문 색 */
+.conc-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 56px;
+}
+.conc-head {
+  margin: 8px 0 14px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.conc-head strong {
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 600;
+}
+.conc-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.conc-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) 58px 50px 88px;
+  gap: 12px;
+  align-items: center;
+  padding: 9px 0;
+  border-top: 1px solid #f0f1f3;
+  font-size: 13px;
+}
+.conc-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.conc-bar {
+  height: 8px;
+  background: #f3f4f6;
+}
+.conc-bar i {
+  display: block;
+  height: 100%;
+}
+.conc-list em {
+  font-style: normal;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.conc-list small {
+  color: var(--muted);
+  font-size: 12px;
+  text-align: right;
+  white-space: nowrap;
+}
+.conc-list small b {
+  color: var(--ink);
+  font-weight: 600;
+}
+.conc-rest {
+  padding-top: 9px;
+  border-top: 1px solid #f0f1f3;
+  font-size: 12px;
+  color: var(--muted);
+}
+@media (max-width: 1100px) {
+  .conc-grid {
+    grid-template-columns: 1fr;
+    gap: 28px;
+  }
+}
+
+/* 검토 실행 진행바는 프레임마다 폭을 직접 당긴다 (App.tickProgress). CSS 전환은 끈다 */
+.workflow-panel .progress-fill {
+  transition: none;
 }

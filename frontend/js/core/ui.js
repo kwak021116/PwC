@@ -67,56 +67,9 @@
     </div>`;
   };
 
-  App.alignCaseColumns = function alignCaseColumns() {
-    const table = App.query(".case-panel table");
-    if (!table) return;
-    table.querySelector("colgroup")?.remove();
-    table.style.tableLayout = "auto";
-    table.classList.remove("equal-case-columns");
-    const cells = table.querySelectorAll("thead th");
-    if (cells.length !== 7) return;
-    const width = table.getBoundingClientRect().width,
-      key = Math.round(width);
-    const first = App.ui.caseColumnAnchors.get(key) || [
-      cells[0].getBoundingClientRect().width,
-      cells[1].getBoundingClientRect().width,
-    ];
-    App.ui.caseColumnAnchors.set(key, first);
-    const equal = (width - first[0] - first[1]) / 5,
-      group = document.createElement("colgroup");
-    for (const size of [...first, ...Array(5).fill(equal)]) {
-      const col = document.createElement("col");
-      col.style.width = size + "px";
-      group.append(col);
-    }
-    table.prepend(group);
-    table.style.tableLayout = "fixed";
-    table.classList.add("equal-case-columns");
-  };
-
   App.fileUrl = function fileUrl(url) {
     if (!url) return "";
     return App.api.absoluteUrl(url) || "";
-  };
-
-  App.summaryCounts = function summaryCounts(run = App.state.run) {
-    const c = run?.counts || {};
-    return /* HTML */ `<div class="stats-strip">
-      ${[
-        ["선정 Case", "case_count"],
-        ["검토 필요", "review"],
-        ["판단 보류", "pending"],
-        ["검토 완료", "closed"],
-        ["미선정 거래", "not_selected_transactions"],
-      ]
-        .map(
-          ([label, key]) =>
-            /* HTML */ `<div>
-              <span>${label}</span><strong>${c[key] ?? "—"} <span>건</span></strong>
-            </div>`,
-        )
-        .join("")}
-    </div>`;
   };
 
   App.runDateTime = function runDateTime(value, suffix = " 검토") {
@@ -158,7 +111,7 @@
 
   App.ledgerTable = function ledgerTable(rows) {
     return /* HTML */ `<div class="table-wrap">
-      <table>
+      <table class="ledger-table">
         <thead>
           <tr>
             <th>전표번호</th>
@@ -215,11 +168,11 @@
   // 회차 결과가 아직 없을 때 Case·원장·요청 탭에 보이는 안내
   App.notReady = function notReady() {
     const run = App.state.run,
-      overview = `<a href="${App.link("overview")}" class="original-link">진행 · 요약 보기 →</a>`;
+      overview = `<a href="${App.link("overview")}" class="original-link">요약 보기 →</a>`;
     if (!run)
       return App.noResults(
         "아직 실행한 검토가 없습니다",
-        "진행 · 요약에서 자료를 확인하고 검토를 시작하세요.",
+        "요약에서 자료를 확인하고 검토를 시작하세요.",
         overview,
       );
     const done = App.state.runs.find((r) => r.status === "Completed");

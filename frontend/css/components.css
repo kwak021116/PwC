@@ -436,11 +436,18 @@ tbody tr:hover {
   display: flex;
   justify-content: space-between;
 }
+/* 뒤로 가기: 마우스를 올리면 사이드바 메뉴처럼 옅은 배경. 여백만큼 바깥으로 빼서 글자 자리는 그대로 */
 .back {
   font-size: 13px;
   color: var(--muted);
   display: inline-block;
-  margin-bottom: 20px;
+  padding: 5px 8px;
+  margin: -5px 0 15px -8px;
+  border-radius: 7px;
+}
+.back:hover {
+  background: #f8f6f4;
+  color: var(--ink);
 }
 .detail-heading {
   padding-bottom: 20px;

@@ -175,7 +175,7 @@
 
 .brand-logo {
   display: block;
-  width: 202px; /* 가로로 긴 로고 (290×51), 사이드바 안쪽 너비 */
+  width: 226px; /* 가로로 긴 로고 (290×51), 사이드바 안쪽 너비 (264 − 좌우 19) */
   max-width: 100%;
   height: auto;
   object-fit: contain;

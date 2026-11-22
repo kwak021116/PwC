@@ -18,8 +18,9 @@ body {
   background: white;
   height: 69px;
 }
+/* 제목 아래 첫 선(다음 패널 윗선)이 요약·목록의 제목 아래 선, 사이드바 이름표 아래 선과 같은 높이(134px)에 오게 */
 .page-heading {
-  margin-bottom: 30px;
+  margin-bottom: 24px;
 }
 h1 {
   font-size: 28px;
@@ -310,14 +311,7 @@ tbody tr:hover {
   border-radius: 3px;
 }
 .case-panel td > .link-button {
-  border: 1px solid #e0d7d2;
-  border-radius: 4px;
-  padding: 6px 10px;
   white-space: nowrap;
-  font-size: 12px;
-}
-.case-panel td > .link-button:hover {
-  background: var(--orange-light);
 }
 .case-panel .table-bottom {
   margin: 13px 12px 0;
@@ -526,12 +520,12 @@ footer {
 .case-panel table {
   min-width: 960px;
 }
-.case-panel td:first-child small {
+.case-panel td:nth-child(2) small {
   white-space: nowrap;
 }
-.case-panel td:first-child {
+.case-panel td:nth-child(2) {
   min-width: 153px;
 }
-.case-panel td:nth-child(2) {
+.case-panel td:nth-child(3) {
   min-width: 192px;
 }

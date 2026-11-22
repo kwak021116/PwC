@@ -39,7 +39,7 @@
           ]);
           if (token !== App.ui.epoch) return;
           if (App.state.datasetId !== r.project) {
-            Object.assign(App.state, { filter: "", search: "", casePage: 1, requestPage: 1 });
+            Object.assign(App.state, { filter: "Todo", search: "", casePage: 1, requestPage: 1 });
             Object.assign(App.state, { ledgerPage: 1 });
           }
           Object.assign(App.state, { dataset, datasetId: r.project, runs: runs.items });
@@ -60,13 +60,23 @@
         if (token !== App.ui.epoch) return;
         App.ui.loadedKey = key;
       }
+      if (r.project) {
+        const target = App.runLocked()
+          ? r.name !== "run" && App.link("run")
+          : r.name === "run" && App.link("overview");
+        if (target) {
+          // 진행 화면은 탭 밖의 화면: 실행 중엔 그리로, 끝나면 요약으로 옮긴다
+          if (location.replace) location.replace(target);
+          else location.hash = target;
+          return;
+        }
+      }
       await App.loadRouteData(token, routeOnly);
       if (token !== App.ui.epoch) return;
       clearTimeout(loadingTimer);
       App.state.loading = false;
       App.ui.initialized = true;
       App.query("#main").removeAttribute("aria-busy");
-      App.remember();
       App.render();
       App.schedulePoll();
     } catch (e) {
@@ -115,10 +125,40 @@
       }
       App.state.requests = req.items;
       App.state.requestTotal = req.total;
+      App.state.requestWaiting = req.waiting ?? req.items.filter((x) => x.status === "Sent").length;
     }
-    if (["overview", "cases"].includes(r.name) && App.state.run?.status === "Completed") {
+    // 요약 집계와 검토 마감 버튼(모든 탭)이 쓰는 그 실행의 Case · 요청 전체
+    if (App.state.run?.status === "Completed") {
+      const all = [];
+      for (let page = 1; ; page++) {
+        const cs = await App.api.listCases(App.state.runId, { page, page_size: 100 });
+        if (token !== App.ui.epoch) return;
+        all.push(...cs.items);
+        if (!cs.items.length || all.length >= cs.total) break;
+      }
+      App.state.summaryCases = all;
+      const requests = [];
+      for (let page = 1; ; page++) {
+        const req = await App.api.listRequests(App.state.datasetId, page);
+        if (token !== App.ui.epoch) return;
+        requests.push(...req.items);
+        if (!req.items.length || requests.length >= req.total) break;
+      }
+      App.state.summaryRequests = requests.filter((x) => x.run_id === App.state.runId);
+      if (r.name === "overview") {
+        const monthly = await App.api.getMonthly(App.state.runId);
+        if (token !== App.ui.epoch) return;
+        App.state.summaryMonthly = monthly.items;
+        const customers = await App.api.getCustomers(App.state.runId);
+        if (token !== App.ui.epoch) return;
+        App.state.summaryCustomers = customers.items;
+      }
+    }
+    if (r.name === "cases" && App.state.run?.status === "Completed") {
       const cs = await App.api.listCases(App.state.runId, {
-        status: App.state.filter,
+        stage: App.state.filter,
+        sort: App.ui.caseSort?.key || undefined,
+        desc: App.ui.caseSort?.key ? App.ui.caseSort.desc : undefined,
         q: App.state.search,
         page: App.state.casePage,
       });
@@ -134,11 +174,9 @@
             code: "NOT_FOUND",
           },
         });
-      const c = await App.api.getCase(App.state.runId, r.id, App.state.version);
-      const latest = App.state.version ? await App.api.getCase(App.state.runId, r.id) : c;
+      const c = await App.api.getCase(App.state.runId, r.id);
       if (token !== App.ui.epoch) return;
       App.state.detail = c;
-      App.state.latest = latest;
       App.state.selectedDoc = Math.min(
         App.state.selectedDoc,
         Math.max(0, App.evidenceDocuments(c).length - 1),
@@ -164,12 +202,6 @@
           };
       if (token !== App.ui.epoch) return;
       App.state.activity = logs.items;
-    }
-    if (r.name === "case") {
-      const matching = App.state.jobs.find(
-        (j) => j.run_id === App.state.runId && j.case_id === r.id,
-      );
-      App.state.job = matching ? await App.api.getJob(matching.job_id) : null;
     }
   };
 
@@ -199,7 +231,7 @@
 
   App.schedulePoll = function schedulePoll() {
     App.stopPoll();
-    if (App.activeRun() || App.state.jobs.length || App.runningProject())
+    if (App.activeRun() || App.runningProject())
       App.ui.pollTimer = setTimeout(App.poll, App.config.pollIntervalMs);
   };
 
@@ -223,26 +255,6 @@
           await App.loadPage({
             background: true,
           });
-          return;
-        }
-      }
-      for (const tracked of [...App.state.jobs]) {
-        const j = await App.api.getJob(tracked.job_id);
-        if (token !== App.ui.epoch) return;
-        if (App.route().name === "case" && App.route().id === j.case_id) App.state.job = j;
-        if (["Completed", "Failed"].includes(j.status)) {
-          App.state.jobs = App.state.jobs.filter((x) => x.job_id !== j.job_id);
-          App.remember();
-          if (j.status === "Completed") App.toast("재평가가 완료되었습니다.");
-          else App.toast(j.error?.message || "재평가 실패 · 이전 결과를 유지합니다.");
-          App.state.version = null;
-          await App.loadPage({
-            background: true,
-          });
-          if (j.status === "Failed" && App.route().name === "case") {
-            App.state.job = j;
-            App.render();
-          }
           return;
         }
       }

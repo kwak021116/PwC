@@ -14,7 +14,6 @@ function loadModule(file, context) {
     ui: Object.fromEntries(uiNames.map((key) => [key, context[key]])),
     activeRun: () => false,
   };
-  App.state.jobs ||= [];
   context.window = { ATECH_APP: App };
   vm.createContext(context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, "../", file), "utf8"), context);
@@ -54,15 +53,17 @@ async function checkRefreshes() {
     $: () => ({ setAttribute() {}, removeAttribute() {} }),
     route: () => ({ name: page, project: "dataset-1", run: null }),
     markNav() {},
+    runLocked: () => false,
     stopPoll() {},
-    remember() {},
     schedulePoll() {},
     render: () => {
       assert.equal(context.s.loading, false);
       renders++;
     },
     API: {
-      async listCases() {
+      async listCases(id, params) {
+        // 검토 마감 버튼용 전체 Case 읽기 (page_size 100)는 필터 순서 검사와 따로 센다
+        if (params?.page_size === 100) return { items: [], total: 0 };
         const number = ++requestNumber;
         await wait(number === 1 ? 240 : 10);
         return { items: [{ case_id: String(number) }], total: 1 };
@@ -120,10 +121,8 @@ async function checkUpload() {
     newProjectId: null,
     location: { hash: "#new" },
     route: () => ({ name: "new" }),
-    link: () => "#p/dataset-1",
     closingDateWarning: () => "",
     $: (selector) => form[selector] || button,
-    remember() {},
     toast: () => events.push("toast"),
     modal: () => events.push("report"),
     API: {
@@ -153,6 +152,7 @@ async function checkUpload() {
       events.push("begin");
       await work();
       events.push("refresh");
+      context.s.datasetId = null; // 새 프로젝트 화면을 다시 불러오면 보던 프로젝트가 비워진다
       return true;
     },
   };
@@ -168,9 +168,9 @@ async function checkUpload() {
     "refresh",
     "toast",
   ]);
-  assert.equal(context.location.hash, "#p/dataset-1", "a new project opens its own overview");
+  assert.equal(context.location.hash, "#p/dataset-1/run", "a new project opens its run screen");
   console.log(
-    "PASS: new project registration and workflow start share one update, then open the project",
+    "PASS: new project registration and workflow start share one update, then open the run screen",
   );
 }
 
@@ -206,7 +206,6 @@ function checkLoadingOverlay() {
             : text,
     noResults: () => "restored-page",
     viewingOldRun: () => false,
-    alignCaseColumns() {},
   };
   loadModule("js/core/render.js", context);
   context.render();

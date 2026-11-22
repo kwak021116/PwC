@@ -283,6 +283,35 @@ def get_run(run_id: str):
     return public(require("run", run_id))
 
 
+@router.get("/runs/{run_id}/monthly")
+def monthly(run_id: str):
+    """요약의 월별 거래 막대: 그 실행 원장을 달별로 합친다 (Case 표시는 화면이 Case 거래로 센다)."""
+    require("run", run_id)
+    months: dict[str, dict] = {}
+    for t in store.get("ledgers", run_id) or []:
+        row = adapter.transaction(t, [])
+        m = months.setdefault(str(row["date"])[:7], {"sales_krw": 0, "sales_count": 0,
+                                                     "expenses_krw": 0, "expenses_count": 0})
+        m[f"{row['ledger_type']}_krw"] += row["amount_krw"]
+        m[f"{row['ledger_type']}_count"] += 1
+    return {"items": [{"month": k, **v} for k, v in sorted(months.items())]}
+
+
+@router.get("/runs/{run_id}/customers")
+def customers(run_id: str):
+    """요약의 거래처 집중도: 그 실행 원장을 매출·비용 거래처별로 합친다 (금액 큰 순)."""
+    require("run", run_id)
+    groups: dict[tuple, dict] = {}
+    for t in store.get("ledgers", run_id) or []:
+        row = adapter.transaction(t, [])
+        key = (row["ledger_type"], row["customer_code"] or row["customer_name"])
+        g = groups.setdefault(key, {"ledger_type": row["ledger_type"], "customer_code": row["customer_code"],
+                                    "customer_name": row["customer_name"], "amount_krw": 0, "count": 0})
+        g["amount_krw"] += row["amount_krw"]
+        g["count"] += 1
+    return {"items": sorted(groups.values(), key=lambda g: -g["amount_krw"])}
+
+
 @router.post("/runs", status_code=202)
 def start_run(body: RunInput, idempotency_key: str = Header(..., alias="Idempotency-Key")):
     with store.LOCK:
@@ -329,18 +358,117 @@ def export(run_id: str):
 
 
 # ── Case ──────────────────────────────────────────────────────────────
+def _stage(c: dict, waiting: dict) -> str:
+    """회계사 쪽 단계 (AI 값과 따로): 결정했으면 완료, 자료 요청을 보냈으면 자료 대기, 아니면 할 일."""
+    if c["human_decision"] in ("Approved", "Rejected", "NotRequired"):
+        return "Done"
+    return "Waiting" if waiting.get(c["case_id"]) else "Todo"
+
+
 def _cases(run_id: str) -> list[dict]:
+    """Case 목록. 회계사가 단 플래그와 자료 대기는 결과와 따로 저장해 두고 읽을 때 붙인다."""
     if require("run", run_id)["status"] != "Completed":
         raise ReviewError(409, "INVALID_STATE", "검토 결과가 아직 준비되지 않았습니다.")
-    return store.get("cases", run_id) or []
+    flags = store.get("case_flags", run_id) or {}
+    waiting = store.get("case_waiting", run_id) or {}
+    reviews = store.get("case_reviews", run_id) or {}
+    return [{**c, "flag": flags.get(c["case_id"]), "stage": _stage(c, waiting),
+             "reason": adapter.review_reason(c),
+             "issue": adapter.issue_label(c["case_id"], c["issue"], c.get("bundle")),
+             **_reviewer(c, reviews.get(c["case_id"]))}
+            for c in store.get("cases", run_id) or []]
+
+
+def _reviewer(c: dict, saved: dict | None) -> dict:
+    """회계사 메모·조정 금액. AI 검토의견·조정 후보는 고정이고, 회계사 값은 따로 붙인다.
+    조정 금액은 저장한 적 없으면 AI 조정 후보."""
+    return {"reviewer_memo": saved["memo"] if saved else "",
+            "reviewer_adjustment_krw": saved["adjustment_amount_krw"] if saved else c["adjustment_amount_krw"]}
+
+
+def _set_waiting(run_id: str, case_id: str, on: bool) -> None:
+    with store.LOCK:
+        waiting = store.get("case_waiting", run_id) or {}
+        if on:
+            waiting[case_id] = True
+        else:
+            waiting.pop(case_id, None)
+        store.put("case_waiting", run_id, waiting)
+
+
+RANK = {"risk": {"High": 3, "Medium": 2, "Low": 1}, "evidence": {"Sufficient": 2, "Insufficient": 1},
+        "stage": {"Todo": 0, "Waiting": 1, "Done": 2},
+        "human_decision": {"Awaiting": 0, "Approved": 1, "Rejected": 2, "NotRequired": 3},
+        "reason": {r: len(adapter.REASONS) - i for i, r in enumerate(adapter.REASONS)}}
+SORT_KEYS = {"customer": lambda c: c["customer_name"] or "", "amount": lambda c: c["transaction_amount_krw"] or 0,
+             "risk": lambda c: RANK["risk"].get(c["risk"], 0),
+             "evidence": lambda c: RANK["evidence"].get(c["evidence"], 0),
+             "stage": lambda c: RANK["stage"][c["stage"]],
+             "decision": lambda c: RANK["human_decision"].get(c["human_decision"], 0),
+             "reason": lambda c: RANK["reason"][c["reason"]],  # 처음 누르면 조정 후보부터 (내림차순)
+             "progress": lambda c: (RANK["stage"][c["stage"]],
+                                    RANK["human_decision"].get(c["human_decision"], 0))}
 
 
 @router.get("/runs/{run_id}/cases")
-def list_cases(run_id: str, status: str | None = None, q: str = "",
+def list_cases(run_id: str, status: str | None = None, stage: str | None = None, q: str = "",
+               sort: str | None = None, desc: bool = False,
                page_number: int = Query(1, alias="page", ge=1), page_size: int = Query(20, ge=1, le=100)):
     items = [c for c in _cases(run_id) if (not status or c["status"] == status)
+             and (not stage or c["stage"] == stage)
              and q.lower() in f"{c['customer_name']} {c['case_id']} {c['issue']}".lower()]
+    if sort in SORT_KEYS:  # 쪽을 나누기 전에 정렬한다 (같은 값은 원래 순서)
+        items.sort(key=SORT_KEYS[sort], reverse=desc)
     return page(items, page_number, page_size)
+
+
+class ReviewInput(BaseModel):
+    memo: str = Field(default="", max_length=2000)  # 결정 메모와 같은 한도: 검토 완료 때 결정 메모로 넘김
+    adjustment_amount_krw: int | None = None
+
+
+@router.put("/runs/{run_id}/cases/{case_id}/review")
+def save_review(run_id: str, case_id: str, body: ReviewInput):
+    """회계사 메모·조정 금액 저장 (검토 완료 전까지). 완료한 건은 고칠 수 없다."""
+    with store.LOCK:
+        if get_case(run_id, case_id)["stage"] == "Done":
+            raise ReviewError(409, "INVALID_STATE", "검토를 완료한 건은 고칠 수 없습니다.")
+        reviews = store.get("case_reviews", run_id) or {}
+        reviews[case_id] = {"memo": body.memo, "adjustment_amount_krw": body.adjustment_amount_krw,
+                            "saved_at": runs.now()}
+        store.put("case_reviews", run_id, reviews)
+    return get_case(run_id, case_id)
+
+
+@router.post("/runs/{run_id}/cases/{case_id}/received")
+def received(run_id: str, case_id: str):
+    """요청한 자료를 받음: 자료 대기 → 미결. 그 Case로 보낸 요청은 받음으로."""
+    get_case(run_id, case_id)
+    _set_waiting(run_id, case_id, False)
+    with store.LOCK:
+        for r in store.all_records("request"):
+            if r["run_id"] == run_id and r["case_id"] == case_id and r["status"] == "Sent":
+                store.put("request", r["request_id"], {**r, "status": "Received", "received_at": runs.now()})
+    runs.log(run_id, f"{case_id} · 추가자료 받음")
+    return get_case(run_id, case_id)
+
+
+class FlagInput(BaseModel):
+    flag: Literal["red", "yellow", "green", "gray"] | None = None
+
+
+@router.put("/runs/{run_id}/cases/{case_id}/flag")
+def set_flag(run_id: str, case_id: str, body: FlagInput):
+    """작업 표시용 색 플래그. 검토 결과·버전은 건드리지 않는다. null이면 뗀다."""
+    with store.LOCK:
+        get_case(run_id, case_id)
+        flags = store.get("case_flags", run_id) or {}
+        if body.flag:
+            flags[case_id] = body.flag
+        else:
+            flags.pop(case_id, None)
+        store.put("case_flags", run_id, flags)
+    return {"case_id": case_id, "flag": body.flag}
 
 
 @router.get("/runs/{run_id}/cases/{case_id}")
@@ -358,7 +486,6 @@ class VersionInput(BaseModel):
 class DecisionInput(VersionInput):
     decision: Literal["Approved", "Rejected"]
     memo: str = Field(default="", max_length=2000)
-    return_stage: Literal["Evidence", "Calculation", "Accounting"] | None = None
 
 
 def _allowed(run_id: str, case_id: str, version: int, action: str) -> dict:
@@ -381,8 +508,8 @@ def _idempotent(key: str, route: str, body: BaseModel) -> tuple[str, dict | None
 
 @router.post("/runs/{run_id}/cases/{case_id}/decisions")
 def decide(run_id: str, case_id: str, body: DecisionInput, key: str = Header(..., alias="Idempotency-Key")):
-    """결정을 사람 검토 목록에 기록한다. 반려도 재실행하지 않고 결정으로만 남긴다 (재검토는 아직 없음).
-    목록의 모든 항목에 결정이 모이면 그래프가 재개되어 저장까지 간다."""
+    """결정을 사람 검토 목록에 기록한다. 반려도 결정으로만 남긴다 (재검토 없음).
+    그래프 재개(결과 저장)는 회계사가 검토를 마감할 때 (POST /runs/{id}/close)."""
     with store.LOCK:
         signature, prior = _idempotent(key, f"decision:{run_id}:{case_id}", body)
         if prior:
@@ -392,24 +519,25 @@ def decide(run_id: str, case_id: str, body: DecisionInput, key: str = Header(...
             raise ReviewError(400, "INVALID_INPUT", "반려 사유를 입력하세요.")
         runs.decide(run_id, case_id, body.decision, body.memo)
         response = get_case(run_id, case_id)
-        if body.decision == "Rejected":  # 프론트는 반려 응답을 작업(job)으로 추적한다: 바로 끝난 작업으로 돌려준다
-            job_id = uid("job")
-            response = store.put("job", job_id, {"job_id": job_id, "run_id": run_id, "case_id": case_id,
-                                                 "status": "Completed", "created_at": runs.now(),
-                                                 "finished_at": runs.now(), "error": None,
-                                                 "message": "반려를 기록했습니다."})
         store.put("mutation", key, {"signature": signature, "response": response})
         return response
 
 
-@router.post("/runs/{run_id}/cases/{case_id}/reevaluations", status_code=202)
-def reevaluate(run_id: str, case_id: str):
-    raise ReviewError(409, "NOT_SUPPORTED", "Case 재검토는 아직 지원하지 않습니다.")
-
-
-@router.get("/jobs/{job_id}")
-def get_job(job_id: str):
-    return require("job", job_id)
+@router.post("/runs/{run_id}/close")
+def close_run(run_id: str):
+    """검토 마감: 남은 검토(미결 · 자료 대기)가 없을 때만. 이때 그래프를 재개해 결과를 저장한다."""
+    with store.LOCK:
+        run = require("run", run_id)
+        if run["status"] != "Completed" or run.get("graph_state") != "WaitingHuman":
+            raise ReviewError(409, "INVALID_STATE", "마감할 수 있는 검토가 아닙니다.")
+        left = sum(c["stage"] != "Done" for c in _cases(run_id))
+        if left:
+            raise ReviewError(409, "INVALID_STATE", f"남은 검토가 {left}건 있습니다.", {"remaining": left})
+        closed = runs.close(run_id)
+        if not closed:
+            raise ReviewError(409, "INVALID_STATE", "결정이 빠진 항목이 있습니다.")
+        runs.log(run_id, "검토 마감")
+        return closed
 
 
 # ── 자료요청 초안 ─────────────────────────────────────────────────────
@@ -441,7 +569,8 @@ def create_request(body: RequestInput):
 def list_requests(dataset_id: str | None = None, number: int = Query(1, alias="page", ge=1),
                   page_size: int = Query(20, ge=1, le=100)):
     items = [r for r in store.all_records("request") if not dataset_id or r["dataset_id"] == dataset_id]
-    return page(items, number, page_size)
+    # waiting: 보냈고 자료를 아직 못 받은 요청 (사이드바 숫자)
+    return {**page(items, number, page_size), "waiting": sum(r["status"] == "Sent" for r in items)}
 
 
 @router.post("/requests/{request_id}/sent-record")
@@ -449,5 +578,6 @@ def record_sent(request_id: str, body: SentInput):
     with store.LOCK:
         request = require("request", request_id)
         request.update(status="Sent", sent_at=body.sent_at.isoformat(), note=body.note)
+        _set_waiting(request["run_id"], request["case_id"], True)  # 보냈으면 거래처 차례: 자료 대기
         runs.log(request["run_id"], f"{request['case_id']} · 외부 발송 사실 기록")
         return store.put("request", request_id, request)

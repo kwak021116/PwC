@@ -35,14 +35,6 @@
 
   App.date = (v) => (v ? App.esc(v.slice(0, 10).replaceAll("-", ".")) : "—");
 
-  App.preferencesKey = `atech.ui.v5:live:${App.config.apiBaseUrl}`;
-
-  App.preferences = {};
-
-  try {
-    App.preferences = JSON.parse(localStorage.getItem(App.preferencesKey) || "{}");
-  } catch {}
-
   App.state = {
     projects: [],
     settings: null,
@@ -53,14 +45,17 @@
     runs: [],
     cases: [],
     caseTotal: 0,
+    summaryCases: [], // 요약 집계용: 그 실행의 Case 전체
+    summaryRequests: [], // 요약 집계용: 그 실행의 추가자료 요청 전체
+    summaryMonthly: [], // 요약 월별 거래: 원장 달별 매출·비용
+    summaryCustomers: [], // 요약 거래처 집중도: 원장 거래처별 합계
     casePage: 1,
-    filter: "",
+    filter: "Todo", // 결산검토 목록 기본: 미결
     search: "",
     detail: null,
-    latest: null,
-    version: null,
     requests: [],
     requestTotal: 0,
+    requestWaiting: 0, // 사이드바 숫자: 자료 대기 중인 요청
     requestPage: 1,
     activity: [],
     ledgers: [],
@@ -68,8 +63,6 @@
     ledgerPage: 1,
     ledgerType: "sales",
     manifest: null,
-    job: null,
-    jobs: App.preferences.jobs || [],
     files: [],
     selectedDoc: 0,
     previewPage: 1,
@@ -82,7 +75,7 @@
 
   App.ui.loadedKey = null; // 불러 둔 프로젝트·회차 (같으면 탭 이동만 다시 그림)
 
-  App.ui.detailTab = "overview";
+  App.ui.detailTab = "calc";
 
   App.ui.epoch = 0;
 
@@ -97,17 +90,6 @@
   App.ui.modalContext = null;
 
   App.ui.initialized = false;
-
-  App.remember = function remember() {
-    try {
-      localStorage.setItem(
-        App.preferencesKey,
-        JSON.stringify({
-          jobs: App.state.jobs,
-        }),
-      );
-    } catch {}
-  };
 
   // 주소: #projects · #new · #p/<프로젝트>[~<회차>]/<탭>[/<Case>]. 주소만으로 화면이 정해진다.
   App.route = function route() {
@@ -144,14 +126,32 @@
     if (!run || run.status === "Failed")
       return { index: 0, label: "자료 등록", note: run ? "다시 시작 필요" : "" };
     if (run.status !== "Completed") return { index: 1, label: "AI 분석 중", note: "" };
-    if (run.graph_state === "Saved") return { index: 3, label: "완료", note: "" };
+    if (["Saving", "Saved"].includes(run.graph_state)) return { index: 3, label: "완료", note: "" };
     return { index: 2, label: "검토 진행 중", note: "" };
   };
 
-  App.stageText = function stageText(stage) {
+  // 화면은 1초마다 다시 그려진다. 새로 만든 회전 원이 12시부터 다시 돌지 않도록
+  // 지금 시각만큼 애니메이션을 앞당겨(음수 지연) 이전 원의 각도에서 이어 돌게 한다
+  App.SPIN_MS = 1400;
+  App.spinPhase = () => `animation-delay:-${Date.now() % App.SPIN_MS}ms`;
+  App.spinner = (className = "spinner-inline") =>
+    `<span class="${className}" style="${App.spinPhase()}" aria-hidden="true"></span>`;
+
+  // 단계 글자. 분석 중이면 회전 원을 붙인다 (사이드바 이름표는 빼고)
+  App.stageText = function stageText(stage, spinner = true) {
     return (
+      (spinner && stage.index === 1 ? App.spinner() : "") +
       App.esc(stage.label) +
       (stage.note ? ` <small class="stage-note">· ${App.esc(stage.note)}</small>` : "")
+    );
+  };
+
+  // 최신 실행이 진행 중이거나 실패하면 결과 탭은 잠그고 진행 화면을 보인다
+  App.runLocked = function runLocked() {
+    return Boolean(
+      App.state.run &&
+        !App.viewingOldRun() &&
+        ["Queued", "Running", "Failed"].includes(App.state.run.status),
     );
   };
 
@@ -164,11 +164,7 @@
   };
 
   App.has = function has(action) {
-    return (
-      !App.viewingOldRun() &&
-      App.state.detail?.allowed_actions?.includes(action) &&
-      App.state.detail.processing_state !== "Reprocessing"
-    );
+    return !App.viewingOldRun() && App.state.detail?.allowed_actions?.includes(action);
   };
 
   App.statusLabels = {
@@ -183,10 +179,20 @@
     Pending: "판단 보류",
     Closed: "검토 완료",
     Awaiting: "대기",
-    Approved: "승인",
-    Rejected: "반려",
+    Approved: "검토 완료",
+    Rejected: "다르게 판단",
     NotRequired: "불필요",
-    Reprocessing: "재검토 중",
+  };
+
+  // 회계사 쪽 Case 단계 (AI 값과 따로): docs/회계사-검토-흐름.md
+  App.stageLabels = { Todo: "미결", Waiting: "자료 대기", Done: "완료" };
+
+  // 검토 사유: Case가 목록에 오른 이유 (서버 review_reason). 목록 열과 요약 분류가 같은 말을 쓴다. 앞이 우선
+  App.reasonLabels = {
+    Adjust: "조정 후보",
+    Judge: "판단 필요",
+    Data: "자료 필요",
+    Link: "연결 확인",
   };
 
   App.runStatusLabels = {
@@ -202,6 +208,4 @@
     PL: "포장명세서",
     "B/L": "선하증권",
   };
-
-  App.ui.caseColumnAnchors = new Map();
 })();

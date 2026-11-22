@@ -165,12 +165,15 @@
         return;
       }
     }
+    // 등록 뒤 화면을 다시 불러오면 state.datasetId가 비워지므로 이동할 프로젝트를 여기서 잡아 둔다
+    let projectId = App.state.datasetId;
     const success = await App.mutation(async () => {
       if (creating) {
         // 자료 등록이 실패해 다시 누르면 앞에서 만든 프로젝트를 그대로 쓴다
         if (!App.ui.newProjectId)
           App.ui.newProjectId = (await App.api.createDataset(App.newProjectForm())).dataset_id;
         App.state.datasetId = App.ui.newProjectId;
+        projectId = App.ui.newProjectId;
       }
       App.state.uploadReport = await App.api.uploadFiles(App.state.datasetId, files);
       if (App.state.uploadReport.accepted.length) {
@@ -187,7 +190,7 @@
     if (report.accepted.length) {
       App.ui.newProject = null;
       App.ui.newProjectId = null;
-      location.hash = App.link("overview", null, null);
+      location.hash = "#p/" + encodeURIComponent(projectId) + "/run";
       if (!report.excluded.length && !report.errors.length) {
         App.toast(`자료 ${report.accepted.length}개 접수 · 검토를 시작했습니다.`);
         return;
@@ -210,7 +213,7 @@
         </div>
         <p class="source">
           ${report.accepted.length
-            ? "자료 접수 후 검토를 시작했습니다. 진행·요약에서 진행 상태를 확인하세요."
+            ? "자료 접수 후 검토를 시작했습니다. 검토 실행 화면에서 진행 상태를 확인하세요."
             : "접수된 파일이 없습니다. PDF 또는 XLSX 자료를 다시 선택하세요."}
         </p>`,
       '<button class="primary" data-action="finish-upload">확인</button>',
@@ -227,13 +230,6 @@
     App.state.casePage = 1;
     App.state.filter = "";
     App.state.search = "";
-    App.remember();
-  };
-
-  App.workflowStatus = function workflowStatus(status) {
-    return /* HTML */ `<span class="workflow-status"
-      >${status === "Completed" ? "Completed" : ""}</span
-    >`;
   };
 
   // 화면에 보여 줄 단계와 이름. 인계·회계사 검토 대기·결과 저장은 내부 단계라 숨긴다.
@@ -244,14 +240,59 @@
     opinion: "검토 의견 생성",
   };
 
+  // 진행바: 단계 4개를 같은 폭으로 나누고, 진행 중 단계 칸 안에서는 칸 끝의 90%까지
+  // 1 − e^(−t/τ)로 점점 느리게 다가간다. τ(초)는 단계별 대략 걸리는 시간 (docs/web-연결.md)
+  App.stepTau = { normalize: 3, match: 20, review: 40, opinion: 20 };
+  App.progressTarget = function progressTarget(r) {
+    const steps = (r.steps || []).filter((x) => x.key in App.stepLabels);
+    if (!steps.length) return 0;
+    if (r.status === "Completed") return 100;
+    const completed = steps.filter((x) => ["Completed", "Skipped"].includes(x.status)).length,
+      current = steps.find((x) => x.status === "Running");
+    let part = 0;
+    if (current && r.status !== "Failed") {
+      const clock = (App.ui.stepClock ||= {}),
+        key = `${r.run_id}:${current.key}:${current.attempt || 1}`;
+      clock[key] ||= Date.now(); // 이 단계가 진행 중인 것을 처음 본 때부터 잰다
+      const t = (Date.now() - clock[key]) / 1000;
+      part = 0.9 * (1 - Math.exp(-t / (App.stepTau[current.key] || 20)));
+    }
+    return ((completed + part) / steps.length) * 100;
+  };
+  // 매 프레임 보이는 값을 목표로 조금씩 당긴다 (줄지 않음). 단계가 끝나 목표가 뛰어도 부드럽게 따라붙는다
+  App.progressShownFor = (r) =>
+    App.ui.progressShown?.runId === r.run_id ? App.ui.progressShown.value : App.progressTarget(r);
+  App.tickProgress = function tickProgress() {
+    if (App.ui.progressLoop || typeof requestAnimationFrame !== "function") return;
+    App.ui.progressLoop = true;
+    const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const frame = () => {
+      const track = App.query(".workflow-panel .progress-track"),
+        fill = track?.querySelector(".progress-fill"),
+        r = App.state.run;
+      if (!fill || !r) {
+        App.ui.progressLoop = false;
+        return;
+      }
+      const target = App.progressTarget(r),
+        shown = App.progressShownFor(r),
+        next = Math.max(shown, reduce ? target : shown + (target - shown) * 0.08);
+      App.ui.progressShown = { runId: r.run_id, value: next };
+      fill.style.width = `${next}%`;
+      track.setAttribute("aria-valuenow", String(Math.round(next)));
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  };
+
+  // 검토 실행 상태: 단계를 나열하지 않고 지금 하는 일 하나와 전체 진행바만 보인다
   App.progress = function progress() {
     const r = App.state.run,
       steps = (r.steps || []).filter((x) => x.key in App.stepLabels),
-      completed = steps.filter((x) => ["Completed", "Skipped"].includes(x.status)).length;
+      current = steps.find((x) => ["Running", "Queued"].includes(x.status)),
+      failed = r.status === "Failed",
+      label = current ? App.stepLabels[current.key] : "";
     return /* HTML */ `<section class="panel workflow-panel">
-      <div class="panel-heading">
-        <div><h2>검토 워크플로 실행</h2></div>
-      </div>
       ${r.error
         ? /* HTML */ `<div class="notice error">
             <strong>${App.esc(r.error.message)}</strong>미검증 결과는 확정하지 않습니다.
@@ -264,31 +305,27 @@
         aria-label="검토 진행률"
         aria-valuemin="0"
         aria-valuemax="100"
-        aria-valuenow="${steps.length ? Math.round((completed / steps.length) * 100) : 0}"
+        aria-valuenow="${Math.round(App.progressShownFor(r))}"
       >
-        <div
-          class="progress-fill"
-          style="width:${steps.length ? (completed / steps.length) * 100 : 0}%"
-        ></div>
+        <div class="progress-fill" style="width:${App.progressShownFor(r)}%"></div>
       </div>
-      ${steps
-        .map(
-          (step, i) =>
-            /* HTML */ `<div class="step">
-              <span>${String(i + 1).padStart(2, "0")}</span
-              ><strong>${App.esc(App.stepLabels[step.key])}</strong
-              ><small>${App.esc(step.message === "목업 시나리오" ? "" : step.message)}</small
-              >${App.workflowStatus(step.status)}
-            </div>`,
-        )
-        .join("")}
-      <div class="actions" style="margin-top:18px">
-        ${r.retryable
-          ? '<button class="primary" data-action="retry-run">실패 단계부터 재시도</button>'
-          : ""}${App.route().name === "activity"
-          ? ""
-          : `<a href="${App.link("activity")}" class="original-link">실행 이력 →</a>`}
+      <div class="run-now" role="status">
+        ${failed ? "" : App.spinner("loading-spinner")}
+        <strong
+          >${failed
+            ? label
+              ? `${App.esc(label)} 단계에서 중단되었습니다.`
+              : "검토가 중단되었습니다."
+            : label
+              ? `${App.esc(label)} 중입니다.`
+              : "검토를 준비하고 있습니다."}</strong
+        >
       </div>
+      ${r.retryable
+        ? '<div class="actions"><button class="primary" data-action="retry-run">실패 단계부터 재시도</button></div>'
+        : failed && App.pendingUploadFiles().length
+          ? '<div class="actions"><button class="primary" data-action="manifest">검토 다시 시작</button></div>'
+          : ""}
     </section>`;
   };
 

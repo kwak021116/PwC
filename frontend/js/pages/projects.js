@@ -12,17 +12,6 @@
   // 목록에서 고른 프로젝트 (탭을 바꾸거나 옮기면 비운다)
   App.ui.selectedProjects = new Set();
 
-  // 프로젝트 화면 제목 옆 이동 버튼
-  App.archiveButton = function archiveButton(id, archived) {
-    return /* HTML */ `<button
-      class="archive-button"
-      data-archive="${App.esc(id)}"
-      data-value="${archived ? "false" : "true"}"
-    >
-      ${archived ? "업무함으로 꺼내기" : "보관함으로 옮기기"}
-    </button>`;
-  };
-
   // 표 정렬: 열 이름을 누르면 그 열로, 다시 누르면 반대 방향. 기본은 마지막 작업 최신순
   App.ui.projectSort = { key: "updated", desc: true };
 
@@ -65,7 +54,7 @@
     return (
       App.heading("프로젝트 목록", "고객사·결산일별 검토 프로젝트를 확인하고 이어서 작업합니다.") +
       (App.state.projects.length
-        ? /* HTML */ `<section class="panel">
+        ? /* HTML */ `<section class="panel project-list-panel">
             <div class="toolbar">
               <div class="filters">
                 ${[

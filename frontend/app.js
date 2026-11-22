@@ -10,6 +10,13 @@
       if (e.target !== box) box.click();
       return;
     }
+    // 플래그 색 고르기 창은 바깥을 누르면 닫는다
+    if (App.ui.flagMenu && !e.target.closest(".flag-cell")) {
+      App.ui.flagMenu = null;
+      App.render();
+    }
+    // 결산검토 목록의 플래그 칸은 행을 열지 않는다 (플래그 단추만)
+    if (e.target.closest(".flag-cell") && !e.target.closest("button")) return;
     const t = e.target.closest(
       "button,[data-case],[data-project],[data-row-project],#initial-upload-zone",
     );
@@ -29,16 +36,37 @@
         await App.action(t.dataset.action);
         return;
       }
+      if (t.dataset.caseSort) {
+        const sort = App.ui.caseSort,
+          key = t.dataset.caseSort;
+        App.ui.caseSort =
+          sort.key === key
+            ? { key, desc: !sort.desc }
+            : { key, desc: ["amount", "reason"].includes(key) };
+        App.state.casePage = 1;
+        await App.loadPage({ navigation: true, background: true });
+        return;
+      }
+      if (t.dataset.flagOpen) {
+        App.ui.flagMenu = App.ui.flagMenu === t.dataset.flagOpen ? null : t.dataset.flagOpen;
+        App.render();
+        return;
+      }
+      if (t.dataset.flagCase) {
+        await App.setFlag(t.dataset.flagCase, t.dataset.setFlag || null);
+        return;
+      }
       if (t.dataset.case) {
         await App.showCase(t.dataset.case);
         return;
       }
-      if (t.dataset.archive) {
-        await App.moveProject(t.dataset.archive, t.dataset.value === "true");
-        return;
-      }
       if (t.dataset.moveSelected) {
         await App.moveProjects([...App.ui.selectedProjects], t.dataset.moveSelected === "true");
+        return;
+      }
+      if (t.dataset.docTab) {
+        App.ui.docTab = t.dataset.docTab;
+        App.render();
         return;
       }
       if (t.dataset.projectTab) {
@@ -79,6 +107,11 @@
         });
         return;
       }
+      if (t.dataset.page === "caseLedger") {
+        App.ui.caseLedgerPage = Number(t.dataset.value);
+        App.render();
+        return;
+      }
       if (t.dataset.page) {
         App.state[
           {
@@ -108,20 +141,13 @@
         return;
       }
       if (t.dataset.copy) {
-        const r = App.state.requests.find((r) => r.request_id === t.dataset.copy),
-          text =
-            "추가자료 요청" +
-            ` · ${r.request_id}\n대상: ${r.case_id}\n필요 자료: ${r.required_items.join(" · ")}\n사유: ${r.reason}`;
-        try {
-          await navigator.clipboard.writeText(text);
-          App.toast("요청서를 복사했습니다.");
-        } catch {
-          App.modal(
-            "요청서 복사",
-            /* HTML */ `<textarea id="copy-text">${App.esc(text)}</textarea>`,
-          );
-          App.query("#copy-text").select();
-        }
+        const r = App.state.requests.find((r) => r.request_id === t.dataset.copy);
+        await App.copyRequest(r.customer_name, r.required_items, r.reason);
+        return;
+      }
+      if (t.dataset.received) {
+        App.ui.receivedRequest = t.dataset.received;
+        await App.action("received-request");
         return;
       }
       if (t.dataset.sent) {
@@ -148,6 +174,13 @@
   });
 
   document.addEventListener("input", (e) => {
+    if (["reviewer-memo", "reviewer-adjustment"].includes(e.target.id) && App.state.detail) {
+      const draft = ((App.ui.reviewDraft ||= {})[App.state.detail.case_id] ||= {});
+      if (e.target.id === "reviewer-memo") draft.memo = e.target.value;
+      else draft.amount = App.parseAmount(e.target.value);
+      const state = App.query("#review-save-state");
+      if (state) state.textContent = "";
+    }
     if (["project-client", "project-closing"].includes(e.target.id))
       App.ui.newProject = App.newProjectForm();
     if (e.target.id === "project-closing") {
@@ -174,6 +207,14 @@
 
   document.addEventListener("change", async (e) => {
     try {
+      if (["reviewer-memo", "reviewer-adjustment"].includes(e.target.id)) {
+        if (e.target.id === "reviewer-adjustment") {
+          const v = App.parseAmount(e.target.value);
+          e.target.value = v === null ? "" : App.money(v);
+        }
+        await App.saveReview();
+        return;
+      }
       if (e.target.dataset.selectProject) {
         const id = e.target.dataset.selectProject;
         if (e.target.checked) App.ui.selectedProjects.add(id);
@@ -201,12 +242,7 @@
         App.state.ledgerPage = 1;
         await App.loadPage();
       }
-      if (e.target.id === "case-version") {
-        App.state.version = Number(e.target.value);
-        App.state.selectedDoc = 0;
-        App.state.previewPage = 1;
-        await App.loadPage();
-      }
+
       if (e.target.id === "preview-page") {
         App.state.previewPage = Number(e.target.value);
         await App.loadEvidence();
@@ -291,14 +327,10 @@
     if (App.state.busy) e.preventDefault();
   });
 
-  window.addEventListener("resize", App.alignCaseColumns);
-
   window.addEventListener("hashchange", () => {
-    App.ui.detailTab = "overview";
-    App.state.version = null;
+    App.ui.detailTab = "calc";
     App.state.selectedDoc = 0;
     App.state.previewPage = 1;
-    App.state.job = null;
     App.loadPage({
       navigation: true,
     });
