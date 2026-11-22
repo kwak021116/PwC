@@ -169,6 +169,7 @@ def test_run_stops_for_human_review_and_resumes_when_review_is_closed(client):
     assert client.get(f"{url}/{first}").json()["stage"] == "Waiting"
     assert first not in [c["case_id"] for c in client.get(url, params={"stage": "Todo"}).json()["items"]]
     assert client.post(f"{url}/{first}/received").json()["stage"] == "Todo"
+    assert client.post(f"{url}/{first}/received").status_code == 409  # 자료 대기가 아니면 받음으로 바꿀 수 없음
     assert client.get("/api/v1/requests", params={"dataset_id": ds["dataset_id"]}).json()["items"][0]["status"] == "Received"
     # 회계사 메모·조정 금액: AI 검토의견·조정 후보는 그대로, 회계사 값은 따로. 완료 뒤엔 고칠 수 없음
     fresh = client.get(f"{url}/CR001").json()

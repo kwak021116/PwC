@@ -894,6 +894,31 @@ td .stage-note {
 }
 
 /* 원장 표 (원장 미리보기 · Case 원장 거래): 행이 많아 세로 간격을 좁게 */
+/* 원장 표 열 너비 고정: 정렬·쪽을 바꿔도 열이 흔들리지 않게. 넘치는 글자는 줄임표 */
+.ledger-table {
+  table-layout: fixed;
+  width: 100%;
+}
+.ledger-table th:nth-child(1) {
+  width: 16%;
+}
+.ledger-table th:nth-child(2) {
+  width: 24%;
+}
+.ledger-table th:nth-child(3) {
+  width: 13%;
+}
+.ledger-table th:nth-child(4) {
+  width: 29%;
+}
+.ledger-table th:nth-child(5) {
+  width: 18%;
+}
+.ledger-table td {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .ledger-table tbody td {
   padding-top: 8px;
   padding-bottom: 8px;

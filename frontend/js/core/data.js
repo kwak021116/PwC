@@ -127,8 +127,10 @@
       App.state.requestTotal = req.total;
       App.state.requestWaiting = req.waiting ?? req.items.filter((x) => x.status === "Sent").length;
     }
-    // 요약 집계와 검토 마감 버튼(모든 탭)이 쓰는 그 실행의 Case · 요청 전체
-    if (App.state.run?.status === "Completed") {
+    // 요약 집계와 검토 마감 버튼(모든 탭)이 쓰는 그 실행의 Case · 요청 전체.
+    // 같은 실행에서 탭만 옮길 때(routeOnly)는 이미 읽은 것을 쓴다
+    const summaryFresh = routeOnly && App.ui.summaryRunId === App.state.runId;
+    if (App.state.run?.status === "Completed" && !summaryFresh) {
       const all = [];
       for (let page = 1; ; page++) {
         const cs = await App.api.listCases(App.state.runId, { page, page_size: 100 });
@@ -145,14 +147,21 @@
         if (!req.items.length || requests.length >= req.total) break;
       }
       App.state.summaryRequests = requests.filter((x) => x.run_id === App.state.runId);
-      if (r.name === "overview") {
-        const monthly = await App.api.getMonthly(App.state.runId);
-        if (token !== App.ui.epoch) return;
-        App.state.summaryMonthly = monthly.items;
-        const customers = await App.api.getCustomers(App.state.runId);
-        if (token !== App.ui.epoch) return;
-        App.state.summaryCustomers = customers.items;
-      }
+      App.ui.summaryRunId = App.state.runId;
+    }
+    if (
+      r.name === "overview" &&
+      App.state.run?.status === "Completed" &&
+      App.ui.monthlyRunId !== App.state.runId
+    ) {
+      // 원장 집계(월별 거래 · 거래처 집중도)는 실행마다 고정이라 실행이 바뀔 때만 읽는다
+      const monthly = await App.api.getMonthly(App.state.runId);
+      if (token !== App.ui.epoch) return;
+      App.state.summaryMonthly = monthly.items;
+      const customers = await App.api.getCustomers(App.state.runId);
+      if (token !== App.ui.epoch) return;
+      App.state.summaryCustomers = customers.items;
+      App.ui.monthlyRunId = App.state.runId;
     }
     if (r.name === "cases" && App.state.run?.status === "Completed") {
       const cs = await App.api.listCases(App.state.runId, {
@@ -229,9 +238,11 @@
     );
   };
 
+  // 검토 마감 뒤 그래프가 결과를 저장하는 중 (끝나면 Saved): 그동안도 실행을 다시 읽는다
+  App.savingRun = () => App.state.run?.graph_state === "Saving" && !App.viewingOldRun?.();
   App.schedulePoll = function schedulePoll() {
     App.stopPoll();
-    if (App.activeRun() || App.runningProject())
+    if (App.activeRun() || App.savingRun() || App.runningProject())
       App.ui.pollTimer = setTimeout(App.poll, App.config.pollIntervalMs);
   };
 
@@ -247,11 +258,11 @@
         if (token !== App.ui.epoch) return;
         App.state.projects = projects.items;
       }
-      if (App.activeRun()) {
+      if (App.activeRun() || App.savingRun()) {
         const r = await App.api.getRun(App.state.runId);
         if (token !== App.ui.epoch) return;
         App.state.run = r;
-        if (r.status === "Completed") {
+        if (r.status === "Completed" && r.graph_state !== "Saving") {
           await App.loadPage({
             background: true,
           });

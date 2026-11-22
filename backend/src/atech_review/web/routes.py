@@ -442,8 +442,9 @@ def save_review(run_id: str, case_id: str, body: ReviewInput):
 
 @router.post("/runs/{run_id}/cases/{case_id}/received")
 def received(run_id: str, case_id: str):
-    """요청한 자료를 받음: 자료 대기 → 미결. 그 Case로 보낸 요청은 받음으로."""
-    get_case(run_id, case_id)
+    """요청한 자료를 받음: 자료 대기 → 미결. 그 Case로 보낸 요청은 받음으로. 마감 전 자료 대기 Case만."""
+    if require("run", run_id).get("graph_state") != "WaitingHuman" or get_case(run_id, case_id)["stage"] != "Waiting":
+        raise ReviewError(409, "INVALID_STATE", "자료 대기 중인 건만 받음으로 바꿀 수 있습니다.")
     _set_waiting(run_id, case_id, False)
     with store.LOCK:
         for r in store.all_records("request"):

@@ -254,6 +254,8 @@
       current = steps.find((x) => x.status === "Running");
     let part = 0;
     if (current && r.status !== "Failed") {
+      if (App.ui.stepClockRun !== r.run_id) App.ui.stepClock = {}; // 다른 실행의 단계 시각은 버린다
+      App.ui.stepClockRun = r.run_id;
       const clock = (App.ui.stepClock ||= {}),
         key = `${r.run_id}:${current.key}:${current.attempt || 1}`;
       clock[key] ||= Date.now(); // 이 단계가 진행 중인 것을 처음 본 때부터 잰다

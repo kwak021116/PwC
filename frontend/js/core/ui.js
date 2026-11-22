@@ -109,16 +109,50 @@
       : "";
   };
 
-  App.ledgerTable = function ledgerTable(rows) {
+  // 원장 표. sort를 주면 머리글이 정렬 버튼 (Case 상세 원장 거래), 없으면 글자 (원장 미리보기: 서버 쪽 나눔)
+  App.ledgerColumns = [
+    ["id", "전표번호", (r) => r.transaction_id],
+    ["customer", "거래처", (r) => r.customer_name || ""],
+    ["date", "거래일", (r) => r.date || ""],
+    ["account", "계정 / 품목", (r) => r.account || r.item || ""],
+    ["amount", "공급가액 (원)", (r) => r.amount_krw || 0],
+  ];
+  App.sortLedger = function sortLedger(rows, sort) {
+    const get = App.ledgerColumns.find(([key]) => key === sort.key)?.[2];
+    if (!get) return rows;
+    return [...rows].sort((a, b) => {
+      const x = get(a),
+        y = get(b),
+        order = typeof x === "number" ? x - y : String(x).localeCompare(String(y), "ko");
+      return (
+        (sort.desc ? -order : order) || String(a.transaction_id).localeCompare(b.transaction_id)
+      );
+    });
+  };
+  App.ledgerTable = function ledgerTable(rows, sort = null) {
     return /* HTML */ `<div class="table-wrap">
       <table class="ledger-table">
         <thead>
           <tr>
-            <th>전표번호</th>
-            <th>거래처</th>
-            <th>거래일</th>
-            <th>계정 / 품목</th>
-            <th>공급가액 (원)</th>
+            ${App.ledgerColumns
+              .map(([key, label]) =>
+                sort
+                  ? /* HTML */ `<th
+                      aria-sort="${sort.key === key
+                        ? sort.desc
+                          ? "descending"
+                          : "ascending"
+                        : "none"}"
+                    >
+                      <button class="sort-button" data-ledger-sort="${key}">
+                        ${label}<span aria-hidden="true"
+                          >${sort.key === key ? (sort.desc ? " ↓" : " ↑") : ""}</span
+                        >
+                      </button>
+                    </th>`
+                  : `<th>${label}</th>`,
+              )
+              .join("")}
           </tr>
         </thead>
         <tbody>
@@ -127,9 +161,11 @@
               (r) =>
                 /* HTML */ `<tr>
                   <td>${App.esc(r.transaction_id)}</td>
-                  <td>${App.esc(r.customer_name)}</td>
+                  <td title="${App.esc(r.customer_name)}">${App.esc(r.customer_name)}</td>
                   <td>${App.date(r.date)}</td>
-                  <td>${App.esc(r.account || r.item || "—")}</td>
+                  <td title="${App.esc(r.account || r.item || "")}">
+                    ${App.esc(r.account || r.item || "—")}
+                  </td>
                   <td>${App.money(r.amount_krw)}</td>
                 </tr>`,
             )

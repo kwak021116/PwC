@@ -423,6 +423,16 @@ ${App.esc(memo)}</textarea
     </section>`;
   };
 
+  // 원장 거래 정렬: 기본 거래일순 (머리글 화살표로 보임)
+  App.caseLedgerSort = () => (App.ui.caseLedgerSort ||= { key: "date", desc: false });
+  // 원장 거래 쪽 번호: 다른 Case에서 넘긴 쪽이 이 Case의 쪽 수를 넘으면 마지막 쪽으로
+  // (주소·뒤로 가기로 들어오면 쪽 번호가 남아 있어 빈 표가 보이던 문제)
+  App.caseLedgerPage = (c) =>
+    Math.min(
+      Math.max(1, App.ui.caseLedgerPage || 1),
+      Math.max(1, Math.ceil(c.transactions.length / 20)),
+    );
+
   App.detail = function detail() {
     const c = App.state.detail;
     if (!c) return App.noResults("검토 결과가 없습니다", "목록에서 결과를 선택하세요.");
@@ -526,17 +536,13 @@ ${App.esc(memo)}</textarea
                         <span class="detail-muted">${c.transactions.length}건</span>
                       </div>
                       ${App.ledgerTable(
-                        c.transactions.slice(
-                          ((App.ui.caseLedgerPage || 1) - 1) * 20,
-                          (App.ui.caseLedgerPage || 1) * 20,
+                        App.sortLedger(c.transactions, App.caseLedgerSort()).slice(
+                          (App.caseLedgerPage(c) - 1) * 20,
+                          App.caseLedgerPage(c) * 20,
                         ),
+                        App.caseLedgerSort(),
                       )}${c.transactions.length > 20
-                        ? App.pager(
-                            App.ui.caseLedgerPage || 1,
-                            c.transactions.length,
-                            20,
-                            "caseLedger",
-                          )
+                        ? App.pager(App.caseLedgerPage(c), c.transactions.length, 20, "caseLedger")
                         : ""}
                     </section>`
                   : App.ui.detailTab === "evidence"

@@ -243,6 +243,18 @@ const App = context.window.ATECH_APP;
   assert.equal(saved.reviewer_memo, "회계사 메모");
   assert.equal(saved.reviewer_adjustment_krw, 0);
   assert.equal(saved.review_opinion, review.review_opinion);
+  App.ui.caseLedgerPage = 9; // 다른 Case에서 남은 쪽 번호여도 원장 거래가 빈 표가 되지 않는다
+  App.ui.detailTab = "ledger";
+  App.render();
+  assert.doesNotMatch(nodes.get("#main").innerHTML, /원장 데이터가 없습니다/);
+  assert.match(
+    nodes.get("#main").innerHTML,
+    /data-ledger-sort="date">\s*거래일<span aria-hidden="true"\s*>\s*↑/,
+  );
+  const ledgerAmounts = (rows) => rows.map((r) => r.amount_krw);
+  const sorted = App.sortLedger(App.state.detail.transactions, { key: "amount", desc: true });
+  const got = ledgerAmounts(sorted).join(","); // 금액 큰 것부터
+  assert.equal(got, [...ledgerAmounts(sorted)].sort((a, b) => b - a).join(",")); // 금액 큰 것부터
   for (const tab of ["calc", "process", "ledger", "evidence", "history"]) {
     App.ui.detailTab = tab;
     App.render();

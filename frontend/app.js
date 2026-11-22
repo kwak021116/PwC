@@ -53,6 +53,16 @@
         await App.loadPage({ navigation: true, background: true });
         return;
       }
+      if (t.dataset.ledgerSort) {
+        // Case 상세 원장 거래: 화면에서 정렬하고 첫 쪽으로. 금액은 처음 누르면 큰 것부터
+        const sort = App.caseLedgerSort(),
+          key = t.dataset.ledgerSort;
+        App.ui.caseLedgerSort =
+          sort.key === key ? { key, desc: !sort.desc } : { key, desc: key === "amount" };
+        App.ui.caseLedgerPage = 1;
+        App.render();
+        return;
+      }
       if (t.dataset.flagOpen) {
         App.ui.flagMenu = App.ui.flagMenu === t.dataset.flagOpen ? null : t.dataset.flagOpen;
         App.render();
