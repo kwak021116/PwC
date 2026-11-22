@@ -127,7 +127,11 @@
                               ${App.ui.selectedProjects.has(p.dataset_id) ? "checked" : ""}
                             />
                           </td>
-                          <td><strong>${App.esc(p.client_name)}</strong></td>
+                          <td>
+                            <strong title="${App.esc(p.client_name)}"
+                              >${App.esc(p.client_name)}</strong
+                            >
+                          </td>
                           <td>${App.date(p.closing_date)}</td>
                           <td>${App.projectStatus(p)}</td>
                           <td>
@@ -190,7 +194,7 @@
         <div class="form-row">
           <div>
             <label for="project-client">고객사명</label
-            ><input id="project-client" value="${App.esc(client)}" />
+            ><input id="project-client" maxlength="60" value="${App.esc(client)}" />
           </div>
           <div>
             <label for="project-closing">결산일</label

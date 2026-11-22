@@ -24,7 +24,8 @@
   App.projectCard = function projectCard() {
     const d = App.state.dataset;
     if (!d) return "";
-    return /* HTML */ `<strong>${App.esc(d.client_name)}</strong
+    // 긴 이름은 두 줄에서 줄임표, 전체는 마우스를 올리면 (title)
+    return /* HTML */ `<strong title="${App.esc(d.client_name)}">${App.esc(d.client_name)}</strong
       ><small>결산일 ${App.date(d.closing_date)}</small>`;
   };
 

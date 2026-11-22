@@ -27,6 +27,20 @@
 .project-card strong {
   font-size: 16px;
   line-height: 1.3;
+  /* 띄어쓰기 없는 긴 이름도 칸 안에서 줄을 바꾸고, 두 줄을 넘으면 줄임표 */
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+/* 프로젝트 목록의 고객사 칸도 긴 이름이 표를 밀지 않게: 두 줄에서 줄임표 (전체는 title) */
+.project-table td strong {
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 .project-card:empty {
   display: none;
@@ -117,7 +131,7 @@ td .stage-note {
   color: var(--red);
   font-size: 12px;
 }
-/* 정렬해도 열 너비가 바뀌지 않게 고정한다 */
+/* 정렬해도 열 너비가 바뀌지 않게 고정한다. 짧은 값 칸(진행 단계 · 마지막 작업 · 열기)의 빈 폭을 고객사에 */
 .project-table {
   table-layout: fixed;
   width: 100%;
@@ -126,25 +140,25 @@ td .stage-note {
   width: 56px;
 }
 .project-table th:nth-child(2) {
-  width: 20%;
+  width: 26%;
 }
 .project-table th:nth-child(3) {
   width: 12%;
 }
 .project-table th:nth-child(4) {
-  width: 17%;
+  width: 13%;
 }
 .project-table th:nth-child(5) {
-  width: 10%;
+  width: 11%;
 }
 .project-table th:nth-child(6) {
-  width: 8%;
+  width: 9%;
 }
 .project-table th:nth-child(7) {
-  width: 20%;
+  width: 18%;
 }
 .project-table th:nth-child(8) {
-  width: 13%;
+  width: 11%;
 }
 .project-table td {
   overflow: hidden;
@@ -450,6 +464,15 @@ td .stage-note {
 .staged-actions {
   display: flex;
   gap: 12px;
+}
+/* 모두 제거: 추가와 반대 일이라 회색 글자, 앞에 세로선으로 나눈다 */
+.staged-actions .muted-link {
+  color: var(--muted);
+  padding-left: 12px;
+  border-left: 1px solid var(--line);
+}
+.staged-actions .muted-link:hover {
+  color: var(--ink);
 }
 #staged-total {
   margin-left: 4px;

@@ -52,7 +52,7 @@ def configured() -> bool:
 
 # ── 자료 ──────────────────────────────────────────────────────────────
 class DatasetInput(BaseModel):
-    client_name: str = Field(min_length=1, max_length=200)
+    client_name: str = Field(min_length=1, max_length=60)  # 화면 입력칸도 60자
     closing_date: date
 
 

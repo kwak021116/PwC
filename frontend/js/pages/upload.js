@@ -35,7 +35,10 @@
                 </h2>
                 <div class="staged-actions">
                   <button class="link-button" data-action="pick-initial">파일 추가</button
-                  ><button class="link-button" data-action="folder">폴더 추가</button>
+                  ><button class="link-button" data-action="folder">폴더 추가</button
+                  ><button class="link-button muted-link" data-action="clear-staged">
+                    모두 제거
+                  </button>
                 </div>
               </div>
               <div id="staged-files" class="file-list staged-scroll"></div>

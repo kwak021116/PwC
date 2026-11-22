@@ -27,6 +27,12 @@
         App.renderStaged();
         return;
       }
+      if (t.dataset.action === "clear-staged") {
+        // 선택만 비운다 (아직 서버에 올리기 전이라 지울 것이 없다). 다시 처음 놓기 화면으로
+        App.state.files = [];
+        App.renderStaged();
+        return;
+      }
       if (t.id === "initial-upload-zone") {
         // 상자 안 목록을 누를 때는 파일 창을 열지 않는다
         if (!e.target.closest(".staged-box")) App.query("#initial-file-input").click();

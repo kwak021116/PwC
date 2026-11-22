@@ -112,6 +112,8 @@ def wait(client, run_id, until):
 
 
 def start(client):
+    too_long = client.post("/api/v1/datasets", json={"client_name": "가" * 61, "closing_date": "2026-12-31"})
+    assert too_long.status_code in (400, 422)  # 고객사명은 60자까지 (화면 입력칸과 같음)
     ds = client.post("/api/v1/datasets", json={"client_name": "가상회사", "closing_date": "2026-12-31"}).json()
     files = [("files", ("ledger.xlsx", b"PK\x03\x04fake", "application/octet-stream")),
              ("files", ("c.pdf", b"%PDF-1.4 fake", "application/pdf")),
