@@ -75,7 +75,10 @@ def _finding_refs(case_id: str, findings: list[Any]) -> list[dict]:
 def _primary(calcs: list[dict]) -> dict | None:
     final = [c for c in calcs if c.get("status") == "Completed" and "수정 금액" in (c.get("explanation") or "")]
     done = [c for c in calcs if c.get("status") == "Completed"]
-    return (final or done or calcs or [None])[-1]
+    # 복수 분개를 더하면 수익 취소·원가 복구 등을 중복 합산한다. 가장 큰 최종 분개를 대표값으로 표시한다.
+    if final:
+        return max(final, key=lambda c: abs(c.get("result") or 0))
+    return (done or calcs or [None])[-1]
 
 
 def verified_amount(state: dict, review_id: str | None, txn_ids: set[str]) -> int | None:
@@ -178,10 +181,21 @@ def case_dto(item: dict, state: dict, run: dict, files: list[dict], decisions: d
     issue = issue_label(cid, issue, bundle)
     rows = [transaction(t, files) for t in txns]
     primary = _primary(calcs)
-    final = primary if primary and "수정 금액" in (primary.get("explanation") or "") else None
+    control = agent.get("control_review") or {}
+    rework = agent.get("processing_state") in {"Rework", "Failed"} or control.get("disposition") == "Rework"
+    final = primary if primary and primary.get("status") == "Completed" and "수정 금액" in (primary.get("explanation") or "") else None
     # 조정 후보: 의견 생성 계산이 정한 수정 금액, 없으면 2번 검증 금액 (의견 생성 Case만. 2번이 사람에게 넘긴 항목은
     # 코드 검증과 엇갈려 넘어온 것이라 금액을 붙이지 않는다. 같은 거래의 의견 생성 Case와 겹쳐 두 번 세지 않게)
     verified = verified_amount(state, bundle, {r["transaction_id"] for r in rows}) if package else None
+    provisional = final["result"] if final else verified
+    # 재작업·자료 부족은 검산 전 잠정액을 조정 후보 합계에 넣지 않는다.
+    normal_closed = accounting.get("status") == "Closed" and not decision
+    blocked = normal_closed or rework or bool(missing) or evidence_state == "Insufficient" or (package and package["calculation"].get("status") != "Completed")
+    actions = ACTIONS if queued and not decision and waiting else []
+    if agent.get("allowed_actions") is not None:
+        actions = [a for a in actions if a in agent["allowed_actions"]]
+    if agent.get("processing_state") == "Failed":
+        actions = [a for a in actions if a == "CreateRequest"]
     first = rows[0] if rows else {}
     parties = list(dict.fromkeys(r["customer_name"] for r in rows if r["customer_name"]))
     if len(parties) > 1:  # 여러 거래처에 걸친 항목 (예: 문서 없는 거래 전체)
@@ -194,13 +208,14 @@ def case_dto(item: dict, state: dict, run: dict, files: list[dict], decisions: d
         "customer_code": first.get("customer_code"), "customer_name": first.get("customer_name") or "-",
         "issue": issue, "accounting_issue": accounting.get("issue"),
         "transaction_amount_krw": sum(r["amount_krw"] for r in rows),
-        "adjustment_amount_krw": final["result"] if final else verified,
+        "adjustment_amount_krw": None if blocked else provisional,
+        "provisional_adjustment_amount_krw": provisional,
         "risk": accounting.get("risk") or "Not Assessed", "evidence": evidence_state, "status": status,
         "human_decision": decision or ("Awaiting" if queued else "NotRequired"),
-        "processing_state": "WaitingHuman" if queued and not decision else "Completed",
+        "processing_state": agent.get("processing_state", "WaitingHuman") if queued and not decision else "Completed",
         "linked_transaction_count": len(rows), "evidence_summary": [reason] if reason else [],
         "evidence_links": _links(refs, files, extra),
-        "allowed_actions": ACTIONS if queued and not decision and waiting else [],
+        "allowed_actions": actions,
         "action": accounting.get("action") or (f"회계사 검토: {reason}" if reason else "결과를 확인하세요."),
         "review_opinion": opinion or "-", "selection_reason": selection, "missing_items": missing,
         "transactions": rows,

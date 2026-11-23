@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from decimal import Decimal
 
 
 def _compact(text: str) -> str:
@@ -32,6 +33,36 @@ def quote_fragments(quote: str, pages: dict[int, str], page: int | None) -> tupl
     return None
 
 
+def source_quote(quote: str, pages: dict[int, str], page: int | None) -> str | None:
+    """인용을 실제 원문 구간으로 복원한다. 짧은 숫자도 생략하지 않고 원문 순서로 확인한다."""
+    order = ([page] if page in pages else []) + [p for p in pages if p != page]
+    fragments = [p.strip() for p in re.split(r"[;|/\n]+|,\s+", quote) if p.strip()]
+    for p in order:
+        original = unicodedata.normalize("NFC", pages[p])
+        indexed = [(folded, i) for i,c in enumerate(original) if not c.isspace() for folded in c.casefold()]
+        body = "".join(c for c,_ in indexed)
+        key = _compact(quote)
+        at = body.find(key) if key else -1
+        if at >= 0:
+            return original[indexed[at][1]:indexed[at+len(key)-1][1]+1]
+        if len(fragments) < 2:
+            continue
+        cursor, start = 0, None
+        for fragment in fragments:
+            key = _compact(fragment)
+            at = body.find(key,cursor)
+            if at < 0:
+                start = None
+                break
+            start = at if start is None else start
+            cursor = at+len(key)
+        if start is not None:
+            span = original[indexed[start][1]:indexed[cursor-1][1]+1]
+            if len(span) <= max(512,4*len(quote)):
+                return span
+    return None
+
+
 def has_value(text: str, value: int) -> bool:
     """금액·수량이 원문에 있는가. 천 단위 쉼표만 없애고 비교한다 (표의 다른 칸 숫자와 이어 붙이지 않는다)."""
     body = re.sub(r"(?<=\d),(?=\d{3})", "", unicodedata.normalize("NFC", text))
@@ -40,6 +71,9 @@ def has_value(text: str, value: int) -> bool:
 
 def has_rate(text: str, rate: float) -> bool:
     """율이 원문에 있는가 (3%, 3.0%, 0.03 등)."""
-    pct = f"{rate * 100:.4f}".rstrip("0").rstrip(".")
-    body = _compact(text)
-    return f"{pct}%" in body or f"{pct}퍼센트" in body or f"{rate:g}" in body
+    target = Decimal(str(rate))
+    for match in re.finditer(r"(?<![\d.])([+-]?(?:\d+(?:\.\d+)?|\.\d+))(?![\d.])\s*(%|퍼센트)?", text):
+        number = Decimal(match[1]) / (100 if match[2] else 1)
+        if number == target:
+            return True
+    return False

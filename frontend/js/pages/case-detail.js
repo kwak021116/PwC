@@ -469,12 +469,15 @@ ${App.esc(memo)}</textarea
             <div>
               <span>조정 후보</span
               ><strong
-                >${App.money(c.adjustment_amount_krw)}${c.adjustment_amount_krw !== null
+                >${App.adjustmentText(c)}${c.adjustment_amount_krw !== null
                   ? "<small>원</small>"
                   : ""}</strong
               >
             </div>
           </div>
+          ${c.processing_state === "Rework" && c.provisional_adjustment_amount_krw != null
+            ? `<p class="detail-muted">검수 전 계산액 ${App.money(c.provisional_adjustment_amount_krw)}원 · 조정 후보 합계에서 제외</p>`
+            : ""}
           ${c.missing_items.length
             ? /* HTML */ `<div class="case-missing">
                 <strong>추가자료가 필요합니다</strong>

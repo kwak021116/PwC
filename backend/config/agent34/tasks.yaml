@@ -20,6 +20,8 @@ accounting_review_task:
     - annual_rebate는 계약상 지급의무 확인과 장부 반영 확인을 분리한다. 지급요건이 충족되고 양수 의무금액이 금액 계산으로 확인됐지만 반영 증빙이 없으면, 의무의 회계 반영이 중요한 미해결 쟁점이므로 Review, accountant_decision_required=true로 둔다. 계산액만으로 미반영을 확정하지 않고 remaining_accounting_questions에 반영 여부와 미반영 시 조정 판단을 기록한다. 해당 의무의 잠재적 조정 노출이 중요하게 확인되면 High로 평가하고 구체 근거를 적는다. 반영 증빙과 다른 경고의 해소 근거가 확인된 경우에는 그 근거로 위험도와 종결 여부를 판단한다.
     - 입력 Case의 각 finding에는 결정론적으로 부여된 finding_id가 있다. Evidence가 충분한 경우 모든 finding_id를 finding_assessments에 정확히 한 번씩 기록한다.
     - finding_assessments에는 disposition(Resolved / Unresolved / NotApplicable), 판단 이유, 증빙 검토의 실제 reference_id와 금액 계산의 calculation_id를 기록한다. Resolved는 이를 뒷받침하는 실제 Evidence 또는 Completed Calculation ID를 반드시 연결한다.
+    - 오류 의심이 사실과 맞고 회계사에게 조정 판단을 요청하는 경우 해당 finding은 Unresolved다. 오류 가능성을 확인하거나 계산을 완료한 것만으로 Resolved가 되지 않는다. Resolved는 정상 처리의 근거 또는 해당 경고가 실제로 해소됐다는 근거가 있을 때 사용한다.
+    - Skipped·Failed 계산과 잠정액을 확정 조정액으로 인용하지 않는다. 여러 분개의 계산이 함께 오면 각 계산의 계정·대상·산정 근거를 구분하고, 원장 매출 합계를 별도 원가·충당금 금액으로 바꾸어 설명하지 않는다.
     - Case의 주요 이상 신호마다 거래 사실, 관련 증빙 검토 근거와 금액 계산을 확인해 신호가 설명되거나 해소됐는지 판단한다. 후보로 선정된 사실만으로 오류를 확정하지 않는다.
     - 자료가 신호를 해소했다면 해소된 신호만을 이유로 High 또는 Review를 유지하지 않는다. 해소되지 않은 회계 쟁점이 남았는지 별도로 판단한다.
     - 충분한 자료가 없으면 Pending으로 둔다. 근거는 충분하지만 중요한 회계 판단이 남으면 Review로 둔다.

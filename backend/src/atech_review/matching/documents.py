@@ -8,6 +8,7 @@ import re
 import time
 import unicodedata
 from collections.abc import Callable, Iterable
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from pathlib import Path
@@ -20,6 +21,7 @@ from ..document_reader import normalize_match_text, read_pdf
 from ..matching_schema import DocumentFacts, DocumentLine
 
 CACHE_DIR = PROJECT_ROOT / "cache" / "matching_docs"
+DOCUMENT_FACTS_VERSION = 3  # 행과 공통 머리글의 근거를 분리. 이전 해석 캐시를 재사용하지 않는다
 Ask = Callable[..., tuple[dict[str, Any], float]]
 
 _NULL_STR = {"type": ["string", "null"]}
@@ -42,12 +44,14 @@ EXTRACT_SCHEMA: dict[str, Any] = {
                 "type": "object",
                 "additionalProperties": False,
                 "properties": {
-                    "kind": {"type": "string", "enum": ["transaction", "other"]},
+                    "kind": {"type": "string", "enum": ["transaction", "accounting_state", "contract_term", "other"]},
                     "counterparty": _NULL_STR, "description": _NULL_STR, "amount": _NULL_INT,
                     "quantity": _NULL_INT, "date": _NULL_STR, "period_from": _NULL_STR, "period_to": _NULL_STR,
+                    "contract_no": _NULL_STR, "scope_year": _NULL_INT, "scope_quote": _NULL_STR,
+                    "scope_context": {"type": "array", "items": {"type": "string"}},
                 },
                 "required": ["kind", "counterparty", "description", "amount", "quantity", "date", "period_from",
-                             "period_to"],
+                             "period_to", "contract_no", "scope_year", "scope_quote", "scope_context"],
             },
         },
     },
@@ -62,8 +66,8 @@ def _compact(text: str) -> str:
 
 
 def _digits(text: str) -> str:
-    """숫자 사이의 쉼표·공백을 없앤 본문 (금액·수량 대조용)."""
-    return re.sub(r"(?<=\d)[,\s](?=\d)", "", unicodedata.normalize("NFC", text))
+    """천 단위 구분만 없앤다. 줄바꿈·별도 셀의 숫자를 합치지 않는다."""
+    return re.sub(r"(?<=\d)[, \t\u00a0\u202f]+(?=\d{3}(?!\d))", "", unicodedata.normalize("NFC", text))
 
 
 def has_identifier(text: str, value: str) -> bool:
@@ -92,7 +96,11 @@ def has_month(text: str, value: date) -> bool:
     y, m = value.year, value.month
     patterns = [rf"(?<!\d){m}\s*월", rf"(?<!\d){y}\s*[-./]\s*0?{m}(?!\d)",
                 r"(?i)(?<![a-z])" + _MONTH_EN[m - 1][:3] + r"(?![a-z])", r"(?i)(?<![a-z])" + _MONTH_EN[m - 1] + r"(?![a-z])"]
-    return any(re.search(p, body) for p in patterns)
+    if any(re.search(p, body) for p in patterns):
+        return True
+    # '1~11월', '1월~11월'처럼 앞 달의 단위가 생략된 기간도 검증한다.
+    ranges = re.finditer(r"(?<!\d)(\d{1,2})\s*(?:월\s*)?[~～–—-]\s*(\d{1,2})\s*월", body)
+    return any(1 <= int(r[1]) <= m <= int(r[2]) <= 12 for r in ranges)
 
 
 def _whole_months(start: date, end: date) -> bool:
@@ -122,6 +130,21 @@ def _parse_date(value: Any) -> date | None:
         return date.fromisoformat(str(value)) if value else None
     except ValueError:
         return None
+
+
+def closing_year(contexts: list[str]) -> tuple[int | None, list[str]]:
+    """기장 조회 기준과 이후 수정 여부 확인일을 분리한다. 서로 다른 실제 기준연도는 추정하지 않는다."""
+    clauses = [c.strip() for text in contexts
+               for c in re.split(r"(?<!\d)\.|[;\n]", text.replace("\n", " ")) if c.strip()]
+    scope = []
+    for clause in clauses:
+        if not re.search(r"마감|결산|기준일|기장|계정|as\s+(?:of|at)|closing", clause, re.I):
+            continue
+        if re.search(r"(?:추가|수정|조정).{0,30}(?:없|미발생)|작성일|발행일|자료기준일", clause):
+            continue
+        scope.append(clause)
+    years = set(re.findall(r"(?<!\d)(\d{4})(?=\s*년|[-./]\d)", "\n".join(scope)))
+    return (int(next(iter(years))) if len(years) == 1 else None), scope
 
 
 def verify_facts(raw: dict[str, Any], text: str, file_name: str, txn_ids: list[str],
@@ -158,24 +181,99 @@ def verify_facts(raw: dict[str, Any], text: str, file_name: str, txn_ids: list[s
         else:
             warnings.append(f"거래처 '{name}' 원문에 없음")
 
+    # 공통 범위의 인용은 첫 번째 명세 행보다 앞에 있는 원문으로 제한한다.
+    body = _compact(text)
+    row_positions = [body.find(_compact(r["scope_quote"])) for r in raw.get("lines", [])
+                     if r.get("scope_quote") and has_identifier(text, r["scope_quote"])]
+    first_row = min(row_positions, default=0)
+    known_parties = sorted(set(party_names)) or parties
+    source_parties = {normalize_match_text(p) for p in known_parties if has_name(text, p)}
+    single_subject = len(row_positions) == 1 and len(source_parties) == 1 and len(contract_nos) <= 1
     lines: list[DocumentLine] = []
     for i, item in enumerate(raw.get("lines") or [], start=1):
+        kind = item.get("kind") or "transaction"
+        if kind == "transaction" and find_txn_ids(item.get("scope_quote") or "", find_txn_ids(text, txn_ids)):
+            continue  # 원문 전표번호로 이미 연결하는 행. 중복 추출된 행을 다시 검색·재추출하지 않는다.
+        scope_errors = []
         amount, quantity = item.get("amount"), item.get("quantity")
         if amount is not None and not has_number(text, amount):
-            warnings.append(f"{i}행 금액 {amount} 원문에 없음 → 행 제외")
-            continue
+            if kind not in {"accounting_state", "contract_term"}:
+                warnings.append(f"{i}행 금액 {amount} 원문에 없음 → 행 제외")
+                continue
+            scope_errors.append("기장 금액을 원문에서 확인할 수 없음")
+            amount = None
         if quantity is not None and not has_number(text, quantity):
             warnings.append(f"{i}행 수량 {quantity} 원문에 없음")
             quantity = None
         party = item.get("counterparty")
         if party and not has_name(source, party):
             warnings.append(f"{i}행 거래처 '{party}' 원문에 없음")
+            if kind in {"accounting_state", "contract_term"}:
+                scope_errors.append("대상 거래처를 원문에서 확인할 수 없음")
             party = None
         period_from, period_to = keep_period(item, i)
+        quote = item.get("scope_quote")
+        contexts = []
+        for context in dict.fromkeys(item.get("scope_context") or []):
+            pos = body.find(_compact(context)) if context.strip() else -1
+            if pos < 0 or (pos + len(_compact(context)) > first_row and not single_subject):
+                scope_errors.append("적용 머리글의 인용을 명세 앞 원문에서 확인할 수 없음")
+            else:
+                contexts.append(context)
+        contract = item.get("contract_no")
+        year = item.get("scope_year")
+        if year is not None and (not isinstance(year, int) or not 1 <= year <= 9999):
+            scope_errors.append("적용 연도의 형식·범위가 잘못됨")
+            year = None
+        if kind == "accounting_state":
+            # 검증된 적용 머리글의 결산 기준일을 구조화 필드에도 보존한다. 작성일·다른 행에서는 상속하지 않는다.
+            inferred_year, _ = closing_year(contexts)
+            row_years = set(re.findall(r"(?<!\d)(\d{4})(?=\s*년|[-./]\d)", quote or ""))
+            if year is None and inferred_year and (not row_years or row_years == {str(inferred_year)}):
+                year = inferred_year
+            elif inferred_year and year is not None and year != inferred_year and str(year) not in row_years:
+                scope_errors.append("적용 연도가 기장 조회 기준연도와 다름")
+        if kind in {"accounting_state", "contract_term"}:
+            if not party and not contract:
+                scope_errors.append("기장 상태의 대상 계약·거래처 근거 필요")
+            if not contract and year is None and not (period_from and period_to):
+                scope_errors.append("기장 상태의 적용 연도·기간 또는 계약번호를 머리글과 행에서 확인해야 함")
+        if kind in {"accounting_state", "contract_term"} or quote:
+            # 금액의 크기로 상태를 분류하지 않는다. 적용 대상은 행의 원문 인용으로 검증한다.
+            if ((item.get("period_from") and period_from is None)
+                    or (item.get("period_to") and period_to is None)):
+                scope_errors.append("명시한 적용 기간을 원문에서 확인할 수 없음")
+            if not quote or not has_identifier(text, quote):
+                scope_errors.append("적용 범위·상태의 원문 인용을 확인할 수 없음")
+            header = "\n".join(contexts)
+            scope_source = f"{quote or ''}\n{header}"
+            if party and (not quote or not has_name(quote, party)):
+                if len(source_parties) != 1 or not has_name(header, party):
+                    scope_errors.append("행 또는 단일 거래처 공통 머리글에 대상 거래처가 없음")
+            if contract and (not quote or not has_identifier(quote, contract)):
+                if len(contract_nos) > 1 or not has_identifier(header, contract):
+                    scope_errors.append("행 또는 단일 계약 공통 머리글에 적용 계약번호가 없음")
+            if year is not None and not re.search(rf"(?<!\d){year}(?!\d)", scope_source):
+                scope_errors.append("행 또는 공통 머리글에 적용 연도가 없음")
+            row_years = set(re.findall(r"(?<!\d)(\d{4})(?=\s*년|[-./]\d)", quote or ""))
+            if year is not None and row_years and str(year) not in row_years:
+                scope_errors.append("행의 명시 연도와 적용 연도가 충돌함")
+            if amount is not None and (not quote or not has_number(quote, amount)):
+                scope_errors.append("행의 인용에 기장 금액이 없음")
+            for endpoint in (period_from, period_to):
+                if endpoint and not (has_date(scope_source, endpoint) or has_month(scope_source, endpoint)):
+                    scope_errors.append("행의 인용에 적용 기간이 없음")
+                    break
+                if endpoint and not re.search(rf"(?<!\d){endpoint.year}(?!\d)", scope_source):
+                    scope_errors.append("행 또는 공통 머리글에 기간의 적용 연도가 없음")
+                    break
+        if scope_errors:
+            warnings.append(f"{i}행 상태 범위 검증 실패: " + "; ".join(scope_errors))
         lines.append(DocumentLine(
             counterparty=party, description=item.get("description"), amount=amount, quantity=quantity,
             date=keep_date(item.get("date"), f"{i}행 날짜"), period_from=period_from, period_to=period_to,
-            kind=item.get("kind") or "transaction",
+            kind=kind, contract_no=keep_id(contract, f"{i}행 계약번호"), scope_year=year,
+            scope_quote=quote, scope_context=contexts, scope_error="; ".join(scope_errors) or None,
         ))
 
     return DocumentFacts(
@@ -192,15 +290,21 @@ def verify_facts(raw: dict[str, Any], text: str, file_name: str, txn_ids: list[s
 # ── 에이전트 호출 + 캐시 ──────────────────────────────────────────────
 def _cache_key(pdf: Path, cfg: dict[str, Any]) -> str:
     s = load_llm_settings()
-    parts = [hashlib.sha256(pdf.read_bytes()).hexdigest(), s.model, s.effort, str(cfg["prompts"]["version"]),
+    parts = [str(DOCUMENT_FACTS_VERSION), hashlib.sha256(pdf.read_bytes()).hexdigest(), s.model, s.effort,
+             str(cfg["prompts"]["version"]),
              hashlib.sha256(cfg["prompts"]["extract"].encode()).hexdigest()]
     return hashlib.sha256("|".join(parts).encode()).hexdigest()[:24]
 
 
-def _extract_raw(pdf: Path, text: str, ids_found: int, cfg: dict[str, Any], ask: Ask) -> tuple[dict[str, Any], float]:
+def _extract_raw(pdf: Path, text: str, ids_found: int, cfg: dict[str, Any], ask: Ask,
+                 feedback: list[str] | None = None) -> tuple[dict[str, Any], float]:
     note = (f"이 문서에서 원장 전표번호 {ids_found}개가 이미 확인되었다. 전표번호가 적힌 줄은 lines에 넣지 마라."
             if ids_found else "lines를 채워라.")
     prompt = f"파일명: {pdf.name}\n지시: {note}\n\n[문서 본문]\n{text[: cfg['max_document_chars']]}"
+    if feedback:
+        prompt += ("\n\n[이전 추출의 원문 검증 실패]\n" + "\n".join(feedback)
+                   + "\n원문을 다시 확인해 전체 결과를 재추출하라. 인용을 수정해 쓰지 말고 정확히 복사하라."
+                   + " 근거가 없으면 값을 추론하지 말고 null로 두며, 불명확한 실제 기장 상태 행 자체를 누락하지 마라.")
     return ask(cfg["prompts"]["extract"], prompt, EXTRACT_SCHEMA, "document_facts")
 
 
@@ -227,10 +331,37 @@ def interpret_document(
             return (DocumentFacts(file_name=name, kind="other", agent_error=f"문서 해석 실패 ({type(exc).__name__})",
                                   txn_ids=find_txn_ids(text, txn_ids),
                                   ledger_parties=find_ledger_parties(text, name, party_names)), text, 0.0)
-        if path:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(raw, ensure_ascii=False, indent=2), encoding="utf-8")
-    return verify_facts(raw, text, name, txn_ids, party_names), text, usd
+    facts = verify_facts(raw, text, name, txn_ids, party_names)
+    for _ in range(cfg.get("validation_retries", 0)):
+        failures = [f"{i}행: {line.scope_error}" for i, line in enumerate(facts.lines, 1) if line.scope_error]
+        if not failures:
+            break
+        try:
+            candidate, cost = _extract_raw(pdf, text, len(facts.txn_ids), cfg, ask, failures)
+            usd += cost
+            checked = verify_facts(candidate, text, name, txn_ids, party_names)
+            # 재추출이 검토 대상을 지우는 방식으로 성공한 것처럼 보이지 않게 한다.
+            scoped = {"accounting_state", "contract_term"}
+            previous_states = sum(line.kind in scoped for line in facts.lines)
+            next_states = sum(line.kind in scoped for line in checked.lines)
+            if next_states < previous_states:
+                facts.warnings.append("재추출에서 기장 상태 행 수가 감소해 기존 결과를 유지함")
+                break
+            def valid_scopes(document):
+                return Counter((line.kind, line.counterparty, line.contract_no, line.scope_year,
+                                line.period_from, line.period_to, line.amount)
+                               for line in document.lines if line.kind in scoped and not line.scope_error)
+            if valid_scopes(facts) - valid_scopes(checked):
+                facts.warnings.append("재추출에서 이미 검증된 적용 범위가 사라져 기존 결과를 유지함")
+                break
+            raw, facts = candidate, checked
+        except Exception as exc:  # noqa: BLE001 — 검증 실패 행을 보존한 채 사람 검토로 남긴다
+            facts.warnings.append(f"원문 검증 재추출 실패 ({type(exc).__name__})")
+            break
+    if path and not facts.agent_error:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(raw, ensure_ascii=False, indent=2), encoding="utf-8")
+    return facts, text, usd
 
 
 def interpret_documents(

@@ -24,6 +24,12 @@
     );
 
   App.money = (v) => (v === null || v === undefined ? "미산정" : Number(v).toLocaleString("ko-KR"));
+  App.adjustmentText = (c) => {
+    if (c.processing_state === "Rework") return "통제 보완 필요";
+    if (c.processing_state === "Failed") return "검토 실패";
+    if (c.status === "Closed" && c.human_decision === "NotRequired") return "정상 종결";
+    return App.money(c.adjustment_amount_krw);
+  };
 
   // 파일 크기: 1,024 단위로 B · KB · MB (예: 840 B, 12 KB, 3.4 MB)
   App.fileSize = (bytes) => {

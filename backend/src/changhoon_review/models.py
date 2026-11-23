@@ -160,6 +160,8 @@ CalculationOperation = Literal[
     "multiply",
     "percentage_of",
     "threshold_percentage",
+    "divide", "subtract", "source_value", "add", "allocate",
+    "present_value", "effective_interest", "lower_of_cost_nrv", "expected_value", "recoverable_shortfall",
 ]
 
 

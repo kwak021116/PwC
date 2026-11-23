@@ -54,7 +54,7 @@ def step(op, **kw):
 
 ISSUE = {"txn_ids": ["T1", "T2"], "assertion": "completeness", "status": "issue", "summary": "장려금 미계상으로 보인다",
          "expected": "장려금 계상", "recorded": "원장에 없음", "decisive_fact": None, "main_entry": "판매장려금 / 미지급금",
-         "quotes": [{"file": "c.pdf", "page": 1, "text": "전체 금액의 3%를 장려금으로 지급한다"}],
+         "quotes": [{"file": "c.pdf", "page": 1, "text": "연간 구매금액이 1,000,000원을 초과하면 전체 금액의 3%를 장려금으로 지급한다"}],
          "calc": {"type": "incentive", "txn_ids": ["T1", "T2"], "period_from": None, "period_to": None,
                   "threshold": "1000000", "rate": "0.03", "base": "total", "evidence_amount": None, "source_amount": None},
          "ledger_check": {"ledger": "AR", "counterparty": None, "contract_no": None, "date_from": None, "date_to": None,

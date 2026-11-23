@@ -39,6 +39,8 @@ class Finding(BaseModel):
     """주장 하나에 대한 판정."""
 
     assertion: Assertion
+    finding_id: str | None = None  # 같은 주장·거래의 별도 분개를 구별하는 실행 내 식별자
+    scope: Literal["transaction", "contract"] = "transaction"
     status: FindingStatus
     txn_ids: list[str] = Field(min_length=1)
     summary: str = Field(min_length=1)
@@ -46,6 +48,15 @@ class Finding(BaseModel):
     documents: list[str] = Field(default_factory=list)  # 근거 문서 파일명
     missing_item: str | None = None  # 자료 부족일 때 무엇이 필요한가
     judgment_point: str | None = None  # 판단 필요일 때 결론이 갈리는 지점 (사실은 있고 해석이 갈림)
+    expected: str | None = None
+    recorded: str | None = None
+    main_entry: str | None = None
+    recorded_account: str | None = None
+    recorded_basis: Literal["ledger", "document", "not_applicable"] | None = None
+    condition_assessment: Literal["fulfilled", "violated", "unknown", "not_applicable"] | None = None
+    entry_scope: Literal["entire_selected_ledger_amount", "partial", "measurement", "not_applicable"] | None = None
+    occurrence_basis: Literal["duplicate_underlying_event", "contradictory_performance", "missing_performance_fact", "not_applicable"] | None = None
+    shared_event_id: str | None = None
 
     @model_validator(mode="after")
     def validate_status(self) -> Finding:
@@ -89,7 +100,9 @@ class DataRequest(BaseModel):
 # done: 코드가 계산함 / review: 코드 검증과 끝까지 엇갈려 금액 미확정 (회계사 확인)
 CalcStatus = Literal["done", "review"]
 # 4번(통제 검수)이 다시 계산할 수 있는 연산 (changhoon_review.models.CalculationOperation 안의 것만)
-Operation = Literal["sum_transactions", "multiply"]
+Operation = Literal["sum_transactions", "multiply", "divide", "subtract", "source_value", "add", "allocate",
+                    "present_value", "effective_interest", "lower_of_cost_nrv", "expected_value",
+                    "recoverable_shortfall"]
 
 
 class CalcInput(BaseModel):
@@ -115,6 +128,7 @@ class Adjustment(BaseModel):
     """오류 의심 판정 하나의 수정 금액."""
 
     calc_id: str = Field(min_length=1)
+    finding_id: str | None = None
     review_id: str
     assertion: Assertion
     txn_ids: list[str] = Field(min_length=1)

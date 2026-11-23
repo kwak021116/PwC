@@ -152,6 +152,58 @@ def _calculation_expected(item, package: ReviewPackage) -> tuple[int | float, st
                 return 0, "기준금액 미충족으로 0원"
         return _amount(base * rate), "base_amount × rate"
 
+    def value(name):
+        return _decimal(inputs.get(name), name)
+
+    op = item.operation
+    if op == "source_value":
+        return _amount(value("a")), "출처 금액 재확인"
+    if op in {"divide", "subtract"}:
+        a, b = value("a"), value("b")
+        if op == "divide" and not b:
+            raise ValueError("0으로 나눌 수 없습니다.")
+        return _amount(a / b if op == "divide" else a - b), "입력값 독립 재계산"
+    if op in {"add", "allocate"}:
+        factors = inputs.get("factors") or []
+        values = [_decimal(v, "factor") for v in factors]
+        if op == "add" and len(values) >= 2:
+            return _amount(sum(values)), "합계 재계산"
+        if op == "allocate" and len(values) == 3 and values[2] > 0 and 0 <= values[1] <= values[2]:
+            return _amount(values[0] * values[1] / values[2]), "비례 배분 재계산"
+        raise ValueError("합계 또는 배분 입력값이 잘못되었습니다.")
+    if op == "present_value":
+        pay, rate, periods = value("payment"), value("rate"), value("periods")
+        if periods != periods.to_integral_value() or not 0 < periods <= 10000 or rate <= -1:
+            raise ValueError("현재가치 할인율·기간이 잘못되었습니다.")
+        begin = inputs.get("timing") == "begin"
+        return _amount(pay * sum(Decimal(1) / (1 + rate) ** (k - begin)
+                                 for k in range(1, int(periods) + 1))), "현재가치 독립 재계산"
+    if op == "effective_interest":
+        start, elapsed = value("start_amount"), value("elapsed")
+        if elapsed != elapsed.to_integral_value() or not 0 <= elapsed <= 10000:
+            raise ValueError("경과 기간이 잘못되었습니다.")
+        if inputs.get("rate") is not None:
+            rate = value("rate")
+        else:
+            periods, end = value("periods"), value("end_amount")
+            if start <= 0 or periods <= 0 or end <= 0 or elapsed > periods:
+                raise ValueError("유효이자율 산정 입력값이 잘못되었습니다.")
+            rate = Decimal(str((float(end) / float(start)) ** (1 / int(periods)) - 1))
+        if rate <= -1:
+            raise ValueError("이자율이 잘못되었습니다.")
+        return _amount(start * ((1 + rate) ** int(elapsed) - 1)), "유효이자 독립 재계산"
+    if op == "lower_of_cost_nrv":
+        loss = max(Decimal(0), value("unit_cost") - (value("unit_price") - value("unit_selling_cost")))
+        return _amount(value("quantity") * loss), "순실현가능가치 독립 재계산"
+    if op == "recoverable_shortfall":
+        return _amount(max(Decimal(0), value("balance") - value("recoverable"))), "회수가능액 차이 재계산"
+    if op == "expected_value":
+        outcomes = inputs.get("outcomes") or []
+        pairs = [(_decimal(o.get("probability"), "probability"), _decimal(o.get("amount"), "amount")) for o in outcomes]
+        if not pairs or any(not 0 <= p <= 1 for p, _ in pairs) or abs(sum(p for p, _ in pairs) - 1) > Decimal("0.0001"):
+            raise ValueError("확률이 유효하지 않습니다.")
+        quantity = value("quantity") if inputs.get("quantity") is not None else Decimal(1)
+        return _amount(quantity * sum(p * a for p, a in pairs)), "기대값 독립 재계산"
     raise ValueError("검증할 수 없는 calculation operation입니다.")
 
 
