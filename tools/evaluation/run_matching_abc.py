@@ -17,6 +17,9 @@ from atech_review.intake import run_intake  # noqa: E402
 from atech_review.matching.run import run_matching  # noqa: E402
 from llm_runtime import ask_json, reset_budget  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from dataset_paths import excluded_inputs, split_inputs  # noqa: E402
+
 
 def save(path, obj):
     path.write_text(json.dumps(obj, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -34,6 +37,9 @@ def main():
         dest.mkdir(exist_ok=True)
         data = dest / "INPUT"
         data.mkdir(exist_ok=True)
+        reference = dest / "REFERENCE"  # 실행 입력이 아닌 참조 파일 (채점에서만 읽는다)
+        reference.mkdir(exist_ok=True)
+        excluded = excluded_inputs()
         archive = ROOT / "output/datasets" / f"세트{label}_실행용_INPUT.zip"
         hashes = {}
         with ZipFile(archive) as z:
@@ -44,6 +50,9 @@ def main():
                 if Path(name).name != name:
                     raise ValueError(f"INPUT ZIP은 평면 구조여야 함: {name}")
                 blob = z.read(info)
+                if split_inputs([name], excluded)[1]:
+                    (reference / name).write_bytes(blob)
+                    continue
                 (data / name).write_bytes(blob)
                 hashes[name] = hashlib.sha256(blob).hexdigest()
         save(dest / "input_sha256.json", hashes)

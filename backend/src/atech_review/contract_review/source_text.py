@@ -11,6 +11,13 @@ def _compact(text: str) -> str:
     return re.sub(r"\s+", "", unicodedata.normalize("NFC", text)).casefold()
 
 
+def without_inserted_labels(quote: str) -> str:
+    """표의 항목명과 값 사이에 인용자가 넣은 콜론을 공백으로 바꾼다 (숫자 사이의 콜론은 시각 등이므로 둔다).
+
+    글자·숫자는 바꾸지 않는다. 이 형태로 찾은 인용은 원문 구간으로 바꿔 저장해야 한다 (source_quote)."""
+    return re.sub(r"\s*[:：]\s*(?!\d)|(?<!\d)\s*[:：]\s*", " ", quote)
+
+
 def find_quote(quote: str, pages: dict[int, str], page: int | None) -> int | None:
     """인용이 실제로 있는 페이지. 에이전트가 적은 페이지를 먼저 보고, 없으면 다른 페이지에서 찾는다."""
     key = _compact(quote)

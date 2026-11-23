@@ -8,7 +8,7 @@ from contextlib import ExitStack
 from pathlib import Path
 
 import httpx
-from dataset_paths import dataset_roots, selected_labels
+from dataset_paths import dataset_roots, selected_labels, split_inputs
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / os.environ.get("ATECH_EVAL_OUTPUT", "output/evaluations/full_ui_abc_20261123")
@@ -56,12 +56,13 @@ def main():
             if "manifest_id" not in record:
                 folder = (roots[label] / "INPUT" if label in roots else
                           ROOT / "output/evaluations/matching_abc_20261123_v3" / label / "INPUT")
-                paths = sorted(folder.iterdir())
+                paths, skipped = split_inputs(p for p in sorted(folder.iterdir()) if p.is_file())
                 with ExitStack() as stack:
                     files = [("files", (p.name, stack.enter_context(p.open("rb")), "application/octet-stream"))
                              for p in paths if p.is_file()]
                     uploaded = request(client, "POST", f"/datasets/{did}/files", files=files,
                                        data={"relative_paths": json.dumps([p.name for p in paths if p.is_file()])})
+                uploaded["excluded_reference_files"] = [p.name for p in skipped]
                 save(dest/"upload.json", uploaded)
                 if uploaded["errors"]:
                     raise RuntimeError(f"{label}: 업로드 오류 {uploaded['errors']}")

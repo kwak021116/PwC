@@ -331,11 +331,14 @@ def test_response_contract_rejects_contradictory_conclusions_before_model_output
     claim = structured(s, 170000)
     claim.update(
         condition_assessment="fulfilled",
+        condition_evidence="direct_statement",
         entry_scope="measurement",
         occurrence_basis="not_applicable",
         shared_event_id=None,
     )
     claim["calc"]["steps"] = []
+    claim["value_sources"] = []
+    claim["required_entries"] = []
     claim = {k: v for k, v in claim.items() if k in _FINDING["properties"]}
     validator = Draft202012Validator(ANSWER_SCHEMA)
     assert validator.is_valid(_answer(claim))
@@ -343,6 +346,7 @@ def test_response_contract_rejects_contradictory_conclusions_before_model_output
     assert validator.is_valid(_answer({**claim, "treatment_relation": "same"}))
     assert validator.is_valid(_answer({**claim, "condition_assessment": "unknown"}))
     assert not validator.is_valid(_answer({**claim, "recorded_accounts": []}))
+    assert validator.is_valid(_answer({**claim, "value_sources": [{"value": "1", "file": "f", "page": 1, "text": "t"}]}))
     normal = {**claim, "status": "ok", "recorded_accounts": []}
     for key in ("expected", "recorded", "journal_entry", "treatment_relation", "calc", "ledger_check"):
         normal[key] = None

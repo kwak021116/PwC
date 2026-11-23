@@ -46,7 +46,9 @@ class AccountBasis(BaseModel):
     """실제 기장 계정 하나와 그 계정을 확인한 거래·인용."""
 
     account: str = Field(min_length=1)
-    basis: Literal["ledger", "document"]
+    # ledger: 원장 계정 열과 같음 / document: 원문 인용 / ledger_role: 계정 열이 없는 원장의 행 (기장 사실과 금액만 입증,
+    # 계정명은 에이전트가 제시한 미확인 값이다. 그 원장 금액에서 나온 분개에만 쓴다)
+    basis: Literal["ledger", "document", "ledger_role"]
     txn_ids: list[str] = Field(default_factory=list)
     evidence: list[Quote] = Field(default_factory=list)
 
@@ -71,8 +73,10 @@ class Finding(BaseModel):
     account_bases: list[AccountBasis] = Field(default_factory=list)
     treatment_relation: Literal["same", "different", "unknown"] | None = None
     recorded_account: str | None = None
-    recorded_basis: Literal["ledger", "document", "not_applicable"] | None = None
+    recorded_basis: Literal["ledger", "document", "ledger_role", "not_applicable"] | None = None
     condition_assessment: Literal["fulfilled", "violated", "unknown", "not_applicable"] | None = None
+    # 조건 판단의 근거 종류: 원문이 결산일 기준 상태를 직접 적었는지, 충족 기록이 보이지 않을 뿐인지
+    condition_evidence: Literal["direct_statement", "absence_of_record", "not_applicable"] | None = None
     entry_scope: Literal["entire_selected_ledger_amount", "partial", "measurement", "not_applicable"] | None = None
     occurrence_basis: Literal["duplicate_underlying_event", "contradictory_performance", "missing_performance_fact", "not_applicable"] | None = None
     shared_event_id: str | None = None
@@ -88,6 +92,16 @@ class Finding(BaseModel):
         return self
 
 
+class ReviewAttempt(BaseModel):
+    """검토 단위의 질문 한 번: 응답 요약과 코드 검증이 돌려준 이유 (원인 진단용 기록, 판정에는 쓰지 않는다)."""
+
+    attempt: int
+    findings: list[dict] = Field(default_factory=list)  # 상태·주장·거래·계산 종류·인용(앞부분)과 원문 확인 여부
+    need_documents: list[str] = Field(default_factory=list)
+    feedback: list[str] = Field(default_factory=list)  # 다시 물은 이유, 마지막 시도면 버리거나 넘긴 기록
+    call_error: str | None = None
+
+
 class BundleReview(BaseModel):
     """검토 단위 하나 (계약 묶음, 또는 계약서 없이 증빙만 있는 거래처) 의 결과."""
 
@@ -99,6 +113,7 @@ class BundleReview(BaseModel):
     findings: list[Finding] = Field(default_factory=list)
     needs_human: str | None = None  # 에이전트 판단이 검증을 통과하지 못하는 등 사람이 봐야 하는 이유
     warnings: list[str] = Field(default_factory=list)
+    attempts: list[ReviewAttempt] = Field(default_factory=list)  # 시도별 기록 (이전 결과에는 없음)
 
     @model_validator(mode="after")
     def validate_findings(self) -> BundleReview:

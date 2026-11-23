@@ -131,7 +131,7 @@ def finding_row(f: Finding) -> dict:
         row["missing_item"] = f.missing_item
     if f.judgment_point:
         row["judgment_point"] = f.judgment_point
-    for name in ("expected", "recorded", "main_entry", "recorded_account", "recorded_basis", "condition_assessment", "entry_scope", "occurrence_basis", "shared_event_id"):
+    for name in ("expected", "recorded", "main_entry", "recorded_account", "recorded_basis", "condition_assessment", "condition_evidence", "entry_scope", "occurrence_basis", "shared_event_id"):
         if getattr(f, name) is not None:
             row[name] = getattr(f, name)
     for name in ("finding_id", "journal_entry", "account_bases", "treatment_relation"):

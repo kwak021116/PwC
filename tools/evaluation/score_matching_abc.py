@@ -48,7 +48,9 @@ def score(label):
     ids = [t.txn_id for t in txns]
     policy = {d.file_name for d in result.common_documents}
     ref = defaultdict(set)
-    with open(dest / "INPUT/거래_증빙연결.csv", encoding="utf-8-sig", newline="") as f:
+    links = dest / "REFERENCE/거래_증빙연결.csv"
+    links = links if links.exists() else dest / "INPUT/거래_증빙연결.csv"  # 이전 실행 기록과 호환
+    with open(links, encoding="utf-8-sig", newline="") as f:
         for row in csv.DictReader(f):
             if row["파일명"] not in policy:
                 ref[row["전표번호"]].add(row["파일명"])
