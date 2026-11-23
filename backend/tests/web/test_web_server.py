@@ -279,3 +279,19 @@ def test_adjustment_candidate_comes_from_verified_2번_amounts():
     assert verified_amount(state, "계약 K-1", {"T1", "T2"}) == 80_000_000
     assert verified_amount(state, "계약 K-3", {"T1"}) is None
     assert verified_amount(state, None, {"T1"}) is None
+
+
+def test_legacy_normal_case_is_presented_by_final_result_without_rewriting_saved_screening(client):
+    from atech_review.web import store
+
+    case = {"case_id": "legacy-normal", "customer_name": "시험 고객사", "status": "Closed",
+            "human_decision": "NotRequired", "processing_state": "Completed",
+            "control_review": {"disposition": "Pass"}, "issue": "초기 오류 의심",
+            "adjustment_amount_krw": None}
+    store.put("run", "normal-run", {"status": "Completed"})
+    store.put("cases", "normal-run", [case])
+    response = client.get("/api/v1/runs/normal-run/cases?sort=reason")
+    assert response.status_code == 200
+    item = response.json()["items"][0]
+    assert item["issue"] == "정상 종결" and item["reason"] == "Normal" and item["stage"] == "Done"
+    assert store.get("cases", "normal-run")[0]["issue"] == "초기 오류 의심"

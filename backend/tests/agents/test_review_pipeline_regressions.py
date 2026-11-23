@@ -31,7 +31,11 @@ def test_compound_allocation_and_period_export_independently_recomputes(scale):
         expected, _ = _calculation_expected(result, package)
         assert expected == result.result
     altered = bundle.results[-1].model_copy(update={"inputs": {"factors": ["300000", "0.5"]}})
-    assert _calculation_expected(altered, package)[0] != altered.result
+    if scale == 1:
+        assert _calculation_expected(altered, package)[0] != altered.result
+    else:
+        with pytest.raises(ValueError, match="선행 결과"):
+            _calculation_expected(altered, package)
 
 
 def _finding_model():
@@ -153,6 +157,7 @@ def test_normal_auto_closed_case_does_not_keep_screening_amount_as_adjustment():
                    {}, {"run_id":"run"}, [], {}, True)
     assert dto["status"] == "Closed" and dto["adjustment_amount_krw"] is None
     assert dto["provisional_adjustment_amount_krw"] == 370
+    assert dto["issue"] == "정상 종결" and dto["screening_issue"] == "분류"
 
 
 def test_missing_posting_is_anchored_to_contract_without_inventing_voucher():

@@ -8,6 +8,7 @@ from contextlib import ExitStack
 from pathlib import Path
 
 import httpx
+from dataset_paths import dataset_roots, selected_labels
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / os.environ.get("ATECH_EVAL_OUTPUT", "output/evaluations/full_ui_abc_20261123")
@@ -38,22 +39,23 @@ def main():
     registry = json.loads(registry_path.read_text(encoding="utf-8")) if registry_path.exists() else {}
     with httpx.Client(base_url=f"http://127.0.0.1:{PORT}/api/v1", timeout=120,
                       limits=httpx.Limits(keepalive_expiry=2)) as client:
-        labels = os.environ.get("ATECH_EVAL_LABELS", "ABC")
-        if not labels or any(label not in "ABC" for label in labels):
-            raise ValueError("ATECH_EVAL_LABELS는 A/B/C만 지정할 수 있습니다.")
+        roots = dataset_roots()
+        labels = selected_labels(roots)
+        closing = request(client, "GET", "/settings")["closing_date"]
         for label in labels:
             dest = OUT / label
             dest.mkdir(exist_ok=True)
             if label not in registry:
                 data = request(client, "POST", "/datasets", json={
-                    "client_name": f"{PREFIX}_{label}_20261123", "closing_date": "2026-12-31"})
+                    "client_name": f"{PREFIX}_{label}", "closing_date": closing})
                 did = data["dataset_id"]
                 registry[label] = {"dataset_id": did}
                 save(registry_path, registry)
             record = registry[label]
             did = record["dataset_id"]
             if "manifest_id" not in record:
-                folder = ROOT / "output/evaluations/matching_abc_20261123_v3" / label / "INPUT"
+                folder = (roots[label] / "INPUT" if label in roots else
+                          ROOT / "output/evaluations/matching_abc_20261123_v3" / label / "INPUT")
                 paths = sorted(folder.iterdir())
                 with ExitStack() as stack:
                     files = [("files", (p.name, stack.enter_context(p.open("rb")), "application/octet-stream"))
@@ -63,7 +65,7 @@ def main():
                 save(dest/"upload.json", uploaded)
                 if uploaded["errors"]:
                     raise RuntimeError(f"{label}: 업로드 오류 {uploaded['errors']}")
-                manifest = request(client, "POST", f"/datasets/{did}/manifests", json={"closing_date": "2026-12-31"})
+                manifest = request(client, "POST", f"/datasets/{did}/manifests", json={"closing_date": closing})
                 record["manifest_id"] = manifest["manifest_id"]
                 save(registry_path, registry)
             if "run_id" not in record:

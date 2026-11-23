@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 import re
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
 
 from openpyxl import load_workbook
@@ -102,6 +102,23 @@ def _calculation_expected(item, package: ReviewPackage) -> tuple[int | float, st
         raise ValueError("source_transaction_ids에 중복 전표가 있습니다.")
 
     inputs = item.inputs
+    prior = {}
+    for previous in package.calculation.results:
+        if previous.calculation_id == item.calculation_id:
+            break
+        if previous.status == "Completed":
+            prior[previous.calculation_id] = previous.result
+    for path, calculation_id in item.input_calculation_ids.items():
+        if calculation_id not in prior:
+            raise ValueError(f"계산 입력 {path}가 앞선 Completed 계산을 참조하지 않음: {calculation_id}")
+        actual_input = inputs
+        try:
+            for key in path.split("."):
+                actual_input = actual_input[int(key)] if isinstance(actual_input, list) else actual_input[key]
+        except (KeyError, IndexError, TypeError, ValueError) as exc:
+            raise ValueError(f"계산 입력 참조 경로가 없음: {path}") from exc
+        if _decimal(actual_input, path) != _decimal(prior[calculation_id], calculation_id):
+            raise ValueError(f"계산 입력 {path}가 참조한 선행 결과 {calculation_id}와 다름")
     if item.operation == "sum_transactions":
         if not txn_ids:
             raise ValueError("합계 계산인데 source_transaction_ids가 비어 있습니다.")

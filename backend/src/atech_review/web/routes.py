@@ -374,7 +374,7 @@ def _cases(run_id: str) -> list[dict]:
     reviews = store.get("case_reviews", run_id) or {}
     return [{**c, "flag": flags.get(c["case_id"]), "stage": _stage(c, waiting),
              "reason": adapter.review_reason(c),
-             "issue": adapter.issue_label(c["case_id"], c["issue"], c.get("bundle")),
+             "issue": "정상 종결" if adapter.normal_closed(c) else adapter.issue_label(c["case_id"], c["issue"], c.get("bundle")),
              **_reviewer(c, reviews.get(c["case_id"]))}
             for c in store.get("cases", run_id) or []]
 

@@ -35,6 +35,22 @@ class Quote(BaseModel):
     text: str = Field(min_length=1)
 
 
+class JournalEntry(BaseModel):
+    """하나의 수정 분개. 금액은 연결된 Adjustment가 코드로 계산한다."""
+
+    debit: str = Field(min_length=1)
+    credit: str = Field(min_length=1)
+
+
+class AccountBasis(BaseModel):
+    """실제 기장 계정 하나와 그 계정을 확인한 거래·인용."""
+
+    account: str = Field(min_length=1)
+    basis: Literal["ledger", "document"]
+    txn_ids: list[str] = Field(default_factory=list)
+    evidence: list[Quote] = Field(default_factory=list)
+
+
 class Finding(BaseModel):
     """주장 하나에 대한 판정."""
 
@@ -51,6 +67,9 @@ class Finding(BaseModel):
     expected: str | None = None
     recorded: str | None = None
     main_entry: str | None = None
+    journal_entry: JournalEntry | None = None
+    account_bases: list[AccountBasis] = Field(default_factory=list)
+    treatment_relation: Literal["same", "different", "unknown"] | None = None
     recorded_account: str | None = None
     recorded_basis: Literal["ledger", "document", "not_applicable"] | None = None
     condition_assessment: Literal["fulfilled", "violated", "unknown", "not_applicable"] | None = None
@@ -122,6 +141,7 @@ class Step(BaseModel):
     result: int
     txn_ids: list[str] = Field(default_factory=list)
     final: bool = False  # 이 단계의 결과가 곧 수정 금액
+    input_refs: dict[str, int] = Field(default_factory=dict)  # 입력 경로 → 앞선 계산 단계 번호 (1부터)
 
 
 class Adjustment(BaseModel):
@@ -129,6 +149,7 @@ class Adjustment(BaseModel):
 
     calc_id: str = Field(min_length=1)
     finding_id: str | None = None
+    journal_entry: JournalEntry | None = None
     review_id: str
     assertion: Assertion
     txn_ids: list[str] = Field(min_length=1)

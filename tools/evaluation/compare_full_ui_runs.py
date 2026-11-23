@@ -19,6 +19,7 @@ def metrics(audit):
             "primary_amount_matches": audit["error_amounts_matched"],
             "calculated_primary_matches":audit.get("calculated_primary_matches"),
             "all_expected_amounts_calculated":audit.get("all_expected_amounts_calculated"),
+            "exact_journal_entry_cases":audit.get("exact_journal_entry_cases"),
             "normal_truth_false_positives": len(audit["normal_cases_flagged"]),
             "background_false_positive_cases": len(audit["background_cases_flagged"]),
             "pending_promoted": len(audit["pending_cases_promoted"]),
@@ -34,9 +35,14 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--before", type=Path, required=True)
     parser.add_argument("--after", type=Path, required=True)
+    parser.add_argument("--database-before", type=Path)
+    parser.add_argument("--database-after", type=Path)
     args = parser.parse_args()
     rows = []
-    for label in "ABC":
+    labels = sorted(p.name for p in args.after.iterdir() if p.is_dir() and (p / "audit.json").exists())
+    if not labels:
+        parser.error("비교할 audit.json이 없습니다.")
+    for label in labels:
         before, after = read(args.before/label/"audit.json"), read(args.after/label/"audit.json")
         same_input = uploaded(args.before/label) == uploaded(args.after/label)
         assert same_input, f"{label}: 업로드 입력 SHA 불일치"
@@ -51,14 +57,29 @@ def main():
     # AI 실행 후 DTO·화면 검증에서 발견한 표시 오류는 API 재조회로 검증한다.
     allowed_view_changes = {"backend/src/atech_review/web/adapter.py"}
     assert set(changed) <= allowed_view_changes, f"AI 분석 코드 변경: {changed}"
-    old = sqlite3.connect(args.after/"web_before.sqlite3")
-    current = sqlite3.connect(ROOT/"outputs/web/web.sqlite3")
-    old_rows = list(old.execute("SELECT kind,id,value FROM records"))
-    modified = [(kind,key) for kind,key,value in old_rows
-                if current.execute("SELECT value FROM records WHERE kind=? AND id=?",(kind,key)).fetchone() != (value,)]
+    if bool(args.database_before) != bool(args.database_after):
+        parser.error("DB 비교 경로는 before와 after를 함께 지정해야 합니다.")
+    old_path = args.database_before or args.after / "web_before.sqlite3"
+    current_path = args.database_after or ROOT / "outputs/web/web.sqlite3"
+    if args.database_before and not (old_path.is_file() and current_path.is_file()):
+        parser.error("명시한 DB 비교 파일을 찾을 수 없습니다.")
+    old_rows, modified = None, None
+    if old_path.is_file() and current_path.is_file():
+        old = sqlite3.connect(old_path.resolve().as_uri() + "?mode=ro", uri=True)
+        current = sqlite3.connect(current_path.resolve().as_uri() + "?mode=ro", uri=True)
+        try:
+            old_rows = list(old.execute("SELECT kind,id,value FROM records"))
+            modified = [(kind,key) for kind,key,value in old_rows
+                        if current.execute("SELECT value FROM records WHERE kind=? AND id=?",(kind,key)).fetchone() != (value,)]
+            assert not modified, f"기존 레코드 변경: {modified}"
+        finally:
+            old.close()
+            current.close()
     report = {"sets":rows, "analysis_code_unchanged_during_final_run":True,
               "view_files_changed_after_analysis_start":changed,
-              "previous_record_count":len(old_rows), "previous_records_modified":modified,
+              "previous_record_count":len(old_rows) if old_rows is not None else None,
+              "previous_records_modified":modified,
+              "previous_records_checked":old_rows is not None,
               "model_config":str(args.after/"source_snapshot/backend/config/llm.yaml"),
               "tests":read(args.after/"test_results.json") if (args.after/"test_results.json").exists() else None,
               "limits":["ABC는 이미 진단에 사용한 자료이므로 미관측 일반화 성능의 증거가 아니다.",

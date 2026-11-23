@@ -199,6 +199,7 @@
     Judge: "판단 필요",
     Data: "자료 필요",
     Link: "연결 확인",
+    Normal: "정상 종결",
   };
 
   App.runStatusLabels = {

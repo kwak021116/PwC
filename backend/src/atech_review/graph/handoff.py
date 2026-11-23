@@ -134,6 +134,10 @@ def finding_row(f: Finding) -> dict:
     for name in ("expected", "recorded", "main_entry", "recorded_account", "recorded_basis", "condition_assessment", "entry_scope", "occurrence_basis", "shared_event_id"):
         if getattr(f, name) is not None:
             row[name] = getattr(f, name)
+    for name in ("finding_id", "journal_entry", "account_bases", "treatment_relation"):
+        value = f.model_dump(mode="json")[name]
+        if value is not None:
+            row[name] = value
     return row
 
 
@@ -141,7 +145,8 @@ def adjustment_key(review_id: str, f: Finding | Adjustment) -> tuple:
     return review_id, f.assertion, tuple(f.txn_ids), f.finding_id
 
 
-def _calculation(adjs: list[Adjustment], case_ids: set[str]) -> CalculationBundle:
+def _calculation(adjs: list[Adjustment], case_ids: set[str],
+                 finding_refs: dict[str, list[str]] | None = None) -> CalculationBundle:
     """계산 단계 → 3·4번 계산 결과. Case 밖 거래를 쓰는 계산은 넘기지 않는다 (4번이 Case 원장으로 다시 계산한다)."""
     results = []
     for a in adjs:
@@ -158,6 +163,10 @@ def _calculation(adjs: list[Adjustment], case_ids: set[str]) -> CalculationBundl
                 calculation_id=f"{a.calc_id}-{k}", name=step.name, status="Completed", operation=step.operation,
                 inputs=step.inputs, formula=a.formula, result=step.result,
                 source_transaction_ids=[i for i in step.txn_ids if i in case_ids],
+                finding_id=a.finding_id,
+                journal_entry=a.journal_entry.model_dump() if a.journal_entry else None,
+                evidence_reference_ids=(finding_refs or {}).get(a.finding_id or "", []),
+                input_calculation_ids={path: f"{a.calc_id}-{index}" for path, index in step.input_refs.items()},
                 explanation=f"{a.effect}" + (" · 수정 금액" if step.final else "")))
     status = "Completed" if results and all(r.status == "Completed" for r in results) else "Skipped"
     return CalculationBundle(status=status, required=bool(results), results=results)
@@ -167,9 +176,13 @@ def _package(case_id: str, r: BundleReview, txns: list[Transaction], findings: l
              page_text: PageText, closing: date, run_id: str | None,
              adjs: list[Adjustment] | None = None) -> ReviewPackage:
     refs = _Refs(case_id, page_text)
+    finding_refs = {}
     for f in findings:
+        ids = []
         for q in f.evidence:
-            refs.add(q, f"{ASSERTION_LABELS[f.assertion]} 근거 인용")
+            ids.extend(refs.add(q, f"{ASSERTION_LABELS[f.assertion]} 근거 인용"))
+        if f.finding_id:
+            finding_refs[f.finding_id] = list(dict.fromkeys(ids))
     status = "Sufficient" if refs.items else "Insufficient"
     notes = [] if refs.items else ["판정 근거 인용이 없어 원문으로 확인할 수 없음"]
     flagged = sorted({f"{ASSERTION_LABELS[f.assertion]} {STATUS_LABELS[f.status]}" for f in findings})
@@ -187,7 +200,7 @@ def _package(case_id: str, r: BundleReview, txns: list[Transaction], findings: l
         # 유형별 필수 근거가 없는 범용 유형(evidence_only)으로 넘긴다 (3·4번 담당과 합의 필요)
         evidence_review=EvidenceReviewInput(status=status, review_type="evidence_only", references=refs.items,
                                             conditions=[], missing_items=[], notes=notes),
-        calculation=_calculation(adjs or [], {t.txn_id for t in txns}),
+        calculation=_calculation(adjs or [], {t.txn_id for t in txns}, finding_refs),
     )
 
 

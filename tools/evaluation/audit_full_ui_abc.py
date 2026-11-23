@@ -11,6 +11,9 @@ from datetime import date, datetime
 from pathlib import Path
 from zipfile import ZipFile
 
+from dataset_paths import dataset_roots
+from journal_entries import compare_entries
+
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "backend/src"))
 from atech_review.web import runs, store  # noqa: E402
@@ -45,17 +48,24 @@ def audit(label, record):
         save(dest/name, state.get(key))
     cases = json.loads((dest/"cases.json").read_text(encoding="utf-8"))
     assert run["counts"]["case_count"] == len(cases)
-    assert run["counts"]["total_transactions"] == len(state["txns"]) == 400
+    total_transactions = len(state["txns"])
+    assert run["counts"]["total_transactions"] == total_transactions
     selected = {t["transaction_id"] for c in cases for t in c["transactions"]}
     assert len(selected) == run["counts"]["selected_transactions"]
-    assert len(selected) + run["counts"]["not_selected_transactions"] == 400
+    assert len(selected) + run["counts"]["not_selected_transactions"] == total_transactions
     months = json.loads((dest/"monthly.json").read_text(encoding="utf-8"))["items"]
-    assert sum(m["sales_count"]+m["expenses_count"] for m in months) == 400
+    assert sum(m["sales_count"]+m["expenses_count"] for m in months) == total_transactions
     assert sum(m["sales_krw"]+m["expenses_krw"] for m in months) == sum(t.amount for t in state["txns"])
-    with ZipFile(ROOT / "output/datasets" / f"세트{label}_전체_정답포함.zip") as z:
-        truth = json.loads(z.read(next(n for n in z.namelist() if n.endswith("Ground_Truth.json"))).decode("utf-8-sig"))
-        label_name = next(n for n in z.namelist() if n.endswith("거래별_정답라벨.csv"))
-        labels = list(csv.DictReader(io.StringIO(z.read(label_name).decode("utf-8-sig"))))
+    roots = dataset_roots()
+    if label in roots:
+        answers = roots[label] / "평가자전용"
+        truth = json.loads((answers / "Ground_Truth.json").read_text(encoding="utf-8-sig"))
+        labels = list(csv.DictReader(io.StringIO((answers / "거래별_정답라벨.csv").read_text(encoding="utf-8-sig"))))
+    else:
+        with ZipFile(ROOT / "output/datasets" / f"세트{label}_전체_정답포함.zip") as z:
+            truth = json.loads(z.read(next(n for n in z.namelist() if n.endswith("Ground_Truth.json"))).decode("utf-8-sig"))
+            label_name = next(n for n in z.namelist() if n.endswith("거래별_정답라벨.csv"))
+            labels = list(csv.DictReader(io.StringIO(z.read(label_name).decode("utf-8-sig"))))
     background = {r["txn_id"] for r in labels if not (r.get("case_id") or r.get("case_ids"))}
     def requires_review(c):
         return c["status"] != "Closed" or c["human_decision"] != "NotRequired"
@@ -81,6 +91,7 @@ def audit(label, record):
                         "calculated_primary_amount":calculated_primary,
                         "calculated_primary_matches":calculated_primary == expected if expected else None,
                         "all_expected_amounts_calculated":set(expected_amounts) <= set(calculated) if expected_amounts else None})
+        rows[-1]["journal_entries"] = compare_entries(gt, state["review"].model_dump(mode="json"))
     packages = state.get("packages", [])
     agents = state.get("agent_results", [])
     assert len(packages) == len(agents)
@@ -104,6 +115,7 @@ def audit(label, record):
            "error_amounts_matched": sum(bool(r["primary_amount_matches"]) for r in rows if r["expected"] == "오류"),
            "calculated_primary_matches": sum(bool(r["calculated_primary_matches"]) for r in rows if r["expected"] == "오류"),
            "all_expected_amounts_calculated":sum(bool(r["all_expected_amounts_calculated"]) for r in rows if r["expected"] == "오류"),
+           "exact_journal_entry_cases":sum(r["journal_entries"]["exact_match"] for r in rows if r["expected"] == "오류"),
            "non_transaction_cases": [{k: c.get(k) for k in ["case_id", "customer_name", "reason", "review_opinion"]}
                                      for c in cases if not c["transactions"]],
            "rag": "Current retrieve_node returns []; not an integrated retrieval evaluation",

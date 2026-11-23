@@ -180,6 +180,9 @@ class CalculationResultInput(BaseModel):
     source_file_ids: list[str] = Field(default_factory=list)
     evidence_reference_ids: list[str] = Field(default_factory=list)
     explanation: str | None = None
+    finding_id: str | None = None
+    journal_entry: dict[str, str] | None = None
+    input_calculation_ids: dict[str, str] = Field(default_factory=dict)
 
 
 class CalculationBundle(BaseModel):

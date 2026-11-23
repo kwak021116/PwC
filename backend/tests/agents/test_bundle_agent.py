@@ -144,7 +144,8 @@ def test_answer_checks_quotes_amount_coverage_and_ledger():
 
 def test_amount_must_stay_within_the_transactions_unless_unrecorded():
     s = session()
-    too_big = _finding(assertion="cutoff", txn_ids=["T1"], calc=calc("source_amount", source_amount="1200000"))
+    too_big = _finding(assertion="cutoff", txn_ids=["T1"], calc=calc("source_amount", source_amount="1200000"),
+                       quotes=[{"file": "e.pdf", "page": 1, "text": "대가 1,200,000원 선지급"}])
     assert "보다 큼" in check_answer(s, _answer(too_big), last=False)[1][0]
 
 
