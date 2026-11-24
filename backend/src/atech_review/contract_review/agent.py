@@ -1504,6 +1504,11 @@ def _call_failure(exc: BaseException, width: int = 160) -> str:
     return f"{type(exc).__name__}: {detail}" if detail else type(exc).__name__
 
 
+def _refused(exc: BaseException) -> bool:
+    """OpenAI가 프롬프트를 정책 위반 의심으로 거절한 400 (code invalid_prompt)."""
+    return getattr(exc, "code", None) == "invalid_prompt" or "invalid_prompt" in str(exc)
+
+
 def _attempt_findings(s: Session, raw: dict[str, Any], width: int = 160) -> list[dict[str, Any]]:
     """시도 기록용 응답 요약. 인용마다 원문에서 확인됐는지 함께 남긴다 (판정에는 쓰지 않는다)."""
     out = []
@@ -1543,7 +1548,7 @@ def review_bundle(unit: ReviewUnit, txns: list[Transaction], matching: MatchingR
     usd, calls, errors, opened = 0.0, 0, [], False
     checked: list[Checked] = []
     dropped: list[str] = []
-    attempts, failures = 0, 0
+    attempts, failures, refusals = 0, 0, 0
     answered: dict[str, Any] | None = None  # 코드 검증까지 받은 직전 답
     while True:
         prompt = head
@@ -1557,6 +1562,12 @@ def review_bundle(unit: ReviewUnit, txns: list[Transaction], matching: MatchingR
         except Exception as exc:  # noqa: BLE001 — 한 묶음이 실패해도 나머지는 계속, 실패한 묶음은 사람에게
             reason = _call_failure(exc)
             log.append(ReviewAttempt(attempt=len(log) + 1, call_error=reason))
+            if _refused(exc):
+                # OpenAI 프롬프트 검사가 거절(invalid_prompt). 같은 요청도 다시 보내면 대개 통과한다
+                refusals += 1
+                if refusals <= acfg.get("refusal_retries", 0):
+                    continue
+                reason = f"OpenAI 프롬프트 검사 거절, 판단 아님 ({refusals}회 연속) — {reason}"
             if answered is not None:
                 # 재질문 호출만 실패했다: 이미 받은 답을 버리지 않고 마지막 시도로 검증한다
                 # (검증을 통과하지 못한 오류 의심은 기존 규칙대로 회계사 확인).
@@ -1564,7 +1575,7 @@ def review_bundle(unit: ReviewUnit, txns: list[Transaction], matching: MatchingR
                 dropped = [*last_notes, f"재질문 호출 실패로 직전 답을 최종 검증함 ({reason})"]
                 break
             failures += 1
-            if not isinstance(exc, BudgetExceeded) and failures <= acfg.get("call_retries", 0):
+            if not isinstance(exc, BudgetExceeded) and not _refused(exc) and failures <= acfg.get("call_retries", 0):
                 continue  # 같은 요청을 한 번 더 보낸다 (일시 오류 재시도는 llm_runtime이 이미 함)
             return [], [], f"묶음 판단 호출 실패 ({reason})", dropped, usd, calls
         usd, calls = usd + cost, calls + 1
