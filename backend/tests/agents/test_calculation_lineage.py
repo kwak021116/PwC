@@ -428,3 +428,32 @@ def test_company_wide_policy_row_without_any_target_header_is_accepted_only_in_c
     s.common_files = {"policy.pdf"}
     found, problems = _value_sources(s, [row], ["Q1"])
     assert found and not problems
+
+
+def test_value_row_naming_only_another_target_is_rejected_even_in_a_common_document():
+    from atech_review.contract_review.agent import _value_sources
+    s = shared_session()
+    other = s.ledger[0].model_copy(update={"txn_id": "Q9", "counterparty_name": "주식회사 거래처나",
+                                           "contract_no": "K-9"})
+    s.ledger = [*s.ledger, other]
+    s.pages["policy.pdf"] = {1: chr(10).join(["회계정책", "선수금",
+                                              "거래처나 선급금 순액 1,100,000원은 선수금에 보유"])}
+    s.shared_files = s.common_files = {"policy.pdf"}
+    row = {"value": "1100000", "file": "policy.pdf", "page": 1,
+           "text": "거래처나 선급금 순액 1,100,000원은 선수금에 보유"}
+    found, problems = _value_sources(s, [row], ["Q1"])
+    assert not found and "구간에 있지 않음" in problems[0]  # 머리글이 없어도 행이 다른 거래처를 가리킨다
+
+
+@pytest.mark.parametrize("header,ok", [("거래처A의 보증", True), ("거래처나의 보증", False),
+                                       ("거래처나는 보증", False)])
+def test_header_name_followed_by_a_particle_is_recognised(header, ok):
+    from atech_review.contract_review.agent import _value_sources
+    s = shared_session()
+    other = s.ledger[0].model_copy(update={"txn_id": "Q9", "counterparty_name": "거래처나", "contract_no": "K-9"})
+    s.ledger = [*s.ledger, other]
+    s.pages["close.pdf"] = {1: chr(10).join([header, "기장 충당부채", "1,100,000"])}
+    s.common_files = {"close.pdf"}  # 머리글을 못 알아보면 공통 문서로 통과해 버리는 경우
+    found, _ = _value_sources(s, [{"value": "1100000", "file": "close.pdf", "page": 1,
+                                   "text": "기장 충당부채\n1,100,000"}], ["Q1"])
+    assert bool(found) is ok

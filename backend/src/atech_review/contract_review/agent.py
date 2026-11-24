@@ -889,21 +889,34 @@ def _other_marks(s: Session, marks: list[str]) -> set[str]:
     return {m.strip() for m in out if len(m.strip()) >= 2} - own
 
 
+_PARTICLE = r"(?:으로|에서|의|은|는|이|가|을|를|와|과|에|로|도|만)?"  # 이름 뒤에 붙는 조사
+
+
+def _mentions(mark: str, text: str) -> bool:
+    """식별자가 낱말로 적혀 있는가. 거래처명 뒤 조사('다온오토메이션의')는 허용하고 더 긴 이름의 일부는 받지 않는다."""
+    mark = re.sub(r"\s+", "", unicodedata.normalize("NFC", mark))
+    pattern = r"\s*".join(re.escape(c) for c in mark)
+    return bool(mark and re.search(r"(?<![\w-])" + pattern + _PARTICLE + r"(?![\w-])",
+                                   unicodedata.normalize("NFC", text)))
+
+
 def _names_target(s: Session, quote: Quote, row: str, marks: list[str]) -> bool:
-    """여러 대상이 실린 문서의 값 행이 판정 대상의 것인가. 행에 식별자가 없으면 같은 쪽에서 위로 올라가며
-    처음 만나는 식별자 줄(머리글)을 본다: 판정 대상의 것이면 인정, 다른 거래의 것이면 거절.
+    """여러 대상이 실린 문서의 값 행이 판정 대상의 것인가. 행에 판정 대상의 식별자가 있으면 인정, 다른 거래의
+    식별자만 있으면 거절. 행에 식별자가 없으면 같은 쪽에서 위로 올라가며 처음 만나는 식별자 줄(머리글)을 본다.
     어느 식별자도 없으면 공통 문서(회사 정책 등)의 전사 규정 행만 인정한다."""
-    if any(_literal_token(m, row) for m in marks):
+    if any(_mentions(m, row) for m in marks):
         return True
+    others = _other_marks(s, marks)
+    if any(_mentions(m, row) for m in others):
+        return False
     page = unicodedata.normalize("NFC", (s.pages.get(quote.file_name) or {}).get(quote.page) or "")
     at = page.find(unicodedata.normalize("NFC", row))
     if at < 0:
         return False
-    others = _other_marks(s, marks)
     for line in reversed(page[:at].splitlines()[-HEADER_LOOKBACK_LINES:]):
-        if any(_literal_token(m, line) for m in marks):
+        if any(_mentions(m, line) for m in marks):
             return True
-        if any(_literal_token(m, line) for m in others):
+        if any(_mentions(m, line) for m in others):
             return False
     return quote.file_name in s.common_files  # 공통 문서에서 어느 대상의 머리글도 없으면 전사 규정
 
