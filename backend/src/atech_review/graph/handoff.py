@@ -55,7 +55,7 @@ class Routed:
 # ── 인용 → 원문 구간 ──────────────────────────────────────────────────
 def _fragments(text: str) -> list[str]:
     """2번 원문 대조와 같은 규칙으로 인용을 조각낸다 (표의 칸을 이어 적은 인용)."""
-    parts = [p.strip() for p in re.split(r"[;|/\n…]+|\.{3,}|,\s+", text) if len(re.sub(r"\s", "", p)) >= 4]
+    parts = [p.strip() for p in re.split(r"[;|/\n…]+|\.{3,}|,\s+", text) if p.strip()]
     return parts or [text]
 
 
@@ -82,8 +82,29 @@ class _Refs:
         if q.page is None:
             return []
         page = self.page_text(q.file_name, q.page)
+        # 연속 원문은 표의 열·0원·계정명을 포함한 하나의 근거로 유지한다.
+        whole = source_span(q.text, page) if page is not None else None
+        parts = [whole] if whole else _fragments(q.text)
+        if not whole and page is not None:
+            # 불연속 인용도 원문 순서대로 찾아 하나의 구간으로 묶는다. 짧은 숫자를 다른 행에서 찾지 않는다.
+            chars = [(c.casefold(), i) for i, c in enumerate(page) if not c.isspace()]
+            body = "".join(c for c, _ in chars)
+            cursor, start, end = 0, None, None
+            for part in parts:
+                key = "".join(c.casefold() for c in part if not c.isspace())
+                at = body.find(key, cursor)
+                if at < 0:
+                    start = None
+                    break
+                start = at if start is None else start
+                end = cursor = at + len(key)
+            if start is not None and end is not None:
+                span = page[chars[start][1]:chars[end-1][1]+1]
+                parts = [span] if len(span) <= max(512, 4*len(q.text)) else [q.text]
+            else:
+                parts = [q.text]  # 순서를 입증하지 못하면 인용을 보존해 검수에서 실패하게 한다.
         ids = []
-        for frag in _fragments(q.text):
+        for frag in parts:
             span = source_span(frag, page) if page is not None else None
             text = span or frag  # 원문에서 못 찾으면 그대로 넘기고 4번 대조에 맡긴다
             key = (q.file_name, q.page, text)
@@ -105,19 +126,27 @@ def _txn_input(t: Transaction) -> TransactionInput:
 
 def finding_row(f: Finding) -> dict:
     row = {"assertion": ASSERTION_LABELS[f.assertion], "status": STATUS_LABELS[f.status], "summary": f.summary,
-           "txn_ids": f.txn_ids}
+           "txn_ids": f.txn_ids, "scope": f.scope}
     if f.missing_item:
         row["missing_item"] = f.missing_item
     if f.judgment_point:
         row["judgment_point"] = f.judgment_point
+    for name in ("expected", "recorded", "main_entry", "recorded_account", "recorded_basis", "condition_assessment", "condition_evidence", "entry_scope", "occurrence_basis", "shared_event_id"):
+        if getattr(f, name) is not None:
+            row[name] = getattr(f, name)
+    for name in ("finding_id", "journal_entry", "account_bases", "treatment_relation"):
+        value = f.model_dump(mode="json")[name]
+        if value is not None:
+            row[name] = value
     return row
 
 
 def adjustment_key(review_id: str, f: Finding | Adjustment) -> tuple:
-    return review_id, f.assertion, tuple(f.txn_ids)
+    return review_id, f.assertion, tuple(f.txn_ids), f.finding_id
 
 
-def _calculation(adjs: list[Adjustment], case_ids: set[str]) -> CalculationBundle:
+def _calculation(adjs: list[Adjustment], case_ids: set[str],
+                 finding_refs: dict[str, list[str]] | None = None) -> CalculationBundle:
     """계산 단계 → 3·4번 계산 결과. Case 밖 거래를 쓰는 계산은 넘기지 않는다 (4번이 Case 원장으로 다시 계산한다)."""
     results = []
     for a in adjs:
@@ -134,17 +163,26 @@ def _calculation(adjs: list[Adjustment], case_ids: set[str]) -> CalculationBundl
                 calculation_id=f"{a.calc_id}-{k}", name=step.name, status="Completed", operation=step.operation,
                 inputs=step.inputs, formula=a.formula, result=step.result,
                 source_transaction_ids=[i for i in step.txn_ids if i in case_ids],
+                finding_id=a.finding_id,
+                journal_entry=a.journal_entry.model_dump() if a.journal_entry else None,
+                evidence_reference_ids=(finding_refs or {}).get(a.finding_id or "", []),
+                input_calculation_ids={path: f"{a.calc_id}-{index}" for path, index in step.input_refs.items()},
                 explanation=f"{a.effect}" + (" · 수정 금액" if step.final else "")))
-    return CalculationBundle(status="Completed" if results else "Skipped", required=bool(results), results=results)
+    status = "Completed" if results and all(r.status == "Completed" for r in results) else "Skipped"
+    return CalculationBundle(status=status, required=bool(results), results=results)
 
 
 def _package(case_id: str, r: BundleReview, txns: list[Transaction], findings: list[Finding],
              page_text: PageText, closing: date, run_id: str | None,
              adjs: list[Adjustment] | None = None) -> ReviewPackage:
     refs = _Refs(case_id, page_text)
+    finding_refs = {}
     for f in findings:
+        ids = []
         for q in f.evidence:
-            refs.add(q, f"{ASSERTION_LABELS[f.assertion]} 근거 인용")
+            ids.extend(refs.add(q, f"{ASSERTION_LABELS[f.assertion]} 근거 인용"))
+        if f.finding_id:
+            finding_refs[f.finding_id] = list(dict.fromkeys(ids))
     status = "Sufficient" if refs.items else "Insufficient"
     notes = [] if refs.items else ["판정 근거 인용이 없어 원문으로 확인할 수 없음"]
     flagged = sorted({f"{ASSERTION_LABELS[f.assertion]} {STATUS_LABELS[f.status]}" for f in findings})
@@ -162,7 +200,7 @@ def _package(case_id: str, r: BundleReview, txns: list[Transaction], findings: l
         # 유형별 필수 근거가 없는 범용 유형(evidence_only)으로 넘긴다 (3·4번 담당과 합의 필요)
         evidence_review=EvidenceReviewInput(status=status, review_type="evidence_only", references=refs.items,
                                             conditions=[], missing_items=[], notes=notes),
-        calculation=_calculation(adjs or [], {t.txn_id for t in txns}),
+        calculation=_calculation(adjs or [], {t.txn_id for t in txns}, finding_refs),
     )
 
 
@@ -194,6 +232,7 @@ def route(txns: list[Transaction], review: ContractReviewResult, closing: date, 
         issues = [f for f in flagged if f.status == "issue"]
         # LLM은 오류를 유지했는데 코드 검증(원장 확인·금액식·전제)을 끝까지 통과하지 못함: 통과시키지 않고 회계사가 확인
         unsure = [f for f in issues if (a := calcs.get(adjustment_key(r.review_id, f))) and a.status == "review"]
+        # 검증되지 않은 부수 분개가 검증된 주 분개의 계산 상태를 덮지 않도록 기존 인계 경계를 유지한다.
         if unsure:
             notes = dict.fromkeys(calcs[adjustment_key(r.review_id, f)].formula[:160] for f in unsure)
             out.human.append({**base, "state": REVIEW, "reason": "오류 의심, 코드 검증과 엇갈림 (회계사 확인): "

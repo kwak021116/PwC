@@ -147,16 +147,16 @@ def test_line_without_amount_links_by_unique_date():
     assert [lk.txn_id for lk in out.links] == ["T1"] and not out.ambiguous
 
 
-def test_zero_amount_line_is_not_verifiable():
-    """'장려금 미반영 / 0' 같은 줄은 금액으로 못 잇고, 고른 답을 검증할 수도 없다 (에이전트 답은 제안으로만)."""
+def test_unmatched_zero_transaction_is_not_a_missing_amount():
+    """거래로 분류된 0원을 버리거나 미상으로 취급하지 않는다. 기장 상태는 별도 분류한다."""
     txns = [txn("T1", 100, date(2026, 1, 20), contract_no=None), txn("T2", 100, date(2026, 2, 20), contract_no=None)]
     note = DocumentLine(counterparty=PARTY_A, amount=0, description="장려금 미반영")
     blank = DocumentLine(amount=0, description="거래처 없는 기록 없음 확인")
     out = link_by_code(txns, {"s.pdf": doc("s.pdf", kind="summary", lines=[note, blank])})
-    assert not out.links and len(out.ambiguous) == 1  # 거래처 없는 줄은 가릴 단서가 없어 빠짐
+    assert not out.links and len(out.ambiguous) == 2  # 0원 거래도 후보가 없으면 확인 대상으로 보존
     assert not verifiable(out.ambiguous[0].line, txns[:1], txns)
     by_id = {t.txn_id: t for t in txns}
-    assert check_choice(out.ambiguous[0], ["T1", "T2"], {"T1", "T2"}, by_id) is None  # 금액 0은 합계를 따지지 않는다
+    assert "합계" in check_choice(out.ambiguous[0], ["T1", "T2"], {"T1", "T2"}, by_id)  # 0과 미상을 구분한다
 
 
 def test_summary_period_sum_and_zero_lines():

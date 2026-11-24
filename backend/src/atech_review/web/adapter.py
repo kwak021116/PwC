@@ -75,18 +75,21 @@ def _finding_refs(case_id: str, findings: list[Any]) -> list[dict]:
 def _primary(calcs: list[dict]) -> dict | None:
     final = [c for c in calcs if c.get("status") == "Completed" and "수정 금액" in (c.get("explanation") or "")]
     done = [c for c in calcs if c.get("status") == "Completed"]
-    return (final or done or calcs or [None])[-1]
+    # 복수 분개를 더하면 수익 취소·원가 복구 등을 중복 합산한다. 가장 큰 최종 분개를 대표값으로 표시한다.
+    if final:
+        return max(final, key=lambda c: abs(c.get("result") or 0))
+    return (done or calcs or [None])[-1]
 
 
 def verified_amount(state: dict, review_id: str | None, txn_ids: set[str]) -> int | None:
-    """2번이 코드로 검증을 마친(done) 수정 금액: 그 검토 단위에서 이 Case 거래에 걸린 판정의 금액을 더한다. 없으면 None.
+    """2번 검증 금액 중 가장 큰 최종 분개를 대표값으로 삼는다. 분개 합계·손익 영향은 아니다.
     의견 생성 Case의 조정 후보가 비었을 때만 쓴다 (case_dto). 의견 생성 계산이 "수정 금액"을 정했으면 그것이 우선."""
     review = state.get("review")
     if not review_id or not review:
         return None
     amounts = [a.amount for a in review.adjustments
-               if a.review_id == review_id and a.status == "done" and a.amount is not None and set(a.txn_ids) & txn_ids]
-    return sum(amounts) if amounts else None
+               if a.review_id == review_id and a.status == "done" and a.amount is not None and set(a.txn_ids) <= txn_ids]
+    return max(amounts, key=abs) if amounts else None
 
 
 def _status(item: dict, queued: bool, decision: str | None) -> str:
@@ -97,12 +100,20 @@ def _status(item: dict, queued: bool, decision: str | None) -> str:
 
 
 # 검토 사유: Case가 목록에 오른 이유. 목록 열과 요약 분류가 같은 말을 쓴다 (docs/회계사-검토-흐름.md)
-REASONS = ("Adjust", "Judge", "Data", "Link")  # 조정 후보 · 판단 필요 · 자료 필요 · 연결 확인 (앞이 우선)
+REASONS = ("Adjust", "Judge", "Data", "Link", "Normal")
+
+
+def normal_closed(c: dict) -> bool:
+    return (c.get("status") == "Closed" and c.get("human_decision") == "NotRequired"
+            and c.get("processing_state") == "Completed"
+            and (c.get("control_review") or {}).get("disposition") == "Pass")
 
 
 def review_reason(c: dict) -> str:
     """조정 금액을 냈으면 조정 후보, 자료가 없어 못 봤으면 자료 필요,
     0번 대사·1번 매칭이 넘긴 나머지(미해결·안 이어진 문서·빈 계약)는 연결 확인, 그 밖(2번이 넘김)은 판단 필요."""
+    if normal_closed(c):
+        return "Normal"
     if c.get("adjustment_amount_krw"):
         return "Adjust"
     if c["case_id"].startswith("1번-자료요청") or c.get("missing_items"):
@@ -178,10 +189,21 @@ def case_dto(item: dict, state: dict, run: dict, files: list[dict], decisions: d
     issue = issue_label(cid, issue, bundle)
     rows = [transaction(t, files) for t in txns]
     primary = _primary(calcs)
-    final = primary if primary and "수정 금액" in (primary.get("explanation") or "") else None
+    control = agent.get("control_review") or {}
+    rework = agent.get("processing_state") in {"Rework", "Failed"} or control.get("disposition") == "Rework"
+    final = primary if primary and primary.get("status") == "Completed" and "수정 금액" in (primary.get("explanation") or "") else None
     # 조정 후보: 의견 생성 계산이 정한 수정 금액, 없으면 2번 검증 금액 (의견 생성 Case만. 2번이 사람에게 넘긴 항목은
     # 코드 검증과 엇갈려 넘어온 것이라 금액을 붙이지 않는다. 같은 거래의 의견 생성 Case와 겹쳐 두 번 세지 않게)
     verified = verified_amount(state, bundle, {r["transaction_id"] for r in rows}) if package else None
+    provisional = final["result"] if final else verified
+    # 재작업·자료 부족은 검산 전 잠정액을 조정 후보 합계에 넣지 않는다.
+    auto_closed = accounting.get("status") == "Closed" and not decision
+    blocked = auto_closed or rework or bool(missing) or evidence_state == "Insufficient" or (package and package["calculation"].get("status") != "Completed")
+    actions = ACTIONS if queued and not decision and waiting else []
+    if agent.get("allowed_actions") is not None:
+        actions = [a for a in actions if a in agent["allowed_actions"]]
+    if agent.get("processing_state") == "Failed":
+        actions = [a for a in actions if a == "CreateRequest"]
     first = rows[0] if rows else {}
     parties = list(dict.fromkeys(r["customer_name"] for r in rows if r["customer_name"]))
     if len(parties) > 1:  # 여러 거래처에 걸친 항목 (예: 문서 없는 거래 전체)
@@ -192,15 +214,17 @@ def case_dto(item: dict, state: dict, run: dict, files: list[dict], decisions: d
     return {
         "run_id": run["run_id"], "case_id": cid, "case_version": 1, "bundle": bundle,
         "customer_code": first.get("customer_code"), "customer_name": first.get("customer_name") or "-",
-        "issue": issue, "accounting_issue": accounting.get("issue"),
+        "issue": "정상 종결" if auto_closed and not rework and control.get("disposition") == "Pass" else issue,
+        "screening_issue": issue, "accounting_issue": accounting.get("issue"),
         "transaction_amount_krw": sum(r["amount_krw"] for r in rows),
-        "adjustment_amount_krw": final["result"] if final else verified,
+        "adjustment_amount_krw": None if blocked else provisional,
+        "provisional_adjustment_amount_krw": provisional,
         "risk": accounting.get("risk") or "Not Assessed", "evidence": evidence_state, "status": status,
         "human_decision": decision or ("Awaiting" if queued else "NotRequired"),
-        "processing_state": "WaitingHuman" if queued and not decision else "Completed",
+        "processing_state": agent.get("processing_state", "WaitingHuman") if queued and not decision else "Completed",
         "linked_transaction_count": len(rows), "evidence_summary": [reason] if reason else [],
         "evidence_links": _links(refs, files, extra),
-        "allowed_actions": ACTIONS if queued and not decision and waiting else [],
+        "allowed_actions": actions,
         "action": accounting.get("action") or (f"회계사 검토: {reason}" if reason else "결과를 확인하세요."),
         "review_opinion": opinion or "-", "selection_reason": selection, "missing_items": missing,
         "transactions": rows,

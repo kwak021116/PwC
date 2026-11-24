@@ -1,0 +1,169 @@
+"""공통 머리글과 행의 근거를 분리한다. 실제 데이터셋의 이름·금액은 사용하지 않는다."""
+from datetime import date
+
+import pytest
+from test_accounting_context import make_result, txn
+
+from atech_review.config import load_yaml
+from atech_review.matching.context import attach_accounting_contexts
+from atech_review.matching.documents import has_month, has_number, interpret_document, verify_facts
+from atech_review.matching.link import _match_line
+from atech_review.matching_schema import DocumentLine
+
+
+def test_numeric_cells_never_merge_across_lines():
+    text = "자산0\n12,000,000\n충당금0\n35,000,000"
+    assert has_number(text, 0) and has_number(text, 12_000_000) and has_number(text, 35_000_000)
+    assert not has_number(text, 1235_000_000)
+    assert has_number("1 234 567원", 1_234_567)
+    assert not has_number("12\n345", 12345)
+
+
+def test_month_range_allows_omitted_first_unit():
+    assert has_month("2031년 2~8월", date(2031, 2, 1))
+    assert has_month("2031년 2~8월", date(2031, 8, 1))
+    assert not has_month("2031년 2~8월", date(2031, 1, 1))
+
+
+def test_verified_common_header_can_supply_party_contract_and_year():
+    header = "거래처 해당거래처\n관련 계약 K-A\n확인 범위 2031년 결산"
+    row = "기장 충당금\n0원"
+    raw = {"kind": "summary", "counterparties": ["해당거래처"], "contract_nos": ["K-A"],
+           "lines": [dict(kind="accounting_state", counterparty="해당거래처", contract_no="K-A",
+                          scope_year=2031, amount=0, scope_quote=row, scope_context=[header])]}
+    doc = verify_facts(raw, f"{header}\n{row}", "statement.pdf", [], ["해당거래처"])
+    assert doc.lines[0].scope_error is None
+    result, facts, _ = make_result([txn("X")], doc.lines)
+    assert not attach_accounting_contexts(result, facts)
+    assert result.bundles[0].accounting_contexts[0].line.scope_context == [header]
+
+
+@pytest.mark.parametrize("header,year", [("2034-12-31 마감 기준",2034), ("as of 2038/06/30",2038),
+                                       ("2034년 및 2035년 결산",None), ("작성일 2034-12-31",None)])
+def test_missing_year_uses_only_unambiguous_verified_closing_header(header, year):
+    row = "거래처Z / 기장 충당금 / 0원"
+    raw = {"kind":"summary", "counterparties":["거래처Z"], "lines":[dict(kind="accounting_state",
+           counterparty="거래처Z", scope_year=None, amount=0, scope_quote=row, scope_context=[header])]}
+    line = verify_facts(raw, f"{header}\n{row}", "source.pdf", []).lines[0]
+    assert line.scope_year == year
+    if year is None:
+        assert line.scope_error
+
+
+def test_other_party_row_cannot_be_inherited_as_a_header():
+    first = "거래처A 2031년 기장 7원"
+    second = "거래처B 2030년 기장 0원"
+    raw = {"kind": "summary", "counterparties": ["거래처A", "거래처B"], "lines": [
+        dict(kind="accounting_state", counterparty="거래처A", scope_year=2031, amount=7, scope_quote=first),
+        dict(kind="accounting_state", counterparty="거래처A", scope_year=2031, amount=0,
+             scope_quote=second, scope_context=[first])]}
+    doc = verify_facts(raw, f"{first}\n{second}", "s.pdf", [], ["거래처A", "거래처B"])
+    assert doc.lines[0].scope_error is None
+    assert doc.lines[1].scope_error and "충돌" in doc.lines[1].scope_error
+
+
+def test_rewritten_quote_does_not_pass_even_when_all_words_exist():
+    row = "해당거래처\n기장 충당금\n0원"
+    raw = {"kind": "summary", "lines": [dict(kind="accounting_state", counterparty="해당거래처",
+           amount=0, scope_year=2031, scope_quote="해당거래처 - 기장 충당금 - 0원")]}
+    assert verify_facts(raw, f"2031년\n{row}", "s.pdf", []).lines[0].scope_error
+
+
+@pytest.mark.parametrize("month", [2, 5, 9])
+def test_repeated_amount_is_matched_by_provided_month_not_invoice_date(month):
+    header = "대상 해당거래처\n관련 계약 K-A\n2031년 서비스"
+    row = f"{month}월\n당월 이행 완료\n170원"
+    import calendar
+    raw = {"kind": "evidence", "contract_nos": ["K-A"], "counterparties": ["해당거래처"], "lines": [
+        dict(kind="transaction", counterparty="해당거래처", amount=170,
+             period_from=f"2031-{month:02d}-01", period_to=f"2031-{month:02d}-{calendar.monthrange(2031, month)[1]}",
+             scope_quote=row, scope_context=[header])]}
+    line = verify_facts(raw, f"{header}\n{row}", "s.pdf", []).lines[0]
+    assert line.is_period and not line.scope_error
+    txns = [txn(str(m)).model_copy(update={"date": date(2031, m, 10)}) for m in [2, 5, 9]]
+    hit, _ = _match_line(line, txns)
+    assert [t.txn_id for t in hit] == [str(month)]
+
+
+def test_invalid_scope_does_not_become_a_transaction_match():
+    line = DocumentLine(kind="transaction", amount=170, scope_error="원문 검증 실패")
+    assert _match_line(line, [txn("X")])[0] is None
+
+
+def test_failed_quote_gets_one_grounded_retry(monkeypatch, tmp_path):
+    from atech_review.document_reader import DocumentPage, DocumentRecord
+    from atech_review.matching import documents
+    row = "해당거래처 2031년 기장 충당금 0원"
+    record = DocumentRecord(file_name="s.pdf", pages=[DocumentPage(page=1, text=row)])
+    monkeypatch.setattr(documents, "read_pdf", lambda _: record)
+    calls = []
+
+    def ask(*args):
+        calls.append(args)
+        return {"kind": "summary", "lines": [dict(kind="accounting_state", counterparty="해당거래처",
+                scope_year=2031, amount=0, scope_quote=row if len(calls)>1 else "틀린 인용")]}, 0.001
+
+    cfg = load_yaml("matching.yaml")
+    facts, _, usd = interpret_document(tmp_path / "s.pdf", [], cfg, ask, cache_dir=None)
+    assert len(calls) == 2 and "검증 실패" in calls[1][1]
+    assert not facts.lines[0].scope_error and usd == pytest.approx(0.002)
+
+
+def test_retry_cannot_silently_delete_unresolved_booking_state(monkeypatch, tmp_path):
+    from atech_review.document_reader import DocumentPage, DocumentRecord
+    from atech_review.matching import documents
+    record = DocumentRecord(file_name="s.pdf", pages=[DocumentPage(page=1, text="기장 상태 0원")])
+    monkeypatch.setattr(documents, "read_pdf", lambda _: record)
+    calls = []
+
+    def ask(*args):
+        calls.append(args)
+        return {"kind": "summary", "lines": [] if len(calls)>1 else [dict(
+            kind="accounting_state", amount=0, scope_quote="원문에 없는 인용")]}, 0.0
+
+    facts, _, _ = interpret_document(tmp_path / "s.pdf", [], load_yaml("matching.yaml"), ask, cache_dir=None)
+    assert len(calls) == 2 and len(facts.lines) == 1 and facts.lines[0].scope_error
+
+
+def test_missing_scope_is_a_validation_failure_even_when_quote_is_exact():
+    header = "확인 범위 2031년"
+    row = "해당거래처 기장 충당금 0원"
+    raw = {"kind": "summary", "lines": [dict(kind="accounting_state", counterparty="해당거래처",
+           amount=0, scope_quote=row, scope_context=[header])]}
+    assert verify_facts(raw, f"{header}\n{row}", "s.pdf", []).lines[0].scope_error
+
+
+def test_unbooked_month_state_can_belong_to_contract_without_fabricating_a_transaction():
+    from test_accounting_context import state
+    line = state(period_from=date(2031, 12, 1), period_to=date(2031, 12, 31))
+    result, facts, _ = make_result([txn("EARLIER")], [line])
+    assert not attach_accounting_contexts(result, facts)
+    context = result.bundles[0].accounting_contexts[0]
+    assert context.txn_ids == [] and context.line.period_from.month == 12
+    assert result.bundles[0].txn_ids == ["EARLIER"]
+
+
+def test_wrong_year_is_not_attached_as_an_unbooked_month():
+    from test_accounting_context import state
+    line = state(year=2032, period_from=date(2032, 12, 1), period_to=date(2032, 12, 31))
+    result, facts, _ = make_result([txn("EARLIER")], [line])
+    assert attach_accounting_contexts(result, facts)
+    assert not result.bundles[0].accounting_contexts
+
+
+def test_single_subject_form_can_put_applicability_after_its_amount():
+    row = "월 사용료 170원"
+    header = "거래처 해당거래처\n계약 K-A"
+    applicability = "적용기간 2031-02-01~2032-01-31"
+    raw = {"kind": "evidence", "counterparties": ["해당거래처"], "contract_nos": ["K-A"],
+           "lines": [dict(kind="transaction", counterparty="해당거래처", contract_no="K-A", amount=170,
+                          scope_quote=row, scope_context=[header, applicability])]}
+    doc = verify_facts(raw, f"{header}\n{row}\n{applicability}", "s.pdf", [])
+    assert not doc.lines[0].scope_error
+
+
+def test_transaction_with_a_verified_voucher_id_is_not_extracted_twice():
+    row = "T-77 해당거래처 공급가액 170원"
+    raw = {"kind": "evidence", "lines": [dict(kind="transaction", amount=170, scope_quote=row)]}
+    doc = verify_facts(raw, row, "s.pdf", ["T-77"])
+    assert doc.txn_ids == ["T-77"] and not doc.lines

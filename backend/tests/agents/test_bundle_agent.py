@@ -101,7 +101,7 @@ def _finding(**kw):
             "expected": "장려금 39,000원 계상", "recorded": "원장에 장려금 없음", "decisive_fact": None,
             "main_entry": "판매장려금 / 미지급금",
             "judgment_point": None,
-            "quotes": [{"file": "c.pdf", "page": 1, "text": "전체 금액의 3%를 장려금으로 지급한다"}],
+            "quotes": [{"file": "c.pdf", "page": 1, "text": "연간 구매금액이 1,000,000원을 초과하면 전체 금액의 3%를 장려금으로 지급한다"}],
             "calc": INCENTIVE_CALC, "ledger_check": NO_HIT, "missing_item": None} | kw
 
 
@@ -144,13 +144,14 @@ def test_answer_checks_quotes_amount_coverage_and_ledger():
 
 def test_amount_must_stay_within_the_transactions_unless_unrecorded():
     s = session()
-    too_big = _finding(assertion="cutoff", txn_ids=["T1"], calc=calc("source_amount", source_amount="1200000"))
+    too_big = _finding(assertion="cutoff", txn_ids=["T1"], calc=calc("source_amount", source_amount="1200000"),
+                       quotes=[{"file": "e.pdf", "page": 1, "text": "대가 1,200,000원 선지급"}])
     assert "보다 큼" in check_answer(s, _answer(too_big), last=False)[1][0]
 
 
 def test_accuracy_issue_is_rejected_when_the_ledger_amount_is_in_its_evidence():
     s = session()
-    raw = _answer(_finding(txn_ids=["T3"], assertion="accuracy", calc=calc("source_amount", source_amount="1200000"),
+    raw = _answer(_finding(txn_ids=["T3"], assertion="accuracy", calc=calc("amount_diff", evidence_amount="1200000"),
                            quotes=[{"file": "e.pdf", "page": 1, "text": "대가 1,200,000원 선지급"}]))
     out, errors, _ = check_answer(s, raw, last=False)
     assert not out and "증빙 원문에 있음" in errors[0]
@@ -182,7 +183,7 @@ def test_issue_must_show_expected_vs_recorded_ledger_check_and_positive_amount()
     s = session()
     errors = check_answer(s, _answer(_finding(expected=None)), last=False)[1]
     assert "expected" in errors[0]
-    errors = check_answer(s, _answer(_finding(assertion="valuation", ledger_check=None)), last=False)[1]
+    errors = check_answer(s, _answer(_finding(assertion="completeness", ledger_check=None)), last=False)[1]
     assert "ledger_check" in errors[0]  # 원장에 없다는 판정은 원장 확인이 필수
     errors = check_answer(s, _answer(_finding(main_entry="")), last=False)[1]
     assert "findings에서 뺄 것" in errors[0]  # 바로잡을 분개가 없으면 오류가 아니라고 알려 준다
@@ -205,7 +206,9 @@ def test_agent_picks_a_calculation_type_and_code_computes_the_amount():
     with pytest.raises(ValueError, match="전제"):  # 기준을 넘지 않으면 장려금 오류가 성립하지 않음
         run_calc(s, INCENTIVE_CALC | {"txn_ids": ["T1"]})
     out, errors, _ = check_answer(s, _answer(_finding(calc=calc("none"))), last=False)  # 정할 수 없다고 하면
-    assert not errors and "정해진 계산 종류" in out[0].amount_error  # 다시 묻지 않고 바로 회계사 확인
+    assert errors and "calc none" in errors[0] and not out
+    out, errors, _ = check_answer(s, _answer(_finding(calc=calc("none"))), last=True)
+    assert not errors and "정해진 계산 종류" in out[0].amount_error
 
 
 ESTIMATE_PAGE = ("지급 10,000,000원 3회 연말 후급, 할인율 4%. 기장 20,000,000원. "

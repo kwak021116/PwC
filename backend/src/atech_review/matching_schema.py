@@ -48,7 +48,7 @@ KIND_TO_ROLE: dict[str, str] = {
 
 
 class DocumentLine(BaseModel):
-    """문서에 적힌 거래 한 줄 또는 기간 합계 한 줄 (전표번호가 없는 문서에서만 뽑는다)."""
+    """거래 내역과 계약·기간 단위의 기장 상태를 구분한다. 0은 미상(None)이 아니다."""
 
     counterparty: str | None = None
     description: str | None = None
@@ -57,8 +57,13 @@ class DocumentLine(BaseModel):
     date: dt.date | None = None  # 필드 이름이 date라 타입은 dt.date로 쓴다
     period_from: dt.date | None = None
     period_to: dt.date | None = None
-    # transaction: 거래·이행 한 건 또는 기간 합계. other: 잔액·충당금·이자·회수 예정액처럼 거래 금액이 아닌 숫자
-    kind: Literal["transaction", "other"] = "transaction"
+    # transaction: 거래·이행. accounting_state: 회계 기록. other: 그 밖의 업무 상태·숫자
+    kind: Literal["transaction", "accounting_state", "contract_term", "other"] = "transaction"
+    contract_no: str | None = None  # 이 행에 명시된 적용 계약
+    scope_year: int | None = Field(default=None, ge=1, le=9999)  # 적용 연도 (작성연도가 아님)
+    scope_quote: str | None = None  # 대상·상태를 함께 확인할 수 있는 원문 인용
+    scope_context: list[str] = Field(default_factory=list)  # 적용 머리글의 원문. 행 인용과 별도로 검증
+    scope_error: str | None = None  # 원문 검증 실패도 버리지 않고 검토로 남긴다
 
     @property
     def is_period(self) -> bool:
@@ -105,6 +110,15 @@ class MatchBasis(BaseModel):
 
     method: MatchMethod
     detail: str = Field(min_length=1)  # 예: "c.pdf: 문서 계약번호 K-1"
+
+
+class AccountingContext(BaseModel):
+    """거래 발생·이행 증빙과 별도로 연결한 기장 상태. 회계판정은 2번에서 한다."""
+
+    file_name: str
+    line: DocumentLine
+    txn_ids: list[str]
+    basis: str
 
 
 class TxnMatch(BaseModel):
@@ -162,6 +176,7 @@ class ContractBundle(BaseModel):
     evidence_documents: list[DocumentRef] = Field(default_factory=list)
     other_documents: list[DocumentRef] = Field(default_factory=list)  # 거래에 이어졌지만 종류를 정하지 못한 문서 (가격 승인서 등)
     transactions: list[Transaction] = Field(default_factory=list)
+    accounting_contexts: list[AccountingContext] = Field(default_factory=list)
     matches: list[TxnMatch] = Field(default_factory=list)
 
     @property
@@ -182,6 +197,9 @@ class ContractBundle(BaseModel):
             raise ValueError(f"{self.contract_no}: other_documents에는 종류를 정하지 못한 문서만 둡니다.")
         if [m.txn_id for m in self.matches] != self.txn_ids:
             raise ValueError(f"{self.contract_no}: matches와 transactions의 거래 순서가 같아야 합니다.")
+        for context in self.accounting_contexts:
+            if context.line.kind not in {"accounting_state", "contract_term"} or not set(context.txn_ids) <= set(self.txn_ids):
+                raise ValueError(f"{self.contract_no}: 기장 상태의 적용 범위가 계약 거래와 다릅니다.")
         files = {d.file_name for d in self.contract_documents}
         for m in self.matches:
             if m.needs_data_request:

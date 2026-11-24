@@ -162,7 +162,7 @@
                       <div class="amount">거래 합계 ${App.money(c.transaction_amount_krw)}</div>
                       <small
                         >조정 후보
-                        ${App.money(c.adjustment_amount_krw)}${c.adjustment_amount_krw !== null
+                        ${App.adjustmentText(c)}${c.adjustment_amount_krw !== null
                           ? "원"
                           : ""}</small
                       >

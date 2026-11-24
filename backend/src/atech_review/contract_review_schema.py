@@ -35,10 +35,30 @@ class Quote(BaseModel):
     text: str = Field(min_length=1)
 
 
+class JournalEntry(BaseModel):
+    """하나의 수정 분개. 금액은 연결된 Adjustment가 코드로 계산한다."""
+
+    debit: str = Field(min_length=1)
+    credit: str = Field(min_length=1)
+
+
+class AccountBasis(BaseModel):
+    """실제 기장 계정 하나와 그 계정을 확인한 거래·인용."""
+
+    account: str = Field(min_length=1)
+    # ledger: 원장 계정 열과 같음 / document: 원문 인용 / ledger_role: 계정 열이 없는 원장의 행 (기장 사실과 금액만 입증,
+    # 계정명은 에이전트가 제시한 미확인 값이다. 그 원장 금액에서 나온 분개에만 쓴다)
+    basis: Literal["ledger", "document", "ledger_role"]
+    txn_ids: list[str] = Field(default_factory=list)
+    evidence: list[Quote] = Field(default_factory=list)
+
+
 class Finding(BaseModel):
     """주장 하나에 대한 판정."""
 
     assertion: Assertion
+    finding_id: str | None = None  # 같은 주장·거래의 별도 분개를 구별하는 실행 내 식별자
+    scope: Literal["transaction", "contract"] = "transaction"
     status: FindingStatus
     txn_ids: list[str] = Field(min_length=1)
     summary: str = Field(min_length=1)
@@ -46,6 +66,20 @@ class Finding(BaseModel):
     documents: list[str] = Field(default_factory=list)  # 근거 문서 파일명
     missing_item: str | None = None  # 자료 부족일 때 무엇이 필요한가
     judgment_point: str | None = None  # 판단 필요일 때 결론이 갈리는 지점 (사실은 있고 해석이 갈림)
+    expected: str | None = None
+    recorded: str | None = None
+    main_entry: str | None = None
+    journal_entry: JournalEntry | None = None
+    account_bases: list[AccountBasis] = Field(default_factory=list)
+    treatment_relation: Literal["same", "different", "unknown"] | None = None
+    recorded_account: str | None = None
+    recorded_basis: Literal["ledger", "document", "ledger_role", "not_applicable"] | None = None
+    condition_assessment: Literal["fulfilled", "violated", "unknown", "not_applicable"] | None = None
+    # 조건 판단의 근거 종류: 원문이 결산일 기준 상태를 직접 적었는지, 충족 기록이 보이지 않을 뿐인지
+    condition_evidence: Literal["direct_statement", "absence_of_record", "not_applicable"] | None = None
+    entry_scope: Literal["entire_selected_ledger_amount", "partial", "measurement", "not_applicable"] | None = None
+    occurrence_basis: Literal["duplicate_underlying_event", "contradictory_performance", "missing_performance_fact", "not_applicable"] | None = None
+    shared_event_id: str | None = None
 
     @model_validator(mode="after")
     def validate_status(self) -> Finding:
@@ -56,6 +90,16 @@ class Finding(BaseModel):
         if (self.status == "judgment") != bool((self.judgment_point or "").strip()):
             raise ValueError("judgment_point는 판단 필요에만, 판단 필요에는 반드시 둡니다.")
         return self
+
+
+class ReviewAttempt(BaseModel):
+    """검토 단위의 질문 한 번: 응답 요약과 코드 검증이 돌려준 이유 (원인 진단용 기록, 판정에는 쓰지 않는다)."""
+
+    attempt: int
+    findings: list[dict] = Field(default_factory=list)  # 상태·주장·거래·계산 종류·인용(앞부분)과 원문 확인 여부
+    need_documents: list[str] = Field(default_factory=list)
+    feedback: list[str] = Field(default_factory=list)  # 다시 물은 이유, 마지막 시도면 버리거나 넘긴 기록
+    call_error: str | None = None
 
 
 class BundleReview(BaseModel):
@@ -69,6 +113,7 @@ class BundleReview(BaseModel):
     findings: list[Finding] = Field(default_factory=list)
     needs_human: str | None = None  # 에이전트 판단이 검증을 통과하지 못하는 등 사람이 봐야 하는 이유
     warnings: list[str] = Field(default_factory=list)
+    attempts: list[ReviewAttempt] = Field(default_factory=list)  # 시도별 기록 (이전 결과에는 없음)
 
     @model_validator(mode="after")
     def validate_findings(self) -> BundleReview:
@@ -89,7 +134,9 @@ class DataRequest(BaseModel):
 # done: 코드가 계산함 / review: 코드 검증과 끝까지 엇갈려 금액 미확정 (회계사 확인)
 CalcStatus = Literal["done", "review"]
 # 4번(통제 검수)이 다시 계산할 수 있는 연산 (changhoon_review.models.CalculationOperation 안의 것만)
-Operation = Literal["sum_transactions", "multiply"]
+Operation = Literal["sum_transactions", "multiply", "divide", "subtract", "source_value", "add", "allocate",
+                    "present_value", "effective_interest", "lower_of_cost_nrv", "expected_value",
+                    "recoverable_shortfall"]
 
 
 class CalcInput(BaseModel):
@@ -109,12 +156,15 @@ class Step(BaseModel):
     result: int
     txn_ids: list[str] = Field(default_factory=list)
     final: bool = False  # 이 단계의 결과가 곧 수정 금액
+    input_refs: dict[str, int] = Field(default_factory=dict)  # 입력 경로 → 앞선 계산 단계 번호 (1부터)
 
 
 class Adjustment(BaseModel):
     """오류 의심 판정 하나의 수정 금액."""
 
     calc_id: str = Field(min_length=1)
+    finding_id: str | None = None
+    journal_entry: JournalEntry | None = None
     review_id: str
     assertion: Assertion
     txn_ids: list[str] = Field(min_length=1)

@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 
-from ..matching_schema import MatchingResult, TxnMatch
+from ..matching_schema import AccountingContext, MatchingResult, TxnMatch
 from ..schema import Transaction
 
 
@@ -21,6 +21,7 @@ class ReviewUnit:
     contract_files: list[str] = field(default_factory=list)
     evidence_files: list[str] = field(default_factory=list)
     own_files: list[str] = field(default_factory=list)  # 이 검토 단위에만 연결된 증빙
+    accounting_contexts: list[AccountingContext] = field(default_factory=list)
 
     @property
     def documents(self) -> list[str]:
@@ -37,7 +38,9 @@ def build_units(txns: list[Transaction], matching: MatchingResult) -> list[Revie
         review_id=f"계약 {b.contract_no}", contract_no=b.contract_no, counterparty_names=b.counterparty_names,
         txns=b.transactions, matches={m.txn_id: m for m in b.matches},
         contract_files=sorted({d.file_name for d in b.contract_documents}),
-        evidence_files=sorted({d.file_name for d in [*b.evidence_documents, *b.other_documents]}),
+        evidence_files=sorted({d.file_name for d in [*b.evidence_documents, *b.other_documents]}
+                              | {c.file_name for c in b.accounting_contexts}),
+        accounting_contexts=b.accounting_contexts,
     ) for b in matching.bundles if b.transactions]
     groups: dict[str, list] = defaultdict(list)
     for m in matching.unbundled:

@@ -17,9 +17,9 @@ from ..config import PROJECT_ROOT, load_settings, load_yaml
 from ..matching_schema import DocumentFacts, MatchingResult
 from ..schema import Transaction
 from .assemble import assemble
+from .context import attach_accounting_contexts
 from .documents import CACHE_DIR, Ask, interpret_documents
-from .link import link_by_code
-from .link import Ambiguous
+from .link import Ambiguous, accounting_only, link_by_code
 from .resolve import resolve_by_search
 
 
@@ -31,6 +31,7 @@ class MatchingReport(BaseModel):
     code_links: int
     ambiguous: int
     resolved_by_agent: int
+    accounting_contexts: int = 0
     unresolved: list[dict[str, Any]] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
     llm_usd: float = 0.0
@@ -52,9 +53,11 @@ def run_matching(
         already.setdefault(link.file_name, []).append(link.txn_id)
     pending = {a.file_name for a in code.ambiguous}
     items = code.ambiguous + [Ambiguous(f, None, "어느 거래에도 연결되지 않은 문서") for f, d in sorted(facts.items())
-                              if f not in already and f not in pending and d.kind != "policy" and not d.read_error]
+                              if f not in already and f not in pending and d.kind != "policy" and not d.read_error
+                              and not accounting_only(d)]
     agent_links, unresolved, usd_resolve = resolve_by_search(items, facts, texts, txns, cfg, ask, already)
     result = assemble(txns, code.links + agent_links, facts)
+    context_unresolved = attach_accounting_contexts(result, facts)
 
     warnings = [f"{f.file_name}: {w}" for f in facts.values() for w in f.warnings]
     warnings += [f"{f.file_name}: {f.read_error or f.agent_error}" for f in facts.values()
@@ -63,8 +66,9 @@ def run_matching(
         documents=list(facts.values()),
         failed_documents=sorted(f.file_name for f in facts.values() if f.read_error or f.agent_error),
         code_links=len(code.links),
-        ambiguous=len(items), resolved_by_agent=len(items) - len(unresolved),
-        unresolved=unresolved, warnings=warnings, llm_usd=round(usd_docs + usd_resolve, 6),
+        ambiguous=len(items) + len(context_unresolved), resolved_by_agent=len(items) - len(unresolved),
+        accounting_contexts=sum(len(b.accounting_contexts) for b in result.bundles),
+        unresolved=unresolved + context_unresolved, warnings=warnings, llm_usd=round(usd_docs + usd_resolve, 6),
     )
     return result, report
 

@@ -95,8 +95,10 @@ def check_choice(item: Ambiguous, chosen: list[str], seen: set[str], by_id: dict
     line = item.line
     if line is None:
         return None
+    if line.scope_error:
+        return f"행의 원문·적용 범위 검증 실패: {line.scope_error}"
     picked = [by_id[i] for i in chosen]
-    if line.amount and abs(sum(t.amount for t in picked)) != abs(line.amount):  # 금액 0·없음은 합계를 따지지 않는다
+    if line.amount is not None and abs(sum(t.amount for t in picked)) != abs(line.amount):
         return f"고른 거래 합계 {sum(t.amount for t in picked):,} ≠ 문서 금액 {line.amount:,}"
     if line.is_period and any(not (line.period_from <= t.date <= line.period_to) for t in picked):  # type: ignore[operator]
         return "기간 밖의 거래를 골랐음"
@@ -111,12 +113,12 @@ def check_choice(item: Ambiguous, chosen: list[str], seen: set[str], by_id: dict
 def verifiable(line: DocumentLine | None, chosen: list[Transaction], txns: list[Transaction]) -> bool:
     """고른 답을 검증할 단서가 있는가. 금액이 있고, 날짜·기간이 있거나 그 거래처에 같은 금액 거래가 하나뿐이어야 한다.
     (금액만 있고 같은 금액이 여럿이면 아무거나 골라도 합계 검증을 통과하므로 검증이 아니다.)"""
-    if line is None or not line.amount:
+    if line is None or line.amount is None or line.kind != "transaction" or line.scope_error:
         return False
     if line.is_period or line.date:
         return True
     parties = {t.counterparty_name for t in chosen}
-    return sum(t.counterparty_name in parties and abs(t.amount) == abs(line.amount) for t in txns) <= 1
+    return sum(t.counterparty_name in parties and abs(t.amount) == abs(line.amount) for t in txns) == 1
 
 
 # ── 에이전트 검색 루프 ───────────────────────────────────────────────

@@ -1,0 +1,176 @@
+"""적용 기준일·개별 이행·부분 계산의 일반 경계 검증. 실제 평가 데이터의 이름·금액은 사용하지 않는다."""
+from datetime import date
+
+import pytest
+
+from atech_review.contract_review.agent import Session, _scope, check_answer
+from atech_review.contract_review_schema import Adjustment, BundleReview, ContractReviewResult, Finding, Quote, Step
+from atech_review.graph.handoff import route
+from atech_review.matching.context import attach_accounting_contexts
+from atech_review.matching.documents import closing_year, verify_facts
+from atech_review.matching.link import link_by_code
+from atech_review.matching_schema import DocumentFacts, DocumentLine
+from test_bundle_agent import _answer, _finding, calc, session, txn, unit
+from test_accounting_context import make_result, txn as context_txn
+
+
+@pytest.mark.parametrize("year", [2034, 2039, 2041])
+def test_closing_scope_is_not_the_subsequent_confirmation_date(year):
+    header = f"{year}-12-31까지 계정의 기장내역과 결산조정 전체를 조회함. {year+1}-02-12까지 추가 수정전표 없음."
+    assert closing_year([header])[0] == year
+    row = "대상거래처 / 기장 손실충당금 0원"
+    facts = verify_facts({"kind":"summary", "lines":[dict(kind="accounting_state",counterparty="대상거래처",
+                         amount=0,scope_quote=row,scope_context=[header])]},header+"\n"+row,"state.pdf",[])
+    assert facts.lines[0].scope_year == year and not facts.lines[0].scope_error
+
+
+def test_two_actual_closing_scopes_remain_ambiguous():
+    assert closing_year(["2034년 결산 계정 조회. 2035년 결산 계정 조회."])[0] is None
+    assert closing_year(["작성일 2034-12-31. 2035-01-31까지 추가 수정전표 없음."])[0] is None
+    row="대상거래처 기장액 0원"
+    header="2034-12-31까지 계정 조회. 2035-02-10까지 추가 수정 없음."
+    doc=verify_facts({"kind":"summary","lines":[dict(kind="accounting_state",counterparty="대상거래처",
+                     amount=0,scope_year=2035,scope_quote=row,scope_context=[header])]},header+"\n"+row,"s.pdf",[])
+    assert "기준연도" in doc.lines[0].scope_error
+
+
+def test_future_contract_total_is_context_and_not_a_performed_transaction():
+    row = DocumentLine(kind="contract_term",counterparty="해당거래처",contract_no="K-A",amount=540,
+                       scope_quote="약정 총액 540원",period_from=date(2031,1,1),period_to=date(2033,12,31))
+    txns = [context_txn("X",amount=180)]
+    result, facts, _ = make_result(txns, [row])
+    doc = facts["statement.pdf"]
+    links = link_by_code(txns, {doc.file_name:doc})
+    assert not links.links and not links.ambiguous
+    assert not attach_accounting_contexts(result, facts)
+    assert result.bundles[0].accounting_contexts[0].line.amount == 540
+    assert result.bundles[0].transactions[0].amount == 180
+    assert all(not m.has_evidence for m in result.bundles[0].matches)
+    from atech_review.matching_schema import MatchingResult
+    restored=MatchingResult.model_validate_json(result.model_dump_json())
+    assert restored.bundles[0].accounting_contexts[0].line.kind=="contract_term"
+    from atech_review.graph.pipeline import serializer
+    codec=serializer()
+    restored=codec.loads_typed(codec.dumps_typed(result))
+    assert restored.bundles[0].accounting_contexts[0].line.kind=="contract_term"
+
+
+def test_future_terms_attach_to_explicit_contract_without_a_future_voucher():
+    row=DocumentLine(kind="contract_term",counterparty="해당거래처",contract_no="K-A",scope_year=2032,
+                     period_from=date(2032,1,1),period_to=date(2032,12,31),amount=811,scope_quote="차기 약정 811원")
+    result,facts,_=make_result([context_txn("PAID",year=2031)], [row])
+    assert not attach_accounting_contexts(result,facts)
+    assert result.bundles[0].accounting_contexts[0].txn_ids==[]
+    facts["statement.pdf"].kind="contract"
+    result,facts2,_=make_result([context_txn("PAID",year=2031)], [])
+    facts2["statement.pdf"]=facts["statement.pdf"]
+    assert not attach_accounting_contexts(result,facts2) and not result.bundles[0].accounting_contexts
+
+
+def receipts(shared=None, missing_second=False):
+    txns = [txn("R-1",731,date(2034,4,3)),txn("R-2",731,date(2034,4,19))]
+    u = unit(txns)
+    text = "R-1 거래처A 공급가액 731원 완료·수령일 2034-04-03" + (" 작업 J-98" if shared else "")
+    if not missing_second:
+        text += "\nR-2 거래처A 공급가액 731원 완료·수령일 2034-04-19" + (" 작업 J-98" if shared else "")
+    return Session(u,txns,date(2034,12,31),{"e.pdf":{1:text}},seen={t.txn_id:t for t in txns}), text
+
+
+@pytest.mark.parametrize("status",["issue","insufficient"])
+def test_separate_receipts_do_not_become_duplicate_suspicion_only_because_amounts_repeat(status):
+    s,text = receipts()
+    claim = _finding(assertion="occurrence",status=status,txn_ids=["R-1","R-2"],
+                     occurrence_basis="duplicate_underlying_event",shared_event_id=None,
+                     decisive_fact="같은 작업인지 확인",missing_item="작업번호" if status=="insufficient" else None,
+                     quotes=[{"file":"e.pdf","page":1,"text":text}])
+    assert check_answer(s,_answer(claim,reviewed=["R-1","R-2"]),last=False)[1]
+    out,_,notes = check_answer(s,_answer(claim,reviewed=["R-1","R-2"]),last=True)
+    assert not out and any("기초 사실" in n for n in notes)
+    s,text = receipts(missing_second=True)
+    claim["quotes"]=[{"file":"e.pdf","page":1,"text":text}]
+    assert check_answer(s,_answer(claim,reviewed=["R-1","R-2"]),last=True)[0]  # 자료가 실제로 부족하면 숨기지 않는다.
+
+
+def test_shared_underlying_job_is_not_hidden_by_individual_vouchers():
+    s,text=receipts(shared=True)
+    claim=_finding(assertion="occurrence",status="insufficient",txn_ids=["R-1","R-2"],
+                   occurrence_basis="duplicate_underlying_event",shared_event_id="J-98",decisive_fact="같은 작업의 중복인지 확인",
+                   missing_item="정정 명세",quotes=[{"file":"e.pdf","page":1,"text":text}])
+    out,errors,_=check_answer(s,_answer(claim,reviewed=["R-1","R-2"]),last=False)
+    assert not errors and out[0].finding.status=="insufficient"
+
+
+@pytest.mark.parametrize("status",["issue","insufficient"])
+def test_explicit_adverse_fact_is_kept_even_when_receipt_dates_differ(status):
+    s,text=receipts()
+    note="R-1과 R-2는 중복 청구로 확인되어 정정 대상이다."
+    s.pages["e.pdf"][1]+="\n"+note
+    claim=_finding(assertion="occurrence",status=status,txn_ids=["R-1","R-2"],
+                   occurrence_basis="contradictory_performance",shared_event_id=None,
+                   decisive_fact="정정 적용 여부 확인",missing_item="정정 확인" if status=="insufficient" else None,
+                   quotes=[{"file":"e.pdf","page":1,"text":note}])
+    out,_,_=check_answer(s,_answer(claim,reviewed=["R-1","R-2"]),last=True)
+    assert out and out[0].finding.status==status
+
+
+@pytest.mark.parametrize("text",["거래일 2034-04-03 / 완료일 미확정", "미완료일 2034-04-03",
+                                "not completed 2034-04-03", "완료일 2034-04-03 (예정)"])
+def test_unconfirmed_performance_cannot_borrow_a_transaction_date(text):
+    from atech_review.contract_review.agent import _completion_witness
+    assert not _completion_witness(text,date(2034,4,3))
+    assert _completion_witness("완료·수령일 2034-04-03",date(2034,4,3))
+
+
+def test_other_account_amount_on_same_page_is_not_accepted_as_full_subledger_amount():
+    s=session()
+    s.seen["T1"]=s.seen["T1"].model_copy(update={"account_name":"외상매출금"})
+    s.pages["journal.pdf"]={1:"T1 외상매출금 / 상품매출 600,000원\n대응 원가 / 재고자산 360,000원"}
+    claim=_finding(assertion="classification",txn_ids=["T1"],recorded_basis="document",recorded_account="대응 원가",
+                   ledger_check=None,calc=calc("full",txn_ids=["T1"]),
+                   quotes=[{"file":"journal.pdf","page":1,"text":"대응 원가 / 재고자산 360,000원"}])
+    assert check_answer(s,_answer(claim),last=False)[1]
+    out,errors,_=check_answer(s,_answer(claim|{"calc":calc("source_amount",source_amount="360000")}),last=False)
+    assert not errors and out[0].calcs[-1].result==360000
+    s.pages["journal.pdf"][1]+="\n다른 대상 추정액 910,000원"
+    assert "910,000" not in _scope(s,[Quote(file_name="journal.pdf",page=1,text="대응 원가 / 재고자산 360,000원")],["T2"])
+
+
+def test_fragment_quote_cannot_invent_a_short_zero_or_rate():
+    from atech_review.contract_review.source_text import source_quote
+    pages={1:"대상거래처\n충당금 기장액\n731원"}
+    assert source_quote("대상거래처 / 충당금 기장액 / 0",pages,1) is None
+    assert source_quote("대상거래처 / 충당금 기장액 / 731원",pages,1)==pages[1]
+
+
+def test_rate_is_an_exact_numeric_token_not_a_substring():
+    from atech_review.contract_review.source_text import has_rate
+    assert has_rate("할인율3.00%",.03) and has_rate("기준0.3000",.3)
+    assert not has_rate("확률110%",.1) and not has_rate("확률0.15",.1)
+
+
+def test_partial_verification_preserves_completed_primary_and_separate_review():
+    s=session()
+    fs=[Finding(assertion="classification",status="issue",finding_id=f"F{k}",txn_ids=["T1"],summary="분개") for k in [1,2]]
+    adjs=[Adjustment(calc_id="A1",finding_id="F1",review_id=s.unit.review_id,assertion="classification",txn_ids=["T1"],
+                     status="done",amount=600000,steps=[Step(name="합계",operation="sum_transactions",txn_ids=["T1"],result=600000,final=True)]),
+          Adjustment(calc_id="A2",finding_id="F2",review_id=s.unit.review_id,assertion="classification",txn_ids=["T1"],status="review",formula="근거 부족")]
+    r=ContractReviewResult(reviews=[BundleReview(review_id=s.unit.review_id,counterparty_names=["상대"],txn_ids=["T1"],findings=fs)],adjustments=adjs)
+    routed=route(s.unit.txns,r,s.closing,lambda f,p:None)
+    assert len(routed.human)==1 and len(routed.packages)==1
+    p=routed.packages[0]
+    assert len(p.case.findings)==1 and p.calculation.status=="Completed"
+    assert [c.status for c in p.calculation.results]==["Completed"]
+    assert len(routed.human[0]["findings"])==1
+    assert "근거 부족" in routed.human[0]["reason"]
+
+
+@pytest.mark.parametrize("amount,entry,valid",[(731,"업무비 / 취득자산",False),(731,"취득자산 / 업무비",True),
+                                            (-731,"업무비 / 취득자산",True),(-731,"취득자산 / 업무비",False)])
+def test_reclassification_reverses_the_actual_expense_ledger_account(amount,entry,valid):
+    from atech_review.contract_review.agent import _classification_direction
+    s=session()
+    s.seen["T1"]=s.seen["T1"].model_copy(update={"ledger":"AP","account_name":"업무비","amount":amount})
+    claim=_finding(assertion="classification",txn_ids=["T1"],recorded_account="업무비",main_entry=entry,
+                   calc=calc("full",txn_ids=["T1"]))
+    assert bool(_classification_direction(s,claim,["T1"])) != valid
+    assert _classification_direction(s,claim|{"recorded_account":"다른 장부 계정"},["T1"]) is None
