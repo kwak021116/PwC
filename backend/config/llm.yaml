@@ -4,7 +4,7 @@
 model: gpt-6-luna
 effort: none              # reasoning.effort. none이면 추론 토큰을 거의 쓰지 않음
 temperature: 0            # effort가 none일 때만 전송
-service_tier: flex        # 단가 50%. 거절(429·5xx·타임아웃)되면 default로 한 번 더
+service_tier: default     # 기본 등급만 쓴다 (flex는 대기·거절로 시간·결과가 흔들려 쓰지 않음). flex로 두면 거절 시 default로 한 번 더
 verbosity: low
 max_output_tokens: 16000  # 잘림 방지용 넉넉한 상한. 비용은 실제 출력 토큰만큼만 든다
 timeout_seconds: 60

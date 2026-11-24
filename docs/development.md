@@ -74,7 +74,7 @@ uv run --no-sync python -m pytest -q tests
 
 ## RAG 준비
 
-retrieve 노드(`graph/rag.py`)는 벡터DB만 있으면 됩니다. 조항 쿼리는 2번 판정의 쟁점·회사 처리 계정과 계약서 조건 인용을 코드로 조립하고, 사례 쿼리는 3번 초안의 `search_issue` 한 문장을 씁니다. 검색 후 후보를 LLM이 한 번 판정합니다(`llm_runtime`, flex). Case마다 임베딩 2번과 LLM 1번입니다.
+retrieve 노드(`graph/rag.py`)는 벡터DB만 있으면 됩니다. 조항 쿼리는 2번 판정의 쟁점·회사 처리 계정과 계약서 조건 인용을 코드로 조립하고, 사례 쿼리는 3번 초안의 `search_issue` 한 문장을 씁니다. 검색 후 후보를 LLM이 한 번 판정합니다(`llm_runtime`, 기본 등급). Case마다 임베딩 2번과 LLM 1번입니다.
 
 | 자료 | 둘 곳 | 없으면 |
 | --- | --- | --- |
