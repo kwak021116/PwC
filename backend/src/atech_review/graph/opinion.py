@@ -1,13 +1,14 @@
 """의견 생성 서브에이전트: Case 하나에 대한 서브그래프 (docs/architecture.md의 CrewAI 서브그래프).
 
-    write (3번) → retrieve (RAG) → check (4번) ─┬─ 통과 → finish
-         ↑                                      ├─ 수정 요청, 횟수 남음 → write
-         └──────────────────────────────────────┘  수정 요청, 횟수 끝 → finish
+    write (3번) → retrieve (RAG) → check (4번) ─┬─ 통과·기준 피드백 없음 → finish
+         ↑                                      ├─ 수정 요청 또는 기준 피드백, 횟수 남음 → write
+         └──────────────────────────────────────┘  횟수 끝 → finish
 
-- write·check는 구버전 CrewAI 3·4번(changhoon_review.crew)을 그대로 부른다. 팀원 코드는 고치지 않는다.
-- retrieve는 RAG 자리다. 지금은 빈 결과를 돌려준다.
-- 수정 루프의 상한(MAX_REVISIONS)은 0이다. 3번이 4번 피드백을 받지 못해 다시 써도 같은 의견이 나오기 때문이다.
-  3번이 피드백을 받게 되면 2로 올린다.
+- write·check는 CrewAI 3·4번(changhoon_review.crew)을 부른다.
+- retrieve는 2번 판정·계약 조건으로 K-IFRS 조항·공개 사례를 찾아 references에 담는다(graph/rag.py).
+- check(4번)는 references에 비추어 의견을 검수하고 기준 피드백(standards_feedback)을 쓴다.
+- 4번이 수정을 요청하거나 기준 피드백을 쓰면 write(3번)가 직전 초안·피드백·references를 받아 다시 쓴다.
+  상한(MAX_REVISIONS)은 1회. 자료 부족으로 보류한 의견(Pending)은 다시 써도 같으므로 다시 쓰지 않는다.
 """
 
 from __future__ import annotations
@@ -17,13 +18,13 @@ from typing import Annotated, Any, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
-MAX_REVISIONS = 0  # 그림의 "수정 · 최대 2회". 3번이 피드백을 받게 되면 2로
+MAX_REVISIONS = 1  # 4번 → 3번 수정 요청 최대 횟수
 
 
 class OpinionState(TypedDict, total=False):
     package: dict  # ReviewPackage (json)
     draft: Any  # 3번 의견 초안 (AccountingReviewDraft)
-    references: list[dict]  # RAG 검색 결과 (자리만)
+    references: list[dict]  # RAG 검색 결과 (조항·사례·요약)
     control: Any  # 4번 검수 결과 (ControlReviewResult)
     revisions: int  # 4번 → 3번 수정 횟수
     error: str
@@ -37,19 +38,27 @@ def _package(s: OpinionState):
 
 
 def write_node(s: OpinionState) -> OpinionState:
-    """3번 · 회계 의견 작성."""
+    """3번 · 회계 의견 작성. 4번 피드백으로 다시 쓸 때는 직전 초안·4번 결과·RAG 결과를 함께 넘긴다."""
     from changhoon_review.crew import run_accounting_review
 
-    again = {"revisions": s.get("revisions", 0) + 1} if s.get("draft") is not None else {}  # 4번 수정 요청으로 다시 씀
+    if s.get("draft") is None:
+        revision, again = None, {}
+    else:
+        revision = {"draft": s["draft"], "control": s.get("control"), "references": s.get("references")}
+        again = {"revisions": s.get("revisions", 0) + 1}
     try:
-        return {"draft": run_accounting_review(_package(s)), **again}
+        return {"draft": run_accounting_review(_package(s), revision=revision), **again}
     except Exception as exc:  # noqa: BLE001 — 한 Case가 실패해도 나머지는 계속, 실패한 Case는 사람에게
         return {"error": f"3번 실패 ({type(exc).__name__})"}
 
 
 def retrieve_node(s: OpinionState) -> OpinionState:
-    """RAG · 감사 기준·공개 사례 검색. 자리만 있다 (4번에 넘기는 방법은 RAG를 붙일 때 정한다)."""
-    return {"references": []}
+    """RAG · 감사 기준·공개 사례 검색. 실패해도 계속한다(이유는 references의 summary에)."""
+    from atech_review.graph import rag
+
+    if s.get("references"):  # 수정 루프로 다시 와도 쿼리 재료(패키지)가 같으므로 다시 찾지 않는다
+        return {}
+    return {"references": rag.retrieve(s["package"], s.get("draft"))}
 
 
 def check_node(s: OpinionState) -> OpinionState:
@@ -57,7 +66,7 @@ def check_node(s: OpinionState) -> OpinionState:
     from changhoon_review.crew import run_control_review
 
     try:
-        return {"control": run_control_review(_package(s), s["draft"])}
+        return {"control": run_control_review(_package(s), s["draft"], references=s.get("references"))}
     except Exception as exc:  # noqa: BLE001
         return {"error": f"4번 실패 ({type(exc).__name__})"}
 
@@ -67,9 +76,11 @@ def after_write(s: OpinionState) -> str:
 
 
 def after_check(s: OpinionState) -> str:
-    if s.get("error") or s["control"].disposition == "Pass":
+    control = s.get("control")
+    if s.get("error") or s.get("revisions", 0) >= MAX_REVISIONS or getattr(s.get("draft"), "status", None) == "Pending":
         return "finish"
-    return "write" if s.get("revisions", 0) < MAX_REVISIONS else "finish"
+    needs = control.disposition != "Pass" or bool(getattr(control, "standards_feedback", None))
+    return "write" if needs else "finish"
 
 
 def finish_node(s: OpinionState) -> OpinionState:
@@ -79,7 +90,7 @@ def finish_node(s: OpinionState) -> OpinionState:
     package = _package(s)
     if s.get("error"):
         return {"agent_results": [{"case_id": package.case.case_id, "processing_state": "Failed",
-                                   "error": s["error"]}]}
+                                   "error": s["error"], "references": s.get("references", [])}]}
     draft, control = s["draft"], s["control"]
     if control.disposition != "Pass":
         decision, state, allowed = "Awaiting", "Rework", ["AddEvidence", "CreateRequest"]
@@ -93,7 +104,8 @@ def finish_node(s: OpinionState) -> OpinionState:
         run_id=package.run_id, case_id=package.case.case_id, case_version=package.case_version, case=package.case,
         accounting_review=draft, control_review=control, human_decision=decision, processing_state=state,
         allowed_actions=allowed)
-    return {"agent_results": [{**result.model_dump(mode="json"), "revisions": s.get("revisions", 0)}]}
+    return {"agent_results": [{**result.model_dump(mode="json"), "revisions": s.get("revisions", 0),
+                               "references": s.get("references", [])}]}
 
 
 def build_opinion_graph():

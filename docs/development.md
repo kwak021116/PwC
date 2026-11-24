@@ -71,3 +71,15 @@ main
 cd backend
 uv run --no-sync python -m pytest -q tests
 ```
+
+## RAG 준비
+
+retrieve 노드(`graph/rag.py`)는 벡터DB만 있으면 됩니다. 조항 쿼리는 2번 판정의 쟁점·회사 처리 계정과 계약서 조건 인용을 코드로 조립하고, 사례 쿼리는 3번 초안의 `search_issue` 한 문장을 씁니다. 검색 후 후보를 LLM이 한 번 판정합니다(`llm_runtime`, flex). Case마다 임베딩 2번과 LLM 1번입니다.
+
+| 자료 | 둘 곳 | 없으면 |
+| --- | --- | --- |
+| 벡터DB `chroma_db` (약 330MB, 팀원이 만든 사례 1,522건·조항 935개) | 영문 경로 `~/rag_chroma/chroma_db`. 다른 곳이면 `RAG_CHROMA_ROOT`에 부모 폴더 지정. 한글 경로는 Chroma가 못 읽음 | 빈 검색 결과로 계속 |
+| 제외 목록 `backend/config/rag_excluded.json` | 저장소에 있음 | 일반기업회계기준 근거 사례도 후보가 됨 |
+
+- 끄기: `ATECH_RAG=0`. 자동 테스트는 항상 끈 상태로 돕니다(`backend/tests/conftest.py`).
+- 비용은 `summary.json`의 `rag_llm`(임베딩 + 판정)에 따로 남습니다. 판정 비용은 `llm_runtime` 실행 예산에 함께 잡힙니다.

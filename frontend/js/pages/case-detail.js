@@ -280,6 +280,7 @@ ${App.esc(memo)}</textarea
               .join("")}
           </section>`
         : ""}
+      ${App.standardsBlock(c)}
       <section class="detail-section">
         <div class="detail-section-title"><h2>검증 결과</h2></div>
         ${App.controlSummary(c.control_checks)
@@ -298,6 +299,82 @@ ${App.esc(memo)}</textarea
           .join("") || '<p class="detail-muted">검증 결과가 없습니다.</p>'}
       </section>
     </div>`;
+  };
+
+  // 회계기준·공개 사례 근거 (RAG). 조항은 본문을 펼쳐 볼 수 있다. 4번 기준 피드백과 수정 횟수도 함께 (docs/architecture.md)
+  App.standardsBlock = function standardsBlock(c) {
+    const refs = c.rag_references || [],
+      clauses = refs.filter((r) => r.type === "clause"),
+      cases = refs.filter((r) => r.type === "case"),
+      summary = refs.find((r) => r.type === "summary") || {},
+      feedback = c.standards_feedback || [];
+    if (!clauses.length && !cases.length && !feedback.length && !summary.error) return "";
+    const badge = (v) =>
+      /* HTML */ `<span class="standard-badge ${v === "직접" || v === "근거" ? "direct" : ""}"
+        >${App.esc(v || "참고")}</span
+      >`;
+    const clauseName = (r) =>
+      r.기준서 === "개념체계" ? `개념체계 문단 ${r.문단범위}` : `K-IFRS 제${r.기준서}호 문단 ${r.문단범위}`;
+    return /* HTML */ `<section class="detail-section standards-block">
+      <div class="detail-section-title">
+        <h2>회계기준·사례 근거</h2>
+        <span class="detail-muted"
+          >${summary.confidence ? "검색 확신도 " + App.esc(summary.confidence) : ""}${c.revisions
+            ? " · 검수 피드백 반영 " + App.esc(c.revisions) + "회"
+            : ""}</span
+        >
+      </div>
+      ${summary.error
+        ? App.paragraph("detail-muted", "기준·사례 검색에 실패해 근거 없이 검토했습니다.")
+        : summary.note
+          ? App.paragraph("detail-muted standards-note", summary.note)
+          : ""}
+      ${feedback.length
+        ? /* HTML */ `<div class="standards-feedback">
+            <strong>검수 단계의 기준 피드백</strong>
+            <ul>
+              ${feedback.map((f) => `<li>${App.esc(f)}</li>`).join("")}
+            </ul>
+          </div>`
+        : ""}
+      ${clauses
+        .map(
+          (r) =>
+            /* HTML */ `<div class="detail-check standard-item">
+              ${badge(r.판정)}
+              <div>
+                <strong>${App.esc(clauseName(r))}${r.소제목 ? " · " + App.esc(r.소제목) : ""}</strong>
+                ${r.이유 ? App.paragraph("", r.이유) : ""}
+                ${r.본문
+                  ? /* HTML */ `<details class="detail-disclosure">
+                      <summary>기준서 본문</summary>
+                      ${App.paragraph("", r.본문)}
+                    </details>`
+                  : ""}
+              </div>
+            </div>`,
+        )
+        .join("")}
+      ${cases
+        .map(
+          (r) =>
+            /* HTML */ `<div class="detail-check standard-item">
+              ${badge(r.판정)}
+              <div>
+                <strong>${App.esc(r.title || r.id)}</strong>
+                <p>${App.esc([r.유형, r.id].filter(Boolean).join(" · "))}</p>
+                ${r.결론 || r.쟁점
+                  ? /* HTML */ `<details class="detail-disclosure">
+                      <summary>쟁점·결론</summary>
+                      ${r.쟁점 ? App.paragraph("", "쟁점: " + r.쟁점) : ""}
+                      ${r.결론 ? App.paragraph("", "결론: " + r.결론) : ""}
+                    </details>`
+                  : ""}
+              </div>
+            </div>`,
+        )
+        .join("")}
+    </section>`;
   };
 
   App.evidenceDocuments = function evidenceDocuments(c) {

@@ -1,0 +1,200 @@
+{
+ "handoff_version": "agent34.v2",
+ "run_id": "test_run",
+ "case_version": 1,
+ "closing_date": "2026-12-31",
+ "case": {
+  "case_id": "CR003",
+  "perspective": "계약 TEST-C-001 · 기간귀속 오류 의심",
+  "ledger": "AR",
+  "counterparty_code": "C001",
+  "counterparty_name": "주식회사 가나테크",
+  "transactions": [
+   {
+    "txn_id": "T-0001",
+    "date": "2026-12-28",
+    "amount": 360000000,
+    "ledger": "AR",
+    "counterparty_code": "C001",
+    "counterparty_name": "주식회사 가나테크",
+    "item_name": "구동모듈",
+    "account_name": null,
+    "memo": "X-100 공급",
+    "ship_date": "2026-12-28",
+    "source": {
+     "file": "2026_매출원장.xlsx",
+     "sheet": "매출원장",
+     "row": 251
+    }
+   }
+  ],
+  "txn_ids": [
+   "T-0001"
+  ],
+  "total_amount": 360000000,
+  "period_from": "2026-12-28",
+  "period_to": "2026-12-28",
+  "selection_reason": "2번 계약·증빙 검토의 오류 의심",
+  "docs_to_check": [
+   "가나테크_물품공급계약서.pdf",
+   "가나테크_반입확인서.pdf",
+   "가나테크_성능시험및인수확인서.pdf",
+   "샘플사_관련계정전표및마감확인.pdf"
+  ],
+  "findings": [
+   {
+    "assertion": "기간귀속",
+    "status": "오류 의심",
+    "summary": "계약상 최종 인수는 성능시험 합격과 서면 절차를 거쳐야 하며, 증빙은 2026-12-31 현재 시험용 보관·생산 미사용이고 최종 인수일이 2027-01-08이라고 명시한다. 따라서 2026년에 인식한 매출을 전액 이연해야 한다. (기준: 최종 인수가 2027-01-08에 완료되므로 2026-12-31에는 매출을 인식하지 않고 선수금으로 처리해야 한다. / 회사 처리: 2026-12-28 전표 T-0001에서 매출채권과 매출 360,000,000원을 기록했다. / 수정 분개: 매출 / 매출채권)",
+    "txn_ids": [
+     "T-0001"
+    ],
+    "scope": "transaction",
+    "expected": "최종 인수가 2027-01-08에 완료되므로 2026-12-31에는 매출을 인식하지 않고 선수금으로 처리해야 한다.",
+    "recorded": "2026-12-28 전표 T-0001에서 매출채권과 매출 360,000,000원을 기록했다.",
+    "main_entry": "매출 / 매출채권",
+    "recorded_account": "매출채권",
+    "recorded_basis": "document",
+    "condition_assessment": "violated",
+    "condition_evidence": "direct_statement",
+    "entry_scope": "entire_selected_ledger_amount",
+    "occurrence_basis": "not_applicable",
+    "finding_id": "계약 TEST-C-001:F1",
+    "journal_entry": {
+     "debit": "매출",
+     "credit": "매출채권"
+    },
+    "account_bases": [
+     {
+      "account": "매출채권",
+      "basis": "document",
+      "txn_ids": [
+       "T-0001"
+      ],
+      "evidence": [
+       {
+        "file_name": "샘플사_관련계정전표및마감확인.pdf",
+        "page": 1,
+        "text": "상대방 / 관련 내용\n차변 / 대변\n기록금액 (원)\nT-0001 / 주식회사 가나테크\n매출채권 / 매출\n360,000,000"
+       }
+      ]
+     },
+     {
+      "account": "매출",
+      "basis": "document",
+      "txn_ids": [
+       "T-0001"
+      ],
+      "evidence": [
+       {
+        "file_name": "샘플사_관련계정전표및마감확인.pdf",
+        "page": 1,
+        "text": "상대방 / 관련 내용\n차변 / 대변\n기록금액 (원)\nT-0001 / 주식회사 가나테크\n매출채권 / 매출\n360,000,000"
+       }
+      ]
+     }
+    ],
+    "treatment_relation": "different"
+   }
+  ],
+  "facts": {
+   "review_id": "계약 TEST-C-001",
+   "contract_no": "TEST-C-001"
+  }
+ },
+ "evidence_review": {
+  "status": "Sufficient",
+  "review_type": "evidence_only",
+  "requirements": [],
+  "references": [
+   {
+    "reference_id": "CR003:E01",
+    "file_id": null,
+    "filename": "가나테크_물품공급계약서.pdf",
+    "kind": "PDF",
+    "page_number": 2,
+    "sheet": null,
+    "row": null,
+    "section": null,
+    "quote": "갑의 서면 합격 통지와 양 당사자 책임자의 최종 인\n수확인서 서명으로 최종 인수가 완료된다.",
+    "summary": "기간귀속 근거 인용",
+    "source_text": null
+   },
+   {
+    "reference_id": "CR003:E02",
+    "file_id": null,
+    "filename": "가나테크_성능시험및인수확인서.pdf",
+    "kind": "PDF",
+    "page_number": 1,
+    "sheet": null,
+    "row": null,
+    "section": null,
+    "quote": "최종 인수일\n2027-01-08",
+    "summary": "기간귀속 근거 인용",
+    "source_text": null
+   },
+   {
+    "reference_id": "CR003:E03",
+    "file_id": null,
+    "filename": "가나테크_성능시험및인수확인서.pdf",
+    "kind": "PDF",
+    "page_number": 1,
+    "sheet": null,
+    "row": null,
+    "section": null,
+    "quote": "공급가액 360,000,000원. 2026-12-31 현재 시험용 보관이며 생산 사용 없음.",
+    "summary": "기간귀속 근거 인용",
+    "source_text": null
+   },
+   {
+    "reference_id": "CR003:E04",
+    "file_id": null,
+    "filename": "샘플사_관련계정전표및마감확인.pdf",
+    "kind": "PDF",
+    "page_number": 1,
+    "sheet": null,
+    "row": null,
+    "section": null,
+    "quote": "상대방 / 관련 내용\n차변 / 대변\n기록금액 (원)\nT-0001 / 주식회사 가나테크\n매출채권 / 매출\n360,000,000",
+    "summary": "기간귀속 근거 인용",
+    "source_text": null
+   }
+  ],
+  "conditions": [],
+  "missing_items": [],
+  "notes": []
+ },
+ "calculation": {
+  "status": "Completed",
+  "required": true,
+  "results": [
+   {
+    "calculation_id": "계약 TEST-C-001:A1-1",
+    "name": "거래 합계",
+    "status": "Completed",
+    "operation": "sum_transactions",
+    "inputs": {},
+    "formula": "360,000,000",
+    "result": 360000000,
+    "result_unit": "KRW",
+    "source_transaction_ids": [
+     "T-0001"
+    ],
+    "source_file_ids": [],
+    "evidence_reference_ids": [
+     "CR003:E01",
+     "CR003:E02",
+     "CR003:E03",
+     "CR003:E04"
+    ],
+    "explanation": "계약상 최종 인수는 성능시험 합격과 서면 절차를 거쳐야 하며, 증빙은 2026-12-31 현재 시험용 보관·생산 미사용이고 최종 인수일이 202 · 수정 금액",
+    "finding_id": "계약 TEST-C-001:F1",
+    "journal_entry": {
+     "debit": "매출",
+     "credit": "매출채권"
+    },
+    "input_calculation_ids": {}
+   }
+  ]
+ }
+}

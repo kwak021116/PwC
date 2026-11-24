@@ -70,7 +70,32 @@ def _run_task(agent_key: str, task_key: str, output_model: type[T], inputs: dict
     raise ValueError(f"{task_key}가 구조화된 결과를 반환하지 않았습니다.")
 
 
-def _accounting_input(package: ReviewPackage) -> dict[str, str]:
+NO_STANDARDS = "제공된 회계기준·사례 검색 결과 없음. 이 검수 항목은 적용하지 않는다."
+NO_REVISION = "없음. 첫 작성이다."
+
+
+def _clip(text: Any, limit: int) -> str:
+    return " ".join(str(text or "").split())[:limit]
+
+
+def standards_json(references: list[dict] | None) -> str:
+    """RAG 결과(graph/rag.py의 references)를 3·4번 프롬프트용으로 줄인다. 결과가 없거나 실패면 NO_STANDARDS."""
+    refs = references or []
+    clauses = [{"조항": f"K-IFRS 제{r['기준서']}호 문단 {r['문단범위']}" if r.get("기준서") != "개념체계"
+                else f"개념체계 문단 {r['문단범위']}", "소제목": r.get("소제목"), "판정": r.get("판정"),
+                "판정_이유": _clip(r.get("이유"), 200), "본문": _clip(r.get("본문"), 500)}
+               for r in refs if r.get("type") == "clause"]
+    cases = [{"사례": r.get("id"), "유형": r.get("유형"), "제목": _clip(r.get("title"), 80), "판정": r.get("판정"),
+              "쟁점": _clip(r.get("쟁점"), 200), "결론": _clip(r.get("결론"), 260)}
+             for r in refs if r.get("type") == "case"]
+    if not clauses and not cases:
+        return NO_STANDARDS
+    summary = next((r for r in refs if r.get("type") == "summary"), {})
+    return _json({"검색_요약": {"확신도": summary.get("confidence"), "메모": summary.get("note")},
+                  "조항": clauses, "사례": cases})
+
+
+def _accounting_input(package: ReviewPackage, revision: dict | None = None) -> dict[str, str]:
     evidence = package.evidence_review
     with open(ROOT / "backend" / "config" / "evidence_rules.yaml", encoding="utf-8") as file:
         policies = yaml.safe_load(file).get("review_policies", {})
@@ -91,7 +116,24 @@ def _accounting_input(package: ReviewPackage) -> dict[str, str]:
         }),
         "calculation_json": _json(package.calculation),
         "closing_date": package.closing_date.isoformat(),
+        "revision_json": _revision_json(revision),
     }
+
+
+def _revision_json(revision: dict | None) -> str:
+    """다시 쓸 때 3번에 주는 입력: 직전 초안, 4번 수정 요청·기준 피드백, 피드백이 가리킬 수 있는 조항 본문."""
+    if not revision:
+        return NO_REVISION
+    control = revision.get("control")
+    draft = revision.get("draft")
+    standards = standards_json(revision.get("references"))
+    return _json({
+        "직전_초안": {k: getattr(draft, k, None) for k in ("risk", "evidence", "status", "issue", "opinion", "action")}
+        if draft is not None else None,
+        "4번_수정_요청": list(getattr(control, "rework_requests", []) or []),
+        "4번_기준_피드백": list(getattr(control, "standards_feedback", []) or []),
+        "회계기준_사례_검색_결과": standards if standards != NO_STANDARDS else None,
+    })
 
 
 def _pending_draft(package: ReviewPackage) -> AccountingReviewDraft:
@@ -115,15 +157,19 @@ def _pending_draft(package: ReviewPackage) -> AccountingReviewDraft:
     )
 
 
-def run_accounting_review(package: ReviewPackage, verbose: bool = False) -> AccountingReviewDraft:
-    """Agent03: Stage 2-4 handoff를 읽고 회계사 검토 의견 초안을 작성."""
+def run_accounting_review(package: ReviewPackage, verbose: bool = False, *,
+                          revision: dict | None = None) -> AccountingReviewDraft:
+    """Agent03: Stage 2-4 handoff를 읽고 회계사 검토 의견 초안을 작성.
+
+    revision: 4번 피드백으로 다시 쓸 때 {"draft": 직전 초안, "control": 4번 결과, "references": RAG 결과}.
+    """
     if package.evidence_review.status != "Sufficient":
         return _pending_draft(package)
     draft = _run_task(
         "accounting_review_agent",
         "accounting_review_task",
         AccountingReviewDraft,
-        _accounting_input(package),
+        _accounting_input(package, revision),
         verbose,
     )
     return _apply_disposition_safeguards(package, draft)
@@ -167,7 +213,7 @@ def _apply_disposition_safeguards(
 
 
 def _control_input(package: ReviewPackage, draft: AccountingReviewDraft,
-                   code_checks: list[ControlCheck]) -> dict[str, str]:
+                   code_checks: list[ControlCheck], references: list[dict] | None = None) -> dict[str, str]:
     allowed_reference_ids = sorted(
         {ref.reference_id for ref in package.evidence_review.references}
         | {row.calculation_id for row in package.calculation.results}
@@ -177,18 +223,23 @@ def _control_input(package: ReviewPackage, draft: AccountingReviewDraft,
         "draft_json": _json(draft),
         "deterministic_checks_json": _json(code_checks),
         "allowed_reference_ids_json": _json(allowed_reference_ids),
+        "standards_json": standards_json(references),
     }
 
 
 def run_control_review(package: ReviewPackage, draft: AccountingReviewDraft,
-                       verbose: bool = False) -> ControlReviewResult:
-    """Agent04 semantic review plus Python checks for evidence, calculations and state invariants."""
+                       verbose: bool = False, *, references: list[dict] | None = None) -> ControlReviewResult:
+    """Agent04 semantic review plus Python checks for evidence, calculations and state invariants.
+
+    references: RAG 결과(조항·사례). 있으면 의견을 기준에 비추어 검수하고 3번에 줄 기준 피드백을 만든다.
+    """
     code_checks = [
         *evidence_checks(package.evidence_review, package.case),
         *calculation_checks(package.calculation, package),
         *deterministic_control_checks(package, draft),
     ]
-    task_inputs = _control_input(package, draft, code_checks)
+    task_inputs = _control_input(package, draft, code_checks, references)
+    has_standards = task_inputs["standards_json"] != NO_STANDARDS
     ai = _run_task(
         "control_review_agent",
         "control_review_task",
@@ -277,6 +328,14 @@ def run_control_review(package: ReviewPackage, draft: AccountingReviewDraft,
             ),
             references=ai.reviewed_reference_ids,
         ),
+        ControlCheck(
+            code="AI_STANDARDS_CONSISTENT",
+            label="회계기준·공개 사례에 비춘 판단 검수",
+            passed=not ai.standards_conflict if has_standards else True,
+            message=(ai.standards_review or "검색된 기준·사례와 어긋나는 결론이 없습니다.") if has_standards
+            else "회계기준·사례 검색 결과가 없어 이 점검은 적용하지 않습니다.",
+            references=[],
+        ),
     ]
     checks = [*code_checks, *ai_checks]
     # None means that the check could not be performed. Do not silently convert it to Pass.
@@ -286,6 +345,7 @@ def run_control_review(package: ReviewPackage, draft: AccountingReviewDraft,
         disposition="Rework" if failures else "Pass",
         checks=checks,
         rework_requests=[f"{check.label}: {check.message}" for check in failures],
+        standards_feedback=list(dict.fromkeys(ai.standards_feedback)) if has_standards else [],
         accountant_handoff_summary=ai.accountant_handoff_summary,
         accountant_approval_required=not failures and draft.status == "Review",
     )
