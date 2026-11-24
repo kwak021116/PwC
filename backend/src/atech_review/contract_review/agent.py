@@ -17,6 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -42,6 +43,9 @@ from ..matching_schema import DocumentRef, MatchingResult
 from ..schema import Transaction
 from .source_text import find_quote, has_rate, has_value, quote_fragments, source_quote, without_inserted_labels
 from .unit import ReviewUnit
+
+# 2번 기본 호출: llm.yaml profiles.contract_review (flex 없이 기본 등급)
+review_ask = partial(ask_json, profile="contract_review")
 
 _NS, _NI = {"type": ["string", "null"]}, {"type": ["integer", "null"]}
 OPS = ["sum_transactions", "sum_counterparty", "multiply", "divide", "subtract", "add", "allocate", "prorate", "source_value",
@@ -206,6 +210,8 @@ class Session:
     source_ids: set[str] | None = None  # 다른 판정·거래의 금액을 계산 출처로 빌리지 않는다.
     # 다른 검토 단위와 함께 쓰는 문서 (여러 거래처·계약의 행이 섞일 수 있다)
     shared_files: set[str] = field(default_factory=set)
+    # 모든 묶음에 공통인 회사 문서 (회계정책 등). 대상 머리글이 없는 전사 규정 행은 그대로 인정한다
+    common_files: set[str] = field(default_factory=set)
     # 금액식 검증 문제를 모으는 중이면 목록 (출처 누락처럼 계산은 계속할 수 있는 문제를 한 번에 돌려준다)
     collect: list[str] | None = None
 
@@ -861,6 +867,7 @@ def _locate(text: str, pages: dict[int, str], page: int | None) -> int | None:
 
 
 VALUE_SOURCE_MAX_CHARS = 400  # 값 출처 행은 한 행·한 칸 묶음이다 (쪽 전체를 출처로 삼지 않는다)
+HEADER_LOOKBACK_LINES = 15  # 여러 대상이 실린 문서에서 값 행 위로 대상 머리글을 찾는 최대 줄 수
 _CORPORATE = re.compile(r"주식회사|\(주\)|㈜")
 
 
@@ -873,9 +880,44 @@ def _target_marks(s: Session, ids: list[str]) -> list[str]:
     return [m for m in dict.fromkeys(m.strip() for m in marks) if len(m) >= 2]
 
 
+def _other_marks(s: Session, marks: list[str]) -> set[str]:
+    """원장의 다른 거래를 가리키는 식별자 (판정 대상의 식별자는 뺀다)."""
+    own = set(marks)
+    names = {t.counterparty_name or "" for t in s.ledger}
+    out = {*(t.txn_id for t in s.ledger), *(t.contract_no or "" for t in s.ledger),
+           *(t.item_code or "" for t in s.ledger), *names, *(_CORPORATE.sub("", n).strip() for n in names)}
+    return {m.strip() for m in out if len(m.strip()) >= 2} - own
+
+
+def _names_target(s: Session, quote: Quote, row: str, marks: list[str]) -> bool:
+    """여러 대상이 실린 문서의 값 행이 판정 대상의 것인가. 행에 식별자가 없으면 같은 쪽에서 위로 올라가며
+    처음 만나는 식별자 줄(머리글)을 본다: 판정 대상의 것이면 인정, 다른 거래의 것이면 거절.
+    어느 식별자도 없으면 공통 문서(회사 정책 등)의 전사 규정 행만 인정한다."""
+    if any(_literal_token(m, row) for m in marks):
+        return True
+    page = unicodedata.normalize("NFC", (s.pages.get(quote.file_name) or {}).get(quote.page) or "")
+    at = page.find(unicodedata.normalize("NFC", row))
+    if at < 0:
+        return False
+    others = _other_marks(s, marks)
+    for line in reversed(page[:at].splitlines()[-HEADER_LOOKBACK_LINES:]):
+        if any(_literal_token(m, line) for m in marks):
+            return True
+        if any(_literal_token(m, line) for m in others):
+            return False
+    return quote.file_name in s.common_files  # 공통 문서에서 어느 대상의 머리글도 없으면 전사 규정
+
+
+def _iso_date(raw: Any) -> date | None:
+    try:
+        return date.fromisoformat(str(raw).strip())
+    except ValueError:
+        return None
+
+
 def _value_sources(s: Session, raw: list[dict[str, Any]], ids: list[str]) -> tuple[list[Quote], list[str]]:
-    """계산 값의 출처 행을 확인한다 → (확인한 행, 문제). 행이 원문에 있고, 값이 그 행에 있고,
-    여러 대상이 함께 실린 문서라면 그 행에 판정 대상의 식별자가 있어야 한다."""
+    """계산 값의 출처 행을 확인한다 → (확인한 행, 문제). 행이 원문에 있고, 값(숫자·율·날짜)이 그 행에 있고,
+    여러 대상이 함께 실린 문서라면 그 행이나 바로 위 머리글에 판정 대상의 식별자가 있어야 한다."""
     found, problems = [], []
     marks = _target_marks(s, ids)
     for k, v in enumerate(raw or [], start=1):
@@ -888,18 +930,23 @@ def _value_sources(s: Session, raw: list[dict[str, Any]], ids: list[str]) -> tup
         if not hit:
             problems.append(f"{label}: 그 행을 원문에서 찾지 못함 (원문 그대로 옮길 것)")
             continue
-        try:
-            number = _num(v.get("value"), [])
-        except ValueError:
-            problems.append(f"{label}: 값이 숫자가 아님")
-            continue
         row = source_quote(hit[0].text, s.pages[hit[0].file_name], hit[0].page) or hit[0].text
-        if not (has_value(row, int(number)) if float(number).is_integer() else has_rate(row, number)):
-            problems.append(f"{label}: 그 값이 적힌 행이 아님")
-            continue
-        if hit[0].file_name in s.shared_files and not any(_literal_token(m, row) for m in marks):
-            problems.append(f"{label}: 여러 거래처·계약이 함께 있는 문서의 행에는 이 판정의 거래처·계약번호·전표번호가 함께 "
-                            "있어야 함 (대상이 적힌 머리글까지 포함한 연속 구간을 옮길 것)")
+        if (when := _iso_date(v.get("value"))) is not None:  # 기간 안분의 시작·끝처럼 계산에 쓴 원문 날짜
+            if not has_date(row, when):
+                problems.append(f"{label}: 그 날짜가 적힌 행이 아님")
+                continue
+        else:
+            try:
+                number = _num(v.get("value"), [])
+            except ValueError:
+                problems.append(f"{label}: 값은 숫자·율·날짜(YYYY-MM-DD) 중 하나로 적을 것")
+                continue
+            if not (has_value(row, int(number)) if float(number).is_integer() else has_rate(row, number)):
+                problems.append(f"{label}: 그 값이 적힌 행이 아님")
+                continue
+        if hit[0].file_name in s.shared_files and not _names_target(s, hit[0], row, marks):
+            problems.append(f"{label}: 여러 거래처·계약이 함께 있는 문서에서 이 행은 이 판정의 거래처·계약번호·전표번호 "
+                            "구간에 있지 않음 (그 대상의 머리글 아래 행을 옮길 것)")
             continue
         found.append(Quote(file_name=hit[0].file_name, page=hit[0].page, text=row))
     return found, problems
@@ -1471,7 +1518,8 @@ def review_bundle(unit: ReviewUnit, txns: list[Transaction], matching: MatchingR
     shown = [*unit.contract_files, *unit.evidence_files, *policy]
     pages = {f: pdf_pages[f] for f in shown if f in pdf_pages}
     s = Session(unit, txns, closing, pages, seen={t.txn_id: t for t in unit.txns},
-                row_check=bool(acfg["occurrence_row_check"]), shared_files=shared_documents(matching))
+                row_check=bool(acfg["occurrence_row_check"]), shared_files=shared_documents(matching),
+                common_files={d.file_name for d in matching.common_documents})
     inline = sum(len(t) for f in policy for t in pdf_pages[f].values()) <= acfg["policy_max_chars"]
     if not inline:
         for f in policy:
@@ -1534,7 +1582,7 @@ def review_bundle(unit: ReviewUnit, txns: list[Transaction], matching: MatchingR
 
 def run_agent_review(units: list[ReviewUnit], txns: list[Transaction], matching: MatchingResult, data_dir: Path,
                      closing: date, cfg: dict[str, Any] | None = None,
-                     ask: Ask = ask_json) -> tuple[list[BundleReview], list[Adjustment], dict[str, Any]]:
+                     ask: Ask = review_ask) -> tuple[list[BundleReview], list[Adjustment], dict[str, Any]]:
     cfg = cfg or load_yaml("contract_review.yaml")
     t0 = time.perf_counter()
     names = sorted({p.name for p in data_dir.glob("*.pdf")})

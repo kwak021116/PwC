@@ -11,7 +11,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
-from llm_runtime import ask_json, reset_budget
+from llm_runtime import reset_budget
 
 from ..config import PROJECT_ROOT, load_settings, load_yaml
 from ..contract_review_schema import (
@@ -23,7 +23,7 @@ from ..contract_review_schema import (
 from ..matching.documents import Ask
 from ..matching_schema import MatchingResult
 from ..schema import Transaction
-from .agent import run_agent_review
+from .agent import review_ask, run_agent_review
 from .unit import build_units
 
 
@@ -55,7 +55,7 @@ def data_requests(matching: MatchingResult, reviews: list[BundleReview]) -> list
 
 
 def run_contract_review(
-    txns: list[Transaction], matching: MatchingResult, data_dir: Path, closing: date, *, ask: Ask = ask_json,
+    txns: list[Transaction], matching: MatchingResult, data_dir: Path, closing: date, *, ask: Ask = review_ask,
 ) -> tuple[ContractReviewResult, ContractReviewReport]:
     """검토 단위마다 에이전트가 원문 전체로 판단하고 코드가 검증·계산한다 (agent.py)."""
     cfg = load_yaml("contract_review.yaml")

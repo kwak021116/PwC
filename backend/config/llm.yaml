@@ -25,3 +25,5 @@ crewai:
 profiles:
   subgraph:               # 3·4번 CrewAI 서브그래프 (changhoon_review)
     service_tier: default # CrewAI 경로는 flex 거절 시 재시도가 없어서 기본 등급으로 돌린다
+  contract_review:        # 2번 계약·증빙 검토 (contract_review/agent.py)
+    service_tier: default # flex 대기·거절로 같은 실행 안에서 등급이 섞이지 않게 기본 등급만 쓴다
