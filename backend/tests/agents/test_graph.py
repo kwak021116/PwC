@@ -212,13 +212,13 @@ def test_opinion_subgraph_revision_loop_and_failure(monkeypatch):
     assert result["processing_state"] == "Failed" and calls["check"] == 0
 
 
-def test_opinion_subgraph_default_revision_cap_is_one(monkeypatch):
+def test_opinion_subgraph_default_revision_cap_is_two(monkeypatch):
     from atech_review.graph import opinion
 
-    assert opinion.MAX_REVISIONS == 1
-    result, calls = _run_opinion(monkeypatch, ["Rework", "Rework"], max_revisions=opinion.MAX_REVISIONS)
-    assert result["processing_state"] == "Rework" and result["revisions"] == 1
-    assert calls == {"write": 2, "check": 2}
+    assert opinion.MAX_REVISIONS == 2
+    result, calls = _run_opinion(monkeypatch, ["Rework", "Rework", "Rework"], max_revisions=opinion.MAX_REVISIONS)
+    assert result["processing_state"] == "Rework" and result["revisions"] == 2
+    assert calls == {"write": 3, "check": 3}
 
 
 def test_opinion_subgraph_rewrites_with_standards_feedback(monkeypatch):
@@ -247,6 +247,46 @@ def test_opinion_subgraph_keeps_history_per_round(monkeypatch):
     assert [h["round"] for h in hist] == [0, 1]
     assert [h["control"]["standards_feedback"] for h in hist] == fb
     assert hist[0]["draft"]["status"] == "Review"
+
+
+def _rag_on(monkeypatch, refs, db):
+    """RAG를 켜되 검색은 refs, 번호 조회는 db 조항 목록 안에서만 (벡터DB·API 없음)."""
+    from atech_review.graph import rag
+
+    monkeypatch.setenv("ATECH_RAG", "1")
+    monkeypatch.setattr(rag, "retrieve", lambda package, draft: [dict(r) for r in refs])
+    monkeypatch.setattr(rag, "lookup", lambda cites: [{**c, "판정": "4번 요청"} for c in db
+                                                       if any(rag.covers(c, x) for x in cites)])
+
+
+def _clause(std, rng):
+    return {"type": "clause", "기준서": std, "문단범위": rng, "판정": "직접"}
+
+
+def test_opinion_subgraph_stops_when_same_clause_is_cited_again(monkeypatch):
+    _rag_on(monkeypatch, [_clause("1115", "B83~B86")], db=[])
+    fb = [["K-IFRS 제1115호 문단 B83~B86: 인수 절차 보완"], ["K-IFRS 제1115호 문단 B84: 다시 보완"]]
+    result, calls = _run_opinion(monkeypatch, ["Pass"] * 3, max_revisions=2, feedback=fb)
+    assert calls == {"write": 2, "check": 2} and result["revisions"] == 1
+    assert [h["feedback_clauses"] for h in result["history"]] == [["K1115:B83~B86"]] * 2
+
+
+def test_opinion_subgraph_fetches_newly_cited_clause_and_rewrites(monkeypatch):
+    _rag_on(monkeypatch, [_clause("1115", "62~65")], db=[_clause("1115", "70~72")])
+    fb = [["K-IFRS 제1115호 문단 62: 참고 조항"], ["K-IFRS 제1115호 문단 70: 고객에게 지급할 대가"]]
+    seen = {}
+    result, calls = _run_opinion(monkeypatch, ["Pass"] * 3, max_revisions=2, feedback=fb, seen=seen)
+    assert calls == {"write": 3, "check": 3} and result["revisions"] == 2
+    assert result["history"][1]["fetched"] == ["1115:70~72"]
+    assert any(r.get("문단범위") == "70~72" for r in seen["revisions"][2]["references"])  # 3번이 새 조항 본문을 받는다
+
+
+def test_opinion_subgraph_drops_feedback_citing_unknown_clause(monkeypatch):
+    _rag_on(monkeypatch, [_clause("1115", "62~65")], db=[])
+    result, calls = _run_opinion(monkeypatch, ["Pass"], max_revisions=2,
+                                 feedback=[["K-IFRS 제1115호 문단 999: 없는 조항"]])
+    assert calls == {"write": 1, "check": 1}
+    assert result["history"][0]["dropped_feedback"] == ["K-IFRS 제1115호 문단 999: 없는 조항"]
 
 
 def test_opinion_subgraph_does_not_rewrite_pending(monkeypatch):

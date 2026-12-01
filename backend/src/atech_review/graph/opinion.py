@@ -2,13 +2,17 @@
 
     write (3번) → retrieve (RAG) → check (4번) ─┬─ 통과·기준 피드백 없음 → finish
          ↑                                      ├─ 수정 요청 또는 기준 피드백, 횟수 남음 → write
-         └──────────────────────────────────────┘  횟수 끝 → finish
+         └──────────────────────────────────────┘  횟수 끝·같은 조항 재지적 → finish
 
 - write·check는 CrewAI 3·4번(changhoon_review.crew)을 부른다.
 - retrieve는 2번 판정·계약 조건으로 K-IFRS 조항·공개 사례를 찾아 references에 담는다(graph/rag.py).
 - check(4번)는 references에 비추어 의견을 검수하고 기준 피드백(standards_feedback)을 쓴다.
 - 4번이 수정을 요청하거나 기준 피드백을 쓰면 write(3번)가 직전 초안·피드백·references를 받아 다시 쓴다.
-  상한(MAX_REVISIONS)은 1회. 자료 부족으로 보류한 의견(Pending)은 다시 써도 같으므로 다시 쓰지 않는다.
+  상한(MAX_REVISIONS)은 2회. 자료 부족으로 보류한 의견(Pending)은 다시 써도 같으므로 다시 쓰지 않는다.
+- 기준 피드백이 인용한 조항(K-IFRS 제○호 문단 ○)이 references에 없으면 check에서 번호로 찾아 더한다(rag.lookup).
+  조항 DB에도 없으면 근거 없는 피드백이라 버린다.
+- 다시 쓴 뒤에도 4번이 새로 찾은 조항 없이 직전과 같은 조항만 다시 지적하면 멈춘다.
+  조항 본문은 이미 3번에게 있으므로 부족한 것은 글이 아니라 자료다.
 """
 
 from __future__ import annotations
@@ -18,7 +22,7 @@ from typing import Annotated, Any, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
-MAX_REVISIONS = 1  # 4번 → 3번 수정 요청 최대 횟수
+MAX_REVISIONS = 2  # 4번 → 3번 수정 요청 최대 횟수
 
 
 class OpinionState(TypedDict, total=False):
@@ -57,7 +61,7 @@ def retrieve_node(s: OpinionState) -> OpinionState:
     """RAG · 감사 기준·공개 사례 검색. 실패해도 계속한다(이유는 references의 summary에)."""
     from atech_review.graph import rag
 
-    if s.get("references"):  # 수정 루프로 다시 와도 쿼리 재료(패키지)가 같으므로 다시 찾지 않는다
+    if s.get("references"):  # 조항 쿼리는 패키지로만 만들어 같은 후보가 나온다. 4번이 인용한 조항은 check에서 더한다
         return {}
     return {"references": rag.retrieve(s["package"], s.get("draft"))}
 
@@ -70,11 +74,53 @@ def check_node(s: OpinionState) -> OpinionState:
         control = run_control_review(_package(s), s["draft"], references=s.get("references"))
     except Exception as exc:  # noqa: BLE001
         return {"error": f"4번 실패 ({type(exc).__name__})"}
+    refs, fetched, keys, dropped = _cited_clauses(s, control)
     draft = s["draft"]
     entry = {"round": s.get("revisions", 0),
              "draft": {k: getattr(draft, k, None) for k in ("status", "issue", "opinion", "evidence", "action")},
-             "control": {k: getattr(control, k, None) for k in ("disposition", "rework_requests", "standards_feedback")}}
-    return {"control": control, "history": [entry]}
+             "control": {k: getattr(control, k, None) for k in ("disposition", "rework_requests", "standards_feedback")},
+             "feedback_clauses": keys, "fetched": [f"{r['기준서']}:{r['문단범위']}" for r in fetched],
+             "dropped_feedback": dropped}
+    return {"control": control, "references": refs, "history": [entry]}
+
+
+def _cited_clauses(s: OpinionState, control) -> tuple[list[dict], list[dict], list[str], list[str]]:
+    """기준 피드백이 인용한 조항을 references와 맞춘다. (references, 새로 찾은 조항, 지적한 조항 키, 버린 피드백).
+    references에 없는 조항은 번호로 찾아 더하고, DB에도 없는 조항만 인용한 피드백은 control에서 뺀다."""
+    from atech_review.graph import rag
+
+    refs = list(s.get("references") or [])
+    feedback = list(getattr(control, "standards_feedback", None) or [])
+    fetched, keys, kept, dropped = [], [], [], []
+    for f in feedback:
+        cites = rag.cited(f)
+        if not cites:  # 문단 번호가 없으면 확인할 수 없으므로 그대로 둔다
+            kept.append(f)
+            keys.append(f)
+            continue
+        clauses = lambda: [r for r in refs if r.get("type") == "clause"]  # noqa: E731
+        missing = [c for c in cites if not any(rag.covers(r, c) for r in clauses())]
+        if missing and rag.enabled():
+            try:
+                new = rag.lookup(missing)
+            except Exception:  # noqa: BLE001 — 조회 실패(벡터DB 없음 등)면 피드백을 버리지 않고 그대로 쓴다
+                new = None
+            if new is None:
+                kept.append(f)
+                keys.append(f)
+                continue
+            new = [r for r in new if rag._clause_id(r) not in {rag._clause_id(x) for x in clauses()}]
+            refs += new
+            fetched += new
+        hit = [rag._clause_id(r) for r in clauses() if any(rag.covers(r, c) for c in cites)]
+        if not hit and rag.enabled():  # 인용한 조항이 검색 결과에도 DB에도 없다
+            dropped.append(f)
+            continue
+        kept.append(f)
+        keys += hit or [f]
+    if dropped:
+        control.standards_feedback = kept
+    return refs, fetched, sorted(set(keys)), dropped
 
 
 def after_write(s: OpinionState) -> str:
@@ -85,8 +131,14 @@ def after_check(s: OpinionState) -> str:
     control = s.get("control")
     if s.get("error") or s.get("revisions", 0) >= MAX_REVISIONS or getattr(s.get("draft"), "status", None) == "Pending":
         return "finish"
-    needs = control.disposition != "Pass" or bool(getattr(control, "standards_feedback", None))
-    return "write" if needs else "finish"
+    if control.disposition != "Pass":
+        return "write"
+    if not getattr(control, "standards_feedback", None):
+        return "finish"
+    hist = s.get("history") or []
+    if len(hist) >= 2 and not hist[-1]["fetched"] and set(hist[-1]["feedback_clauses"]) <= set(hist[-2]["feedback_clauses"]):
+        return "finish"  # 같은 조항 재지적: 조항 본문은 이미 3번에게 있어 더 써도 같다
+    return "write"
 
 
 def finish_node(s: OpinionState) -> OpinionState:

@@ -186,6 +186,47 @@ def _clause_id(c: dict) -> str:
     return f"K{c['기준서']}:{c['문단범위']}"
 
 
+# ── 4번 피드백이 가리킨 조항 바로 찾기 (임베딩·LLM 없음) ─────────────────────
+PARA = r"[A-Z]?\d+[A-Z]?"
+CITE = re.compile(rf"제\s*(\d{{4}})\s*호\s*문단\s*({PARA})(?:\s*(?:~|-|및|,)\s*({PARA}))?")
+
+
+def _para_key(p: str) -> tuple | None:
+    m = re.fullmatch(r"([A-Z]?)(\d+)([A-Z]?)", p.strip())
+    return (m[1], int(m[2]), m[3]) if m else None
+
+
+def _span(rng: str) -> tuple[tuple, tuple]:
+    lo, _, hi = str(rng).partition("~")
+    return _para_key(lo), _para_key(hi or lo)
+
+
+def cited(feedback: str) -> list[tuple[str, tuple, tuple]]:
+    """'K-IFRS 제1115호 문단 50 및 51: …' → [('1115', 시작, 끝)]. 문단 번호가 없으면 []."""
+    return [(std, _para_key(a), _para_key(b or a)) for std, a, b in CITE.findall(feedback)]
+
+
+def covers(clause: dict, cite: tuple) -> bool:
+    """조항 덩어리(문단범위)가 인용 범위와 겹치는지. 같은 영문 접두(B 등)끼리만 비교한다."""
+    std, a, b = cite
+    lo, hi = _span(clause.get("문단범위"))
+    if None in (lo, hi):  # "1~1'"처럼 읽을 수 없는 범위는 겹친다고 보지 않는다
+        return False
+    return str(clause.get("기준서")) == std and lo[0] == a[0] and lo <= b and a <= hi
+
+
+def lookup(cites: list[tuple]) -> list[dict]:
+    """인용한 조항의 원문 덩어리. 본문·적용지침만, DB 순서대로. 못 찾으면 []."""
+    _, metas, docs, _ = _load(CLAUSE_COLLECTION)
+    out = []
+    for m, doc in zip(metas, docs):
+        c = {"type": "clause", "기준서": m.get("기준서"), "문단범위": str(m.get("문단범위")), "소제목": m.get("소제목")}
+        if m.get("부분") in CLAUSE_PARTS and any(covers(c, x) for x in cites):
+            out.append({**c, "본문": _clip(doc.split("\n", 1)[-1], 1500), "판정": "4번 요청",
+                        "이유": "4번 기준 피드백이 인용한 조항(검색 결과에 없어 번호로 찾음)"})
+    return out
+
+
 def judge(query: str, issue: str | None, clauses: list[dict], cases: list[dict]) -> dict[str, tuple[str, str]]:
     from llm_runtime import ask_json
     from llm_runtime.client import last_usage
