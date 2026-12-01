@@ -27,6 +27,7 @@ class OpinionState(TypedDict, total=False):
     references: list[dict]  # RAG 검색 결과 (조항·사례·요약)
     control: Any  # 4번 검수 결과 (ControlReviewResult)
     revisions: int  # 4번 → 3번 수정 횟수
+    history: Annotated[list[dict], operator.add]  # 회차별 3번 초안·4번 결과 (다시 쓰기 효과 비교용)
     error: str
     agent_results: Annotated[list[dict], operator.add]  # 부모 그래프로 올라가는 Case 결과
 
@@ -66,9 +67,14 @@ def check_node(s: OpinionState) -> OpinionState:
     from changhoon_review.crew import run_control_review
 
     try:
-        return {"control": run_control_review(_package(s), s["draft"], references=s.get("references"))}
+        control = run_control_review(_package(s), s["draft"], references=s.get("references"))
     except Exception as exc:  # noqa: BLE001
         return {"error": f"4번 실패 ({type(exc).__name__})"}
+    draft = s["draft"]
+    entry = {"round": s.get("revisions", 0),
+             "draft": {k: getattr(draft, k, None) for k in ("status", "issue", "opinion", "evidence", "action")},
+             "control": {k: getattr(control, k, None) for k in ("disposition", "rework_requests", "standards_feedback")}}
+    return {"control": control, "history": [entry]}
 
 
 def after_write(s: OpinionState) -> str:
@@ -90,7 +96,8 @@ def finish_node(s: OpinionState) -> OpinionState:
     package = _package(s)
     if s.get("error"):
         return {"agent_results": [{"case_id": package.case.case_id, "processing_state": "Failed",
-                                   "error": s["error"], "references": s.get("references", [])}]}
+                                   "error": s["error"], "references": s.get("references", []),
+                                   "history": s.get("history", [])}]}
     draft, control = s["draft"], s["control"]
     if control.disposition != "Pass":
         decision, state, allowed = "Awaiting", "Rework", ["AddEvidence", "CreateRequest"]
@@ -105,7 +112,7 @@ def finish_node(s: OpinionState) -> OpinionState:
         accounting_review=draft, control_review=control, human_decision=decision, processing_state=state,
         allowed_actions=allowed)
     return {"agent_results": [{**result.model_dump(mode="json"), "revisions": s.get("revisions", 0),
-                               "references": s.get("references", [])}]}
+                               "references": s.get("references", []), "history": s.get("history", [])}]}
 
 
 def build_opinion_graph():

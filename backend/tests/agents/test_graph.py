@@ -240,6 +240,15 @@ def test_opinion_subgraph_rewrites_with_standards_feedback(monkeypatch):
     assert calls == {"write": 1, "check": 1}
 
 
+def test_opinion_subgraph_keeps_history_per_round(monkeypatch):
+    fb = [["K-IFRS 제1016호 문단 7: 인식기준 대응"], ["K-IFRS 제1016호 문단 7: 다시 지적"]]
+    result, _ = _run_opinion(monkeypatch, ["Pass", "Pass"], max_revisions=1, feedback=fb)
+    hist = result["history"]
+    assert [h["round"] for h in hist] == [0, 1]
+    assert [h["control"]["standards_feedback"] for h in hist] == fb
+    assert hist[0]["draft"]["status"] == "Review"
+
+
 def test_opinion_subgraph_does_not_rewrite_pending(monkeypatch):
     result, calls = _run_opinion(monkeypatch, ["Rework"], status="Pending", max_revisions=1)
     assert calls == {"write": 1, "check": 1} and result["processing_state"] == "Rework"
