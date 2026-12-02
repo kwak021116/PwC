@@ -26,7 +26,7 @@ def crewai_llm_kwargs(profile: str | None = None) -> dict[str, Any]:
     return kwargs
 
 
-_SPENT = {"usd": 0.0, "calls": 0}
+_SPENT = {"usd": 0.0, "calls": 0, "input_tokens": 0, "output_tokens": 0}
 _LOCK = threading.Lock()
 _LISTENING: list[bool] = []
 
@@ -34,12 +34,13 @@ _LISTENING: list[bool] = []
 def crewai_spent() -> dict[str, float]:
     """이 프로세스에서 CrewAI가 쓴 비용·호출 수 (reset_crewai_spent 이후). ask_json 예산과는 따로 센다."""
     with _LOCK:
-        return {"usd": round(_SPENT["usd"], 6), "calls": _SPENT["calls"]}
+        return {"usd": round(_SPENT["usd"], 6), "calls": _SPENT["calls"], "input_tokens": _SPENT["input_tokens"],
+                "output_tokens": _SPENT["output_tokens"]}
 
 
 def reset_crewai_spent() -> None:
     with _LOCK:
-        _SPENT.update(usd=0.0, calls=0)
+        _SPENT.update(usd=0.0, calls=0, input_tokens=0, output_tokens=0)
 
 
 def _listen(profile: str | None) -> None:
@@ -59,6 +60,8 @@ def _listen(profile: str | None) -> None:
         with _LOCK:
             _SPENT["usd"] += usd
             _SPENT["calls"] += 1
+            _SPENT["input_tokens"] += usage.get("prompt_tokens", 0) or 0
+            _SPENT["output_tokens"] += usage.get("completion_tokens", 0) or 0
 
     _LISTENING.append(True)
 

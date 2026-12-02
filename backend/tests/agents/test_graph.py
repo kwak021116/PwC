@@ -166,23 +166,30 @@ class _Response:  # AgentReviewResponse 대신 (3·4번 모델의 필수 칸을 
         return {"case_id": self.kw["case_id"], "processing_state": self.kw["processing_state"]}
 
 
-def _run_opinion(monkeypatch, verdicts, status="Review", max_revisions=None, fail=None, evidence=None):
+def _run_opinion(monkeypatch, verdicts, status="Review", max_revisions=None, fail=None, evidence=None, feedback=(),
+                 seen=None):
     import changhoon_review.crew as crew
     import changhoon_review.models as models
     from atech_review.graph import opinion
 
     calls = {"write": 0, "check": 0, "feedback": []}
+    seen = seen if seen is not None else {}
 
-    def write(package, previous=None, control=None):
+    def write(package, revision=None, references=None):
         calls["write"] += 1
-        calls["feedback"].append(control and control.disposition)
+        calls["feedback"].append(revision and revision["control"].disposition)
+        seen.setdefault("revisions", []).append(revision)
+        seen.setdefault("write_references", []).append(references)
         if fail == "write":
             raise RuntimeError("x")
         return SimpleNamespace(status=status)
 
-    def check(package, draft):
+    def check(package, draft, references=None):
         calls["check"] += 1
-        return SimpleNamespace(disposition=verdicts[calls["check"] - 1])
+        seen.setdefault("references", []).append(references)
+        n = calls["check"] - 1
+        return SimpleNamespace(disposition=verdicts[n], rework_requests=[],
+                               standards_feedback=list(feedback[n]) if n < len(feedback) else [])
 
     monkeypatch.setattr(crew, "run_accounting_review", write)
     monkeypatch.setattr(crew, "run_control_review", check)
@@ -213,3 +220,50 @@ def test_opinion_subgraph_revision_loop_and_failure(monkeypatch):
     assert result["processing_state"] == "Rework" and result["revisions"] == 1 and calls["write"] == 2
     result, calls = _run_opinion(monkeypatch, ["Pass"], fail="write")
     assert result["processing_state"] == "Failed" and calls["check"] == 0
+
+
+def test_opinion_subgraph_default_revision_cap_is_one(monkeypatch):
+    from atech_review.graph import opinion
+
+    assert opinion.MAX_REVISIONS == 1
+    result, calls = _run_opinion(monkeypatch, ["Rework", "Rework"], max_revisions=opinion.MAX_REVISIONS)
+    assert result["processing_state"] == "Rework" and result["revisions"] == 1
+    assert (calls["write"], calls["check"]) == (2, 2)
+
+
+def test_opinion_subgraph_searches_first_and_rewrites_only_on_rework(monkeypatch):
+    """검색이 3번보다 먼저다. 3번은 첫 작성부터 검색 결과를 받고, 기준 피드백만으로는 다시 쓰지 않는다."""
+    from atech_review.graph import rag
+
+    refs = [{"type": "clause", "기준서": "1115", "문단범위": "B83~B86", "판정": "직접"}]
+    monkeypatch.setattr(rag, "retrieve", lambda package, draft=None: refs)
+    seen = {}
+    result, calls = _run_opinion(monkeypatch, ["Pass"], max_revisions=1,
+                                 feedback=[["K-IFRS 제1115호 문단 B83: 통제 이전 요건을 대응"]], seen=seen)
+    assert (calls["write"], calls["check"]) == (1, 1) and result["revisions"] == 0  # 기준 피드백은 회계사 참고
+    assert seen["write_references"] == [refs] and seen["references"] == [refs] and result["references"] == refs
+    # 4번 수정 요청이면 1회 다시 쓰고, 다시 쓸 때도 같은 검색 결과와 직전 초안·4번 결과를 받는다
+    seen = {}
+    result, calls = _run_opinion(monkeypatch, ["Rework", "Pass"], max_revisions=1, seen=seen)
+    assert (calls["write"], calls["check"]) == (2, 2) and result["revisions"] == 1
+    assert seen["revisions"][0] is None and seen["revisions"][1]["draft"] is not None
+    assert seen["write_references"] == [refs, refs]
+
+
+def test_opinion_subgraph_does_not_rewrite_pending(monkeypatch):
+    result, calls = _run_opinion(monkeypatch, ["Rework"], status="Pending", max_revisions=1)
+    assert (calls["write"], calls["check"]) == (1, 1) and result["processing_state"] == "Rework"
+
+
+def test_opinion_subgraph_keeps_the_round_before_rewrite_and_its_reasons(monkeypatch):
+    """다시 쓴 Case는 직전 회차의 4번 결과와 다시 쓴 이유(수정 요청/기준 피드백)를 결과에 남긴다."""
+    from atech_review.graph import opinion
+
+    result, _ = _run_opinion(monkeypatch, ["Rework", "Pass"], max_revisions=1)
+    (round1,) = result["revision_history"]
+    assert round1["reasons"] == ["수정 요청"] and round1["control_review"].disposition == "Rework"
+    result, _ = _run_opinion(monkeypatch, ["Rework", "Pass"], max_revisions=1, feedback=[["K-IFRS 제1116호 문단 18: …"]])
+    assert result["revision_history"][0]["reasons"] == ["수정 요청", "기준 피드백"]
+    result, _ = _run_opinion(monkeypatch, ["Pass"], max_revisions=1)
+    assert result["revision_history"] == []
+    assert opinion.rewrite_reasons(SimpleNamespace(disposition="Rework", standards_feedback=["x"])) == ["수정 요청", "기준 피드백"]
