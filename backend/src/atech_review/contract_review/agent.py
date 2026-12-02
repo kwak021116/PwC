@@ -268,7 +268,8 @@ def _num(raw: Any, earlier: list[Calc]) -> float:
     if text.startswith("#"):
         k = int(text[1:])
         if not 1 <= k <= len(earlier):
-            raise ValueError(f"{raw}: 앞 단계가 없음")
+            raise ValueError(f"{raw}: 앞 단계가 없음. #k는 이 단계보다 앞에 있는 k번째 단계의 결과다. "
+                             "참조할 계산(예: prorate로 결산일 후 몫)을 먼저 단계로 두고, 그다음 단계에서 #1처럼 참조할 것")
         return earlier[k - 1].result
     try:
         value = Decimal(text)
@@ -1057,6 +1058,9 @@ def narrative_amounts(text: str) -> set[int]:
     return found
 
 
+APPROX_RATIO = 0.05  # 설명에 어림해 적은 금액으로 보는 범위
+
+
 def _stated_amount_conflict(text: str | None, calcs: list[Calc], ids: list[str], s: Session) -> str | None:
     """모델이 기준상 처리(expected)에 적은 금액이 코드 계산과 어긋나는가.
 
@@ -1073,7 +1077,8 @@ def _stated_amount_conflict(text: str | None, calcs: list[Calc], ids: list[str],
         explained.update(abs(int(v.value)) for v in c.inputs if isinstance(v.value, (int, float)))
         explained.update(abs(st.result) for st in c.steps if st.result is not None)
     orphan = sorted(stated - explained)
-    if not orphan:
+    # "약 1,500,000원"처럼 계산 결과(1,435,345)를 어림해 적은 금액은 어긋남이 아니다 (5% 이내)
+    if not orphan or any(abs(v - amount) <= amount * APPROX_RATIO for v in orphan):
         return None
     return (f"기준상 처리(expected)에 적은 금액 {', '.join(f'{v:,}' for v in orphan)}원이 코드 계산 금액 {amount:,}원과 다르고 "
             "계산의 입력·중간 결과에도 없음. 원문 값으로 어느 쪽이 맞는지 다시 판단해, 계산의 항목·순서(예: 배분할 항목)를 "
@@ -1373,7 +1378,16 @@ def check_answer(s: Session, raw: dict[str, Any], last: bool,
                 problems.append(f"원장 금액이 그 거래에 이어진 증빙 원문에 있음 ({found})")
             elif item["assertion"] in UNRECORDED and (query := item.get("ledger_check")) and (hits := search_ledger(query, s.ledger)):
                 shown = json.dumps(search_result(hits, show_rows), ensure_ascii=False)[:600]
-                problems.append(f"원장 확인 조건에 맞는 거래가 있음 → {shown}")
+                own = {t.txn_id for t in s.unit.txns}
+                narrowing = ("memo_contains", "item_contains", "account_contains", "amount_min", "amount_max", "quantity")
+                if all(t.txn_id in own for t in hits) and not any(query.get(k) not in (None, "") for k in narrowing):
+                    # 거래처·계약번호만으로 찾으면 장려금의 기준 매출처럼 이 묶음의 거래가 그대로 걸린다. 그것은 누락된 기장의
+                    # 반증이 아니므로, 누락된 기장 자체를 가리키는 조건으로 좁히라고 알려 준다.
+                    problems.append(f"원장 확인 조건이 이 묶음의 거래 {len(hits)}건(계산의 기준 거래 등)을 그대로 잡음 → {shown}. "
+                                    "ledger_check는 '이미 기장됐다면 있을 그 기장'만 가리켜야 함. 거래처·계약번호에 더해 누락된 기장의 "
+                                    "적요(memo_contains, 예: 장려금)·계정(account_contains)·금액 범위를 넣어 좁힐 것")
+                else:
+                    problems.append(f"원장 확인 조건에 맞는 거래가 있음 → {shown}")
             # 금액식도 같은 재질문에서 함께 검증한다 (다른 문제가 있어도 계산의 문제를 미리 알린다).
             if (item.get("calc") or {}).get("type") == "none":  # 정해진 계산 종류가 없다고 답함: 회계사가 금액을 정함
                 problems.append("calc none. 원문 값으로 계산할 수 있으면 계산 종류 또는 steps를 선택하고, 값이 없으면 insufficient로 낼 것. "
