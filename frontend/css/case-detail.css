@@ -444,3 +444,41 @@
     gap: 18px;
   }
 }
+
+/* 회계기준·사례 근거 (RAG) */
+.detail-check > .standard-badge {
+  flex: none;
+  min-width: 34px;
+  height: fit-content;
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  font-size: 11px;
+  text-align: center;
+  color: var(--muted);
+}
+.detail-check > .standard-badge.direct {
+  border-color: var(--orange);
+  color: var(--orange);
+}
+.standard-item + .standard-item {
+  border-top: 1px solid #f0f1f3;
+}
+.standards-note {
+  margin-bottom: 8px;
+}
+.standards-feedback {
+  margin: 4px 0 12px;
+  padding: 12px 15px;
+  background: #fafafa;
+  border-left: 2px solid #d8dce2;
+  font-size: 13px;
+}
+.standards-feedback strong {
+  font-weight: 600;
+}
+.standards-feedback ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  line-height: 1.8;
+}

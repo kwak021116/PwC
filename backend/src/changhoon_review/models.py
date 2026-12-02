@@ -238,6 +238,8 @@ class AccountingReviewDraft(BaseModel):
     issue: str
     opinion: str
     action: str
+    # RAG 사례 검색용 쟁점 한 문장: 회사·금액·날짜·결론 없이 '~인지'로 일반화 (graph/rag.py)
+    search_issue: str = ""
     basis_references: list[BasisReference] = Field(default_factory=list)
     finding_assessments: list[FindingAssessment] = Field(default_factory=list)
     remaining_accounting_questions: list[str] = Field(default_factory=list)
@@ -270,6 +272,10 @@ class ControlAgentFindings(BaseModel):
     normal_treatment_review: str
     reviewed_reference_ids: list[str] = Field(default_factory=list)
     accountant_handoff_summary: str
+    # RAG(회계기준·공개 사례 검색) 근거 검수. 검색 결과가 없으면 기본값 그대로 둔다.
+    standards_conflict: bool = False  # 의견 결론이 '직접' 조항과 분명히 어긋날 때만 true
+    standards_review: str = ""
+    standards_feedback: list[str] = Field(default_factory=list)  # 3번이 보완할 기준 근거 ("K-IFRS 제○호 문단 ○: …")
 
 
 class ControlReferenceRepair(BaseModel):
@@ -283,6 +289,7 @@ class ControlReviewResult(BaseModel):
     disposition: Literal["Pass", "Rework"]
     checks: list[ControlCheck]
     rework_requests: list[str] = Field(default_factory=list)
+    standards_feedback: list[str] = Field(default_factory=list)  # RAG 근거로 3번에 주는 보완 피드백 (Rework 아님)
     accountant_handoff_summary: str
     accountant_approval_required: bool = True
 

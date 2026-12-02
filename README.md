@@ -13,7 +13,7 @@
 | 0번 원장 정규화 | 완료 | `backend/src/atech_review/intake.py` | [0-원장정규화](docs/nodes/0-원장정규화.md) |
 | 1번 매칭 | 완료 | `backend/src/atech_review/matching/` | [1-매칭](docs/nodes/1-매칭.md) |
 | 2번 계약·증빙 검토 | 완료 | `backend/src/atech_review/contract_review/` | [2-계약증빙검토](docs/nodes/2-계약증빙검토.md) |
-| 의견 생성 서브에이전트 (3번 → RAG → 4번 서브그래프) | 구현 (3·4번은 팀원의 CrewAI 재사용, RAG는 자리만) | `graph/opinion.py`, `backend/src/changhoon_review/` | [architecture](docs/architecture.md#의견-생성-서브에이전트-opinion-서브그래프) |
+| 의견 생성 서브에이전트 (RAG → 3번 → 4번 서브그래프) | 구현 (3·4번은 팀원의 CrewAI, RAG는 팀원 벡터DB를 3번보다 먼저 검색 + 판정 1회. 3번이 조항을 인용해 쓰고 4번이 RAG 근거로 검수, 수정 요청이면 1회 다시 씀) | `graph/opinion.py`, `graph/rag.py`, `backend/src/changhoon_review/` | [architecture](docs/architecture.md#의견-생성-서브에이전트-opinion-서브그래프) |
 | LangGraph 전체 그래프 | 완료 | `backend/src/atech_review/graph/` | [architecture](docs/architecture.md#langgraph-흐름) |
 | 화면 다시 연결 | 완료 (프로젝트 → 회차 → 탭 구조) | `backend/src/atech_review/web/`, `frontend/` | [web-연결](docs/web-연결.md) |
 

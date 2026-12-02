@@ -35,6 +35,7 @@ from ..intake import IntakeResult, run_intake
 from ..matching.run import MatchingReport, run_matching
 from ..matching_schema import MatchingResult
 from ..schema import Transaction
+from . import rag
 from .handoff import HOLD, route
 from .opinion import build_opinion_graph
 
@@ -63,6 +64,7 @@ class State(TypedDict, total=False):
 def normalize_node(s: State) -> State:
     reset_budget()
     reset_crewai_spent()
+    rag.reset_spent()
     closing = load_settings()["closing_date"]
     intake = run_intake(Path(s["data_dir"]), closing.year)
     return {"intake": intake, "txns": intake.txns, "closing": closing}
@@ -179,8 +181,9 @@ def save_node(s: State) -> State:
         "opinion": {state: sum(r.get("processing_state") == state for r in s.get("agent_results", []))
                     for state in ("Completed", "WaitingHuman", "Rework", "Failed")} if s.get("opinion") else None,
         "hitl_queue": len(s.get("queue", [])),
-        "llm_usd": round(spent_usd(), 6),  # 0·1·2번 (ask_json)
+        "llm_usd": round(spent_usd() - rag.spent()["judge_usd"], 6),  # 0·1·2번 (ask_json, RAG 판정 제외)
         "opinion_llm": crewai_spent() if s.get("opinion") else None,  # 3·4번 (CrewAI 이벤트의 토큰 사용량)
+        "rag_llm": rag.spent() if s.get("opinion") else None,  # RAG 임베딩 + 판정
     }
     dump("summary.json", summary)
     return {}
