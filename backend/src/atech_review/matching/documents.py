@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
+import threading
 import time
 import unicodedata
 from collections.abc import Callable, Iterable
@@ -326,6 +328,7 @@ def interpret_document(
     path = cache_dir / f"{_cache_key(pdf, cfg)}.json" if cache_dir else None
     if path and path.is_file():
         raw = json.loads(path.read_text(encoding="utf-8"))
+    cached = raw
     if raw is None:
         try:
             raw, usd = _extract_raw(pdf, text, len(find_txn_ids(text, txn_ids)), cfg, ask)
@@ -360,10 +363,17 @@ def interpret_document(
         except Exception as exc:  # noqa: BLE001 — 검증 실패 행을 보존한 채 사람 검토로 남긴다
             facts.warnings.append(f"원문 검증 재추출 실패 ({type(exc).__name__})")
             break
-    if path and not facts.agent_error:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(raw, ensure_ascii=False, indent=2), encoding="utf-8")
+    if path and not facts.agent_error and raw is not cached:  # 새로 추출했거나 재추출로 바뀐 경우만 쓴다
+        _write_atomic(path, json.dumps(raw, ensure_ascii=False, indent=2))
     return facts, text, usd
+
+
+def _write_atomic(path: Path, text: str) -> None:
+    """임시 파일에 쓴 뒤 바꿔 넣는다. 같은 문서를 동시에 읽는 다른 실행(웹 서버·CLI)이 쓰다 만 파일을 읽지 않게."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
 
 
 def interpret_documents(
