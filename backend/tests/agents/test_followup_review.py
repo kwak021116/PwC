@@ -311,3 +311,19 @@ def test_stated_amount_that_the_calculation_cannot_explain_is_a_conflict():
     assert _stated_amount_conflict(stated, right, ["B-1"], s) is None
     assert _stated_amount_conflict("지원 대가 96,000,000원 중 결산일 후 몫을 이연", right, ["B-1"], s) is None  # 중간 결과
     assert _stated_amount_conflict("계약부채로 이연한다", wrong, ["B-1"], s) is None  # 금액을 적지 않음
+    assert _stated_amount_conflict("지원 대가 약 90,000,000원을 이연한다", right, ["B-1"], s) is None  # 88M의 어림 (5% 이내)
+    assert "88,000,000" in _stated_amount_conflict(stated, wrong, ["B-1"], s)  # 132M과 88M은 어림이 아니다
+
+
+def test_ledger_check_that_only_finds_the_units_own_base_sales_asks_to_narrow():
+    """장려금 누락(완전성)의 원장 확인 조건이 거래처·계약번호뿐이라 기준 매출이 그대로 걸리면, 반증이 아니라 조건을 좁히라고 다시 묻는다."""
+    sales = [txn("S-1", 600_000), txn("S-2", 700_000)]
+    s = Session(unit(sales), list(sales), date(2026, 12, 31), {"c.pdf": {1: "연간 실적 1,000,000원 초과 시 전체 실적의 3% 장려금 지급"}},
+                seen={t.txn_id: t for t in sales})
+    claim = _finding(assertion="completeness", txn_ids=[], calc=calc("rate_of", txn_ids=["S-1", "S-2"], rate="0.03"),
+                     ledger_check={"ledger": "AR", "counterparty": "거래처A", "contract_no": None, "date_from": None,
+                                   "date_to": None, "amount_min": None, "amount_max": None, "quantity": None,
+                                   "item_contains": None, "account_contains": None, "memo_contains": None},
+                     quotes=[{"file": "c.pdf", "page": 1, "text": "연간 실적 1,000,000원 초과 시 전체 실적의 3% 장려금 지급"}])
+    errors = check_answer(s, _answer(claim, reviewed=["S-1", "S-2"]), last=False)[1]
+    assert errors and "이 묶음의 거래 2건" in errors[0] and "memo_contains" in errors[0]
