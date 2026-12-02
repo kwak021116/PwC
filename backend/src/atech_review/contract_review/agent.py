@@ -44,7 +44,8 @@ from .source_text import find_quote, has_rate, has_value, quote_fragments, sourc
 from .unit import ReviewUnit
 
 _NS, _NI = {"type": ["string", "null"]}, {"type": ["integer", "null"]}
-OPS = ["sum_transactions", "sum_counterparty", "multiply", "divide", "subtract", "add", "allocate", "prorate", "source_value",
+OPS = ["sum_transactions", "sum_counterparty", "multiply", "divide", "subtract", "add", "allocate", "allocate_parts", "prorate",
+       "source_value",
        "check_greater"]
 _STEP = {
     "type": "object", "additionalProperties": False,
@@ -370,6 +371,17 @@ def run_step(s: Session, c: dict[str, Any], earlier: list[Calc]) -> Calc:
         result = won(Decimal(str(a)) - Decimal(str(b)))
         return Calc(f"{a:,.0f} − {b:,.0f}", result, inputs,
                     [Step(name="차감", operation=op, inputs={"a": str(a), "b": str(b)}, result=result)])
+    if op == "allocate_parts":
+        # [총대가, 해당 항목 가격, 다른 항목 가격…]: 원문에 항목별 가격만 있고 합계가 따로 없을 때. 합계는 코드가 더한다.
+        # 4번 재검산은 기존 allocate 형식([총대가, 해당 가격, 합계])으로 기록한다.
+        values = [need(f"인수{k}", f) for k, f in enumerate(c["factors"] or [], start=1)]
+        if len(values) < 3 or any(v < 0 for v in values[1:]) or sum(values[1:]) <= 0:
+            raise ValueError("allocate_parts: [총대가, 해당 항목 가격, 다른 항목 가격…]가 필요함 (가격은 0 이상, 다른 항목 1개 이상)")
+        total_weight = won(sum(Decimal(str(v)) for v in values[1:]))
+        result = won(Decimal(str(values[0])) * Decimal(str(values[1])) / Decimal(total_weight))
+        return Calc(f"{values[0]:,.0f} × {values[1]:,.0f} ÷ ({' + '.join(f'{v:,.0f}' for v in values[1:])})", result,
+                    inputs, [Step(name="비례 배분", operation="allocate",
+                                  inputs={"factors": [str(values[0]), str(values[1]), str(total_weight)]}, result=result)])
     if op in {"add", "allocate"}:
         values = [need(f"인수{k}", f) for k, f in enumerate(c["factors"] or [], start=1)]
         if op == "add":
@@ -414,7 +426,8 @@ def run_step(s: Session, c: dict[str, Any], earlier: list[Calc]) -> Calc:
 # 보여 준 원문 어디에도 없는 값: 계산으로 만든 값을 원문 값처럼 적은 경우가 대부분이다
 DERIVED_HINT = ("보여 준 원문 어디에도 없는 값임. 차액·합계·곱·비율·개월 수처럼 계산으로 얻은 값이면 숫자로 적지 말고 "
                 "원문 값을 넣은 앞 단계(subtract·add·multiply·divide·allocate)를 만들어 #번호로 참조할 것. "
-                "결산일 후 몫은 prorate, 결산일까지 경과분은 subtract(금액, prorate 결과)로 계산할 것")
+                "결산일 후 몫은 prorate, 결산일까지 경과분은 subtract(금액, prorate 결과)로 계산할 것. "
+                "배분의 전체 가격 합계가 원문에 없으면 allocate_parts(총대가, 해당 항목 가격, 다른 항목 가격…)를 쓸 것")
 UNSOURCED = "출처 미확인"  # 출처를 찾지 못한 입력 (문제로 모아 돌려주고, 계산은 확인용으로만 이어 간다)
 
 

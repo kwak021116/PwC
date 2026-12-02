@@ -266,3 +266,26 @@ def test_shared_statement_is_trimmed_to_the_units_rows_but_kept_when_not_splitta
     assert "S-1 / 주식회사 다온" in unit_view({1: text}, {"주식회사 다온"}, markers)[1]
     assert unit_view({1: "S-1 / 주식회사 다온\n360"}, {"주식회사 다온"}, markers) is None  # 거래처가 하나뿐
     assert unit_view({1: text}, {"다른거래처"}, markers) is None  # 이 묶음의 행이 없으면 자르지 않는다
+
+
+def test_allocate_parts_sums_item_prices_so_no_unsourced_total_is_needed():
+    """원문에 항목별 독립판매가격만 있으면 allocate_parts로 배분한다. 합계(300,000,000)는 코드가 더하므로 출처가 필요 없고,
+    4번 재검산용 기록은 기존 allocate 형식 [총대가, 해당 가격, 합계]로 남는다."""
+    from atech_review.contract_review.agent import amount_of, run_calc
+    from test_bundle_agent import calc, step
+
+    sale = txn("B-1", 240_000_000, date(2026, 12, 1))
+    text = "구축 독립판매가격 180,000,000원, 연간 지원 독립판매가격 120,000,000원. 지원 기간 2026-12-01~2027-11-30."
+    make = lambda: Session(unit([sale]), [sale], date(2026, 12, 31), {"c.pdf": {1: text}}, seen={"B-1": sale})
+
+    with pytest.raises(ValueError) as caught:  # 합계를 숫자로 적으면 출처가 없다
+        run_calc(make(), calc("steps", steps=[step("allocate", factors=["240000000", "120000000", "300000000"])]))
+    assert "allocate_parts" in str(caught.value)
+
+    calcs = run_calc(make(), calc("steps", steps=[
+        step("allocate_parts", factors=["240000000", "120000000", "180000000"]),
+        step("prorate", amount="#1", period_from="2026-12-01", period_to="2027-11-30")]))
+    assert calcs[0].result == 96_000_000 and amount_of(calcs) == 88_000_000  # 지원 배분액, 결산일 후 11개월 이연
+    assert calcs[0].steps[0].operation == "allocate" and calcs[0].steps[0].inputs["factors"][2] == "300000000"
+    with pytest.raises(ValueError):
+        run_calc(make(), calc("steps", steps=[step("allocate_parts", factors=["240000000", "120000000"])]))
