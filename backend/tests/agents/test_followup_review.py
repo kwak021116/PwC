@@ -216,3 +216,25 @@ def test_value_sources_accept_general_policy_rows_but_not_other_parties_rows():
     assert problems and "다른 거래처·계약" in problems[0]  # 정책 문서여도 다른 거래처 행은 빌리지 않는다
     _, problems = _value_sources(make(), [row("216000000", "gl.pdf", shared)], ["S-1"])
     assert problems and "머리글" in problems[0]  # 거래처별 공유 문서는 기존 규칙 그대로
+
+
+def test_derived_values_get_a_steps_hint_and_elapsed_share_is_computed_from_source_values():
+    """원문에 없는 계산값(경과 개월 수 등)은 단계로 만들라고 알려 준다. 경과분은 subtract(금액, prorate)로 계산된다."""
+    from atech_review.contract_review.agent import _value_sources, amount_of, run_calc
+    from test_bundle_agent import calc, step
+
+    asset = txn("P-1", 96_000_000, date(2026, 12, 1))
+    text = "본사 증설 전원설비 96,000,000원. 사용가능일 2026-12-01, 내용연수 5년(2026-12-01~2031-11-30), 정액법."
+    make = lambda: Session(unit([asset]), [asset], date(2026, 12, 31), {"c.pdf": {1: text}}, seen={"P-1": asset})
+
+    with pytest.raises(ValueError) as caught:  # 경과 1개월·월 상각액을 숫자로 적음
+        run_calc(make(), calc("steps", steps=[step("multiply", factors=["1600000", "1"])]))
+    assert "계산으로 얻은 값이면 숫자로 적지 말고" in str(caught.value)
+
+    elapsed = calc("steps", steps=[
+        step("prorate", amount="96000000", period_from="2026-12-01", period_to="2031-11-30"),
+        step("subtract", a="96000000", b="#1")])
+    assert amount_of(run_calc(make(), elapsed)) == 1_600_000  # 96,000,000 × 1/60
+
+    _, problems = _value_sources(make(), [{"value": "1600000", "file": "c.pdf", "page": 1, "text": text}], ["P-1"])
+    assert problems and "원문 어디에도 없는 값" in problems[0]
