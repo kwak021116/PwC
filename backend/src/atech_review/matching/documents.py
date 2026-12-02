@@ -16,6 +16,7 @@ from typing import Any
 
 from llm_runtime import ask_json, load_llm_settings
 
+from ..amount_text import has_unit_amount
 from ..config import PROJECT_ROOT, load_yaml
 from ..document_reader import normalize_match_text, read_pdf
 from ..matching_schema import DocumentFacts, DocumentLine
@@ -75,7 +76,8 @@ def has_identifier(text: str, value: str) -> bool:
 
 
 def has_number(text: str, value: int) -> bool:
-    return re.search(rf"(?<![\d.]){abs(value)}(?![\d])", _digits(text)) is not None
+    """원문에 그 숫자가 있는가. "600백만원"처럼 단위를 붙여 적은 금액도 원 단위로 읽어 비교한다."""
+    return re.search(rf"(?<![\d.]){abs(value)}(?![\d])", _digits(text)) is not None or has_unit_amount(text, value)
 
 
 def has_date(text: str, value: date) -> bool:
