@@ -888,13 +888,21 @@ def _value_sources(s: Session, raw: list[dict[str, Any]], ids: list[str]) -> tup
         if not hit:
             problems.append(f"{label}: 그 행을 원문에서 찾지 못함 (원문 그대로 옮길 것)")
             continue
-        try:
-            number = _num(v.get("value"), [])
-        except ValueError:
-            problems.append(f"{label}: 값이 숫자가 아님")
-            continue
         row = source_quote(hit[0].text, s.pages[hit[0].file_name], hit[0].page) or hit[0].text
-        if not (has_value(row, int(number)) if float(number).is_integer() else has_rate(row, number)):
+        try:  # 기간 계산(period_from·period_to)의 날짜도 계산 입력이다: 날짜면 그 날짜가 행에 있는지 본다
+            day = date.fromisoformat(str(v.get("value") or "").strip())
+        except ValueError:
+            day = None
+        if day is not None:
+            present = has_date(row, day)
+        else:
+            try:
+                number = _num(v.get("value"), [])
+            except ValueError:
+                problems.append(f"{label}: 값이 숫자나 YYYY-MM-DD 날짜가 아님")
+                continue
+            present = has_value(row, int(number)) if float(number).is_integer() else has_rate(row, number)
+        if not present:
             problems.append(f"{label}: 그 값이 적힌 행이 아님")
             continue
         if hit[0].file_name in s.shared_files and not any(_literal_token(m, row) for m in marks):
