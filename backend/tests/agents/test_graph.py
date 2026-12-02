@@ -313,6 +313,14 @@ def test_opinion_subgraph_keeps_case_feedback_and_stops_on_same_case(monkeypatch
     assert [h["feedback_clauses"] for h in result["history"]] == [["ADDITIONAL-5633623903"]] * 2
 
 
+def test_opinion_subgraph_stops_when_new_citation_was_already_in_references(monkeypatch):
+    # 2회차에 새로 짚은 사례라도 처음부터 검색 결과에 있었으면 3번은 이미 받아 본 자료다 → 멈춤
+    _rag_on(monkeypatch, [_clause("1115", "B83~B86"), _case("ADDITIONAL-9E5D2A0CFD")], db=[])
+    fb = [["K-IFRS 제1115호 문단 B83: 보완"], ["사례 ADDITIONAL-9E5D2A0CFD: 새로 짚은 사례"]]
+    result, calls = _run_opinion(monkeypatch, ["Pass"] * 3, max_revisions=2, feedback=fb)
+    assert calls == {"write": 2, "check": 2} and result["revisions"] == 1
+
+
 def test_opinion_subgraph_drops_feedback_citing_unknown_case(monkeypatch):
     _rag_on(monkeypatch, [_case("ADDITIONAL-5633623903")], db=[])
     result, calls = _run_opinion(monkeypatch, ["Pass"], max_revisions=2,

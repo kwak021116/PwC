@@ -2,7 +2,7 @@
 
     write (3번) → retrieve (RAG) → check (4번) ─┬─ 통과·기준 피드백 없음 → finish
          ↑                                      ├─ 수정 요청 또는 기준 피드백, 횟수 남음 → write
-         └──────────────────────────────────────┘  횟수 끝·같은 조항 재지적 → finish
+         └──────────────────────────────────────┘  횟수 끝·새로 찾은 조항 없음 → finish
 
 - write·check는 CrewAI 3·4번(changhoon_review.crew)을 부른다.
 - retrieve는 2번 판정·계약 조건으로 K-IFRS 조항·공개 사례를 찾아 references에 담는다(graph/rag.py).
@@ -13,8 +13,9 @@
   조항 DB에도 없으면 근거 없는 피드백이라 버린다.
 - 사례 ID("사례 ADDITIONAL-…")로 인용한 피드백은 references에 있는 사례일 때만 남긴다.
 - 근거 꼬리표(조항 번호·사례 ID)가 없는 피드백은 3번에게 넘기지만 다시 쓰는 신호로는 쓰지 않는다.
-- 다시 쓴 뒤에도 4번이 새로 찾은 조항 없이 직전과 같은 조항·사례만 다시 지적하면 멈춘다.
-  조항 본문은 이미 3번에게 있으므로 부족한 것은 글이 아니라 자료다.
+- 다시 쓴 뒤(2회차부터)에는 4번이 references에 없던 조항을 짚어 번호로 새로 찾아온 경우에만 한 번 더 쓴다.
+  처음부터 references에 있던 조항·사례는 3번이 이미 받은 자료라, 새로 짚었어도 다시 쓰는 이유가 되지 않는다
+  (그때 부족한 것은 글이 아니라 거래 자료다).
 """
 
 from __future__ import annotations
@@ -143,8 +144,8 @@ def after_check(s: OpinionState) -> str:
     hist = s.get("history") or []
     if not hist or not hist[-1]["feedback_clauses"]:  # 근거 꼬리표가 있는 기준 피드백이 없다
         return "finish"
-    if len(hist) >= 2 and not hist[-1]["fetched"] and set(hist[-1]["feedback_clauses"]) <= set(hist[-2]["feedback_clauses"]):
-        return "finish"  # 같은 조항 재지적: 조항 본문은 이미 3번에게 있어 더 써도 같다
+    if len(hist) >= 2 and not hist[-1]["fetched"]:
+        return "finish"  # 2회차부터는 새로 찾아온 조항이 있을 때만: 이미 받은 자료로는 더 써도 같다
     return "write"
 
 
