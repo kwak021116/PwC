@@ -174,3 +174,19 @@ def test_reclassification_reverses_the_actual_expense_ledger_account(amount,entr
                    calc=calc("full",txn_ids=["T1"]))
     assert bool(_classification_direction(s,claim,["T1"])) != valid
     assert _classification_direction(s,claim|{"recorded_account":"다른 장부 계정"},["T1"]) is None
+
+
+def test_value_sources_accept_period_dates_found_in_the_row():
+    """기간 안분의 계약 기간 날짜도 계산 입력이다. 숫자가 아니라고 거절하지 않고 행에 있는지만 본다."""
+    from atech_review.contract_review.agent import _value_sources
+
+    txns = [txn("P-1", 48_000_000, date(2034, 10, 1))]
+    text = "유지보수 계약 기간 2034-10-01 ~ 2035-09-30, 연간 대금 48,000,000원"
+    s = Session(unit(txns), txns, date(2034, 12, 31), {"c.pdf": {1: text}}, seen={t.txn_id: t for t in txns})
+    row = lambda value: {"value": value, "file": "c.pdf", "page": 1, "text": text}
+    found, problems = _value_sources(s, [row("2034-10-01"), row("2035-09-30"), row("48000000")], ["P-1"])
+    assert not problems and len(found) == 3
+    _, problems = _value_sources(s, [row("2034-11-01")], ["P-1"])  # 행에 없는 날짜는 여전히 거절
+    assert problems and "그 값이 적힌 행이 아님" in problems[0]
+    _, problems = _value_sources(s, [row("9개월")], ["P-1"])
+    assert problems and "숫자나 YYYY-MM-DD 날짜가 아님" in problems[0]
