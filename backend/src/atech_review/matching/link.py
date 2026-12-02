@@ -141,6 +141,7 @@ def link_by_code(txns: list[Transaction], facts: dict[str, DocumentFacts],
     by_id = {t.txn_id: t for t in txns}
     scope = txns
     scope_ids = set(by_id)
+    numberless = _numberless_contracts(facts, scope)
     for doc in facts.values():
         if doc.read_error or doc.kind == "policy" or not scope:
             continue
@@ -192,6 +193,13 @@ def link_by_code(txns: list[Transaction], facts: dict[str, DocumentFacts],
                 out.links += [Link(t.txn_id, doc.file_name, None, "contract_term",
                                    f"계약 기간 {doc.term_from}~{doc.term_to} 안의 거래") for t in inside]
                 continue
+        if doc.file_name in numberless and (framework := _framework_scope(doc, cands)):
+            # 번호도 기간도 없는 기본 계약(연간 유지보수 한도 등): 그 거래처의 계약 연도·계약일 이후 거래 전부가 적용 대상
+            year = framework[0].date.year
+            out.links += [Link(t.txn_id, doc.file_name, None, "contract_term",
+                               f"계약번호·기간 없는 기본 계약: {t.counterparty_name}의 {year}년 거래"
+                               + (f" (계약일 {doc.issued_date} 이후)" if doc.issued_date else "")) for t in framework]
+            continue
         tx_lines = [ln for ln in doc.lines if ln.kind == "transaction"]
         if tx_lines:
             _link_lines(doc.model_copy(update={"lines": tx_lines}), cands, "counterparty_amount_date", "거래처 + ", out,
@@ -203,6 +211,36 @@ def link_by_code(txns: list[Transaction], facts: dict[str, DocumentFacts],
             out.ambiguous.append(Ambiguous(doc.file_name, None,
                                            "거래처는 맞지만 어느 거래인지 문서에 구분 정보가 없음"))
     return out
+
+
+def _numberless_contracts(facts: dict[str, DocumentFacts], scope: list[Transaction]) -> set[str]:
+    """계약번호·계약 기간이 모두 없는 계약서 중, 그 거래처의 유일한 그런 계약서인 것 (기본 계약으로 볼 수 있는 것).
+    같은 거래처에 번호 없는 계약서가 둘 이상이면 어느 계약의 거래인지 가를 수 없으므로 넣지 않는다."""
+    owners: dict[str, list[str]] = {}
+    for doc in facts.values():
+        if (doc.kind != "contract" or doc.read_error or doc.contract_nos or doc.document_no
+                or doc.term_from or doc.term_to or doc.txn_ids):
+            continue
+        parties = {t.counterparty_code or t.counterparty_name for t in _party_candidates(doc, scope)}
+        if len(parties) == 1:
+            owners.setdefault(parties.pop(), []).append(doc.file_name)
+    return {files[0] for files in owners.values() if len(files) == 1}
+
+
+def _framework_scope(doc: DocumentFacts, cands: list[Transaction]) -> list[Transaction]:
+    """번호 없는 기본 계약이 적용될 거래: 거래처가 하나이고, 원장에도 계약번호가 없으며, 같은 연도(계약일이 있으면
+    그 연도·그 날 이후)의 거래. 하나라도 원장 계약번호가 있으면 번호로 잇는 경로가 맞으므로 쓰지 않는다."""
+    if not cands or any(t.contract_no for t in cands):
+        return []
+    if len({t.counterparty_code or t.counterparty_name for t in cands}) != 1:
+        return []
+    year = doc.issued_date.year if doc.issued_date else None
+    if year is None:
+        years = {t.date.year for t in cands}
+        if len(years) != 1:
+            return []
+        year = years.pop()
+    return [t for t in cands if t.date.year == year and (not doc.issued_date or t.date >= doc.issued_date)]
 
 
 def accounting_only(doc: DocumentFacts) -> bool:

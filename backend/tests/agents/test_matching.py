@@ -475,3 +475,28 @@ def test_linked_document_of_unknown_kind_stays_in_bundle():
     result = assemble(txns, links, facts)
     assert [d.file_name for d in result.bundles[0].other_documents] == ["price.pdf"]
     assert not result.unlinked_documents
+
+
+def test_numberless_framework_contract_links_the_partys_year_transactions():
+    """계약번호·기간이 없는 기본 계약(연간 유지보수 한도)은 그 거래처의 계약 연도·계약일 이후 거래 전부에 잇는다."""
+    txns = [txn("T1", 485, date(2026, 12, 4), contract_no=None, ledger="AP"),
+            txn("T2", 492, date(2026, 12, 15), contract_no=None, ledger="AP"),
+            txn("T0", 100, date(2026, 10, 1), contract_no=None, ledger="AP")]  # 계약일 전
+    c = doc("c.pdf", kind="contract", counterparties=[PARTY_A], issued_date=date(2026, 11, 20),
+            lines=[DocumentLine(amount=1500, kind="contract_term", description="연간 한도")])
+    out = link_by_code(txns, {"c.pdf": c})
+    assert sorted(lk.txn_id for lk in out.links) == ["T1", "T2"] and not out.ambiguous
+    assert all(lk.method == "contract_term" for lk in out.links)
+
+
+def test_numberless_contract_rule_does_not_apply_when_numbers_or_other_contracts_exist():
+    base = dict(kind="contract", counterparties=[PARTY_A], issued_date=date(2026, 11, 20))
+    numbered = [txn("T1", 485, date(2026, 12, 4), contract_no="K-1", ledger="AP"),
+                txn("T2", 492, date(2026, 12, 15), contract_no="K-1", ledger="AP")]
+    out = link_by_code(numbered, {"c.pdf": doc("c.pdf", **base)})  # 원장에 계약번호가 있으면 이 규칙을 쓰지 않는다
+    assert not out.links
+    plain = [txn("T1", 485, date(2026, 12, 4), contract_no=None, ledger="AP"),
+             txn("T2", 492, date(2026, 12, 15), contract_no=None, ledger="AP")]
+    two = {"c.pdf": doc("c.pdf", **base), "d.pdf": doc("d.pdf", **base)}  # 같은 거래처에 번호 없는 계약서가 둘
+    out = link_by_code(plain, two)
+    assert not out.links and len(out.ambiguous) == 2
