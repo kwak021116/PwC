@@ -190,3 +190,29 @@ def test_value_sources_accept_period_dates_found_in_the_row():
     assert problems and "그 값이 적힌 행이 아님" in problems[0]
     _, problems = _value_sources(s, [row("9개월")], ["P-1"])
     assert problems and "숫자나 YYYY-MM-DD 날짜가 아님" in problems[0]
+
+
+def test_value_sources_accept_general_policy_rows_but_not_other_parties_rows():
+    """회계정책 문서는 모든 거래에 적용된다. 대상이 적히지 않은 정책 행은 인정하고, 다른 거래처 행은 거절한다."""
+    from atech_review.contract_review.agent import _value_sources
+
+    own, other = txn("S-1", 210_000_000, party="거래처A"), txn("S-2", 360_000_000, party="주식회사 다온오토메이션")
+    policy = ("회계정책 및 제출자료 범위\n"
+              "감가상각 정책\n본사 증설 전원설비: 잔존가치 0, 내용연수 5년, 정액법.\n"
+              "매출원가 기록\nASM-240은 거래별 공급가액의 60%를 식별된 실제 취득·제조원가로 설정.\n"
+              "선수금\n다온오토메이션 선급금 순액 108,000,000원은 선수금에 별도 보유.")
+    shared = "S-2 / 주식회사 다온오토메이션 매출원가 / 재고자산 216,000,000"
+    pages = {"pol.pdf": {1: policy}, "gl.pdf": {1: shared}}
+    make = lambda: Session(unit([own]), [own, other], date(2026, 12, 31), dict(pages), seen={"S-1": own},
+                           shared_files={"pol.pdf", "gl.pdf"}, policy_files={"pol.pdf"})
+    row = lambda value, file, text: {"value": value, "file": file, "page": 1, "text": text}
+
+    found, problems = _value_sources(make(), [
+        row("0.6", "pol.pdf", "ASM-240은 거래별 공급가액의 60%를 식별된 실제 취득·제조원가로 설정."),
+        row("5", "pol.pdf", "본사 증설 전원설비: 잔존가치 0, 내용연수 5년, 정액법.")], ["S-1"])
+    assert not problems and len(found) == 2  # 대상이 적히지 않은 전사 정책 행
+    _, problems = _value_sources(make(), [
+        row("108000000", "pol.pdf", "다온오토메이션 선급금 순액 108,000,000원은 선수금에 별도 보유.")], ["S-1"])
+    assert problems and "다른 거래처·계약" in problems[0]  # 정책 문서여도 다른 거래처 행은 빌리지 않는다
+    _, problems = _value_sources(make(), [row("216000000", "gl.pdf", shared)], ["S-1"])
+    assert problems and "머리글" in problems[0]  # 거래처별 공유 문서는 기존 규칙 그대로

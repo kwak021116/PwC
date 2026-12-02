@@ -206,6 +206,8 @@ class Session:
     source_ids: set[str] | None = None  # 다른 판정·거래의 금액을 계산 출처로 빌리지 않는다.
     # 다른 검토 단위와 함께 쓰는 문서 (여러 거래처·계약의 행이 섞일 수 있다)
     shared_files: set[str] = field(default_factory=set)
+    # 회계정책 등 모든 거래에 적용되는 공통 문서 (대상이 적히지 않은 행은 전사 정책이다)
+    policy_files: set[str] = field(default_factory=set)
     # 금액식 검증 문제를 모으는 중이면 목록 (출처 누락처럼 계산은 계속할 수 있는 문제를 한 번에 돌려준다)
     collect: list[str] | None = None
 
@@ -873,11 +875,22 @@ def _target_marks(s: Session, ids: list[str]) -> list[str]:
     return [m for m in dict.fromkeys(m.strip() for m in marks) if len(m) >= 2]
 
 
+def _other_marks(s: Session, own: list[str]) -> list[str]:
+    """원장의 다른 거래처·계약·전표를 가리키는 식별자 (이 판정의 식별자는 뺀다)."""
+    names = [t.counterparty_name or "" for t in s.ledger]
+    marks = [*(t.txn_id for t in s.ledger), *(t.contract_no or "" for t in s.ledger),
+             *names, *(_CORPORATE.sub("", n).strip() for n in names)]
+    mine = set(own)
+    return [m for m in dict.fromkeys(m.strip() for m in marks) if len(m) >= 2 and m not in mine]
+
+
 def _value_sources(s: Session, raw: list[dict[str, Any]], ids: list[str]) -> tuple[list[Quote], list[str]]:
     """계산 값의 출처 행을 확인한다 → (확인한 행, 문제). 행이 원문에 있고, 값이 그 행에 있고,
-    여러 대상이 함께 실린 문서라면 그 행에 판정 대상의 식별자가 있어야 한다."""
+    여러 대상이 함께 실린 문서라면 그 행에 판정 대상의 식별자가 있어야 한다.
+    회계정책 문서는 모든 거래에 적용되므로 대상이 적히지 않은 행을 인정하고, 다른 대상만 적힌 행은 거절한다."""
     found, problems = [], []
     marks = _target_marks(s, ids)
+    others: list[str] | None = None  # 정책 문서 행을 볼 때만 만든다
     for k, v in enumerate(raw or [], start=1):
         label = f"value_sources {k}({v.get('value')})"
         text = (v.get("text") or "").strip()
@@ -905,7 +918,14 @@ def _value_sources(s: Session, raw: list[dict[str, Any]], ids: list[str]) -> tup
         if not present:
             problems.append(f"{label}: 그 값이 적힌 행이 아님")
             continue
-        if hit[0].file_name in s.shared_files and not any(_literal_token(m, row) for m in marks):
+        own = any(_literal_token(m, row) for m in marks)
+        if hit[0].file_name in s.policy_files and not own:
+            others = _other_marks(s, marks) if others is None else others
+            if mentioned := [m for m in others if _literal_token(m, row)][:3]:
+                problems.append(f"{label}: 회계정책 문서의 이 행은 다른 거래처·계약({', '.join(mentioned)})에 대한 내용임. "
+                                "이 판정 대상에 적용되는 정책 행을 옮길 것")
+                continue
+        elif hit[0].file_name in s.shared_files and not own:
             problems.append(f"{label}: 여러 거래처·계약이 함께 있는 문서의 행에는 이 판정의 거래처·계약번호·전표번호가 함께 "
                             "있어야 함 (대상이 적힌 머리글까지 포함한 연속 구간을 옮길 것)")
             continue
@@ -1479,7 +1499,8 @@ def review_bundle(unit: ReviewUnit, txns: list[Transaction], matching: MatchingR
     shown = [*unit.contract_files, *unit.evidence_files, *policy]
     pages = {f: pdf_pages[f] for f in shown if f in pdf_pages}
     s = Session(unit, txns, closing, pages, seen={t.txn_id: t for t in unit.txns},
-                row_check=bool(acfg["occurrence_row_check"]), shared_files=shared_documents(matching))
+                row_check=bool(acfg["occurrence_row_check"]), shared_files=shared_documents(matching),
+                policy_files=set(policy))
     inline = sum(len(t) for f in policy for t in pdf_pages[f].values()) <= acfg["policy_max_chars"]
     if not inline:
         for f in policy:
