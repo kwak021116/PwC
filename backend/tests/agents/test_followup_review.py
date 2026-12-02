@@ -4,6 +4,7 @@ from datetime import date
 import pytest
 
 from atech_review.contract_review.agent import Session, _scope, check_answer
+from atech_review.schema import Transaction
 from atech_review.contract_review_schema import Adjustment, BundleReview, ContractReviewResult, Finding, Quote, Step
 from atech_review.graph.handoff import route
 from atech_review.matching.context import attach_accounting_contexts
@@ -238,3 +239,30 @@ def test_derived_values_get_a_steps_hint_and_elapsed_share_is_computed_from_sour
 
     _, problems = _value_sources(make(), [{"value": "1600000", "file": "c.pdf", "page": 1, "text": text}], ["P-1"])
     assert problems and "원문 어디에도 없는 값" in problems[0]
+
+
+def test_same_memo_is_not_a_shared_event_so_separate_vouchers_drop_duplicate_suspicion():
+    """두 전표에 똑같이 적힌 적요("1월 운반비 정산")는 같은 기초 사건의 식별자가 아니다. 전표마다 별도 완료일이 있으면
+    중복 의심을 철회한다. 작업번호 같은 원문 코드가 두 전표에 함께 있을 때만 중복 근거로 인정한다."""
+    from atech_review.contract_review.agent import _event_identifier
+
+    a = Transaction(txn_id="R-1", ledger="AP", date=date(2034, 1, 8), counterparty_code="C", counterparty_name="거래처A",
+                    amount=1_200_000, memo="1월 운반비 정산", source=txn("x", 1).source)
+    assert not _event_identifier("1월 운반비 정산", [a])
+    assert not _event_identifier("운반비 정산", [a])
+    assert _event_identifier("작업 J-98", [a]) and _event_identifier("INV-2034-001", [a])
+
+
+def test_shared_statement_is_trimmed_to_the_units_rows_but_kept_when_not_splittable():
+    """여러 거래처가 섞인 공유 문서는 이 묶음의 행만 남긴다 (머리글 유지, 표지 없는 줄은 앞 행에 붙음)."""
+    from atech_review.contract_review.agent import _row_markers, unit_view
+
+    t1, t2 = txn("S-1", 360, date(2034, 12, 28), party="주식회사 다온"), txn("S-2", 96, date(2034, 12, 1), party="새롬전력")
+    text = ("관련 계정 전표 및 마감확인\n상대방 / 관련 내용\nS-1 / 주식회사 다온\n매출채권 / 매출\n360\n"
+            "새롬전력 / 본사 UPS\n수선비 / 미지급금\n96\n본사 UPS 증설 / 당기 추가기록\n유형자산 반영\n0")
+    markers = _row_markers([t1, t2])
+    view = unit_view({1: text}, {"새롬전력"}, markers)[1]
+    assert "관련 계정 전표 및 마감확인" in view and "본사 UPS 증설" in view and "S-1" not in view and "360" not in view
+    assert "S-1 / 주식회사 다온" in unit_view({1: text}, {"주식회사 다온"}, markers)[1]
+    assert unit_view({1: "S-1 / 주식회사 다온\n360"}, {"주식회사 다온"}, markers) is None  # 거래처가 하나뿐
+    assert unit_view({1: text}, {"다른거래처"}, markers) is None  # 이 묶음의 행이 없으면 자르지 않는다

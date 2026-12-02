@@ -974,6 +974,20 @@ def _voucher_blocks(s: Session, txn_id: str) -> list[str]:
     return out
 
 
+_CODE = re.compile(r"[A-Za-z]+\s*[-_/]?\s*\d|\d+\s*[-_/]\s*[A-Za-z0-9]")
+
+
+def _event_identifier(shared: str, txns: list[Transaction]) -> bool:
+    """중복 판정의 근거로 인정할 '같은 기초 사건'의 식별자인가: 작업·송장·주문번호 같은 코드여야 하고,
+    전표마다 원장 적요·품목명에 그대로 적힌 설명("1월 운반비 정산")이면 아니다. 같은 적요는 같은 사건의 증거가 아니다."""
+    key = re.sub(r"\s+", "", unicodedata.normalize("NFC", shared))
+    for t in txns:
+        for text in (t.memo, t.item_name):
+            if text and key and key in re.sub(r"\s+", "", unicodedata.normalize("NFC", text)):
+                return False
+    return bool(_CODE.search(shared))
+
+
 def _separate_performance(s: Session, ids: list[str]) -> bool:
     """각 전표가 서로 다른 날짜의 독립된 이행 명세로 확인되는지 본다. 중복을 무조건 배제하지는 않는다."""
     if len(ids) < 2 or len({s.seen[i].date for i in ids}) != len(ids):
@@ -1244,7 +1258,7 @@ def check_answer(s: Session, raw: dict[str, Any], last: bool,
             item["decisive_fact"] = item.get("decisive_fact") or "결산일까지 계약상 인식 조건이 충족됐는지 확인되면 오류 여부를 판단할 수 있음"
         duplicate = item.get("occurrence_basis") == "duplicate_underlying_event"
         shared = (item.get("shared_event_id") or "").strip()
-        grounded_shared = bool(shared and shared not in unit_ids and (
+        grounded_shared = bool(shared and shared not in unit_ids and _event_identifier(shared, [s.seen[i] for i in ids if i in s.seen]) and (
             any(_literal_token(shared, q.text) and all(_literal_token(i, q.text) for i in ids) for q in quotes)
             or all(any(_literal_token(shared, b) for b in _voucher_blocks(s, i)) for i in ids)))
         if status != "ok" and duplicate and not grounded_shared and _separate_performance(s, ids):
@@ -1495,6 +1509,44 @@ def _attempt_findings(s: Session, raw: dict[str, Any], width: int = 160) -> list
     return out
 
 
+def _row_markers(txns: list[Transaction]) -> dict[str, str]:
+    """표의 행 시작을 알리는 표지 → 그 표지가 가리키는 거래처: 전표번호, 거래처명(법인 표기 제외 포함), 계약번호."""
+    marks: dict[str, str] = {}
+    for t in txns:
+        party = (t.counterparty_name or "").strip()
+        for m in (t.txn_id, t.contract_no or "", party, _CORPORATE.sub("", party).strip()):
+            if len(m.strip()) >= 2:
+                marks.setdefault(m.strip(), party)
+    return marks
+
+
+def _split_rows(text: str, markers: dict[str, str]) -> list[tuple[str | None, list[str]]]:
+    """행은 전표번호·거래처명·계약번호로 시작하는 줄부터 다음 행 시작 직전까지. 첫 칸(거래처 None)은 머리글.
+    표지 없는 줄은 앞 행에 붙는다 ("새롬전력시스템 / 본사 UPS" 다음 줄의 "본사 UPS 증설 / 당기 추가기록")."""
+    keys = sorted(markers, key=len, reverse=True)
+    start = re.compile(r"^\s*(?:주식회사\s*|\(주\)\s*|㈜\s*)?(" + "|".join(re.escape(k) for k in keys) + r")(?![\w-])")
+    rows: list[tuple[str | None, list[str]]] = [(None, [])]
+    for line in text.split("\n"):
+        m = start.match(line) if keys else None
+        if m:
+            rows.append((markers[m.group(1)], [line]))
+        else:
+            rows[-1][1].append(line)
+    return rows
+
+
+def unit_view(pages: dict[int, str], own: set[str], markers: dict[str, str]) -> dict[int, str] | None:
+    """여러 거래처의 행이 섞인 문서에서 이 묶음의 행만 남긴다 (쪽마다 머리글은 남긴다). 나누지 않으면 None.
+
+    문서 전체에 거래처가 둘 이상 나오고 그중 이 묶음의 행이 있을 때만 나눈다 (잘못 잘라 근거를 잃지 않게)."""
+    split = {p: _split_rows(text, markers) for p, text in pages.items()}
+    parties = {party for rows in split.values() for party, _ in rows[1:]}
+    if len(parties) < 2 or not parties & own:
+        return None
+    return {p: "\n".join("\n".join(lines) for party, lines in rows if party is None or party in own)
+            for p, rows in split.items()}
+
+
 def review_bundle(unit: ReviewUnit, txns: list[Transaction], matching: MatchingResult, closing: date,
                   cfg: dict[str, Any], ask: Ask, pdf_pages: dict[str, dict[int, str]],
                   docs: list[dict[str, Any]] | None = None,
@@ -1506,8 +1558,18 @@ def review_bundle(unit: ReviewUnit, txns: list[Transaction], matching: MatchingR
     policy = [d.file_name for d in matching.common_documents if d.file_name in pdf_pages]
     shown = [*unit.contract_files, *unit.evidence_files, *policy]
     pages = {f: pdf_pages[f] for f in shown if f in pdf_pages}
+    shared = shared_documents(matching)
+    # 여러 거래처가 섞인 공유 문서(월별 명세·마감확인)는 이 묶음의 행만 남겨 보여 준다. 다른 거래처의 같은 월·금액 행과
+    # 섞여 중복으로 오해하거나 다른 거래처 행을 근거로 인용하는 일을 막는다. 잘라 낸 문서는 행마다 이 묶음의 것이다.
+    markers = _row_markers(txns)
+    own = {(t.counterparty_name or "").strip() for t in unit.txns} | set(unit.counterparty_names)
+    trimmed = set()
+    for f in [f for f in pages if f in shared and f not in policy]:
+        if (view := unit_view(pages[f], own, markers)) is not None:
+            pages[f] = view
+            trimmed.add(f)
     s = Session(unit, txns, closing, pages, seen={t.txn_id: t for t in unit.txns},
-                row_check=bool(acfg["occurrence_row_check"]), shared_files=shared_documents(matching),
+                row_check=bool(acfg["occurrence_row_check"]), shared_files=shared - trimmed,
                 policy_files=set(policy))
     inline = sum(len(t) for f in policy for t in pdf_pages[f].values()) <= acfg["policy_max_chars"]
     if not inline:
