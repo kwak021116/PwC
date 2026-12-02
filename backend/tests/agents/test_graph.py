@@ -252,3 +252,17 @@ def test_opinion_subgraph_rewrites_with_standards_feedback(monkeypatch):
 def test_opinion_subgraph_does_not_rewrite_pending(monkeypatch):
     result, calls = _run_opinion(monkeypatch, ["Rework"], status="Pending", max_revisions=1)
     assert (calls["write"], calls["check"]) == (1, 1) and result["processing_state"] == "Rework"
+
+
+def test_opinion_subgraph_keeps_the_round_before_rewrite_and_its_reasons(monkeypatch):
+    """다시 쓴 Case는 직전 회차의 4번 결과와 다시 쓴 이유(수정 요청/기준 피드백)를 결과에 남긴다."""
+    from atech_review.graph import opinion
+
+    result, _ = _run_opinion(monkeypatch, ["Rework", "Pass"], max_revisions=1)
+    (round1,) = result["revision_history"]
+    assert round1["reasons"] == ["수정 요청"] and round1["control_review"].disposition == "Rework"
+    result, _ = _run_opinion(monkeypatch, ["Pass", "Pass"], max_revisions=1, feedback=[["K-IFRS 제1116호 문단 18: …"]])
+    assert result["revision_history"][0]["reasons"] == ["기준 피드백"]
+    result, _ = _run_opinion(monkeypatch, ["Pass"], max_revisions=1)
+    assert result["revision_history"] == []
+    assert opinion.rewrite_reasons(SimpleNamespace(disposition="Rework", standards_feedback=["x"])) == ["수정 요청", "기준 피드백"]

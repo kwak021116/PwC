@@ -319,8 +319,15 @@ ${App.esc(memo)}</textarea
       <div class="detail-section-title">
         <h2>회계기준·사례 근거</h2>
         <span class="detail-muted"
-          >${summary.confidence ? "검색 확신도 " + App.esc(summary.confidence) : ""}${c.revisions
-            ? " · 검수 피드백 반영 " + App.esc(c.revisions) + "회"
+          >${summary.judged === undefined
+            ? ""
+            : summary.direct_clause_found
+              ? "직접 적용 조항 있음"
+              : "직접 적용 조항 없음"}${c.revisions
+            ? " · 검수 피드백 반영 " +
+              App.esc(c.revisions) +
+              "회" +
+              ((c.revision_reasons || []).length ? " (" + App.esc(c.revision_reasons.join("·")) + ")" : "")
             : ""}</span
         >
       </div>
@@ -331,7 +338,9 @@ ${App.esc(memo)}</textarea
           : ""}
       ${feedback.length
         ? /* HTML */ `<div class="standards-feedback">
-            <strong>검수 단계의 기준 피드백</strong>
+            <strong
+              >${c.revisions ? "다시 쓴 뒤에도 남은 기준 피드백 (회계사 참고)" : "검수 단계의 기준 피드백"}</strong
+            >
             <ul>
               ${feedback.map((f) => `<li>${App.esc(f)}</li>`).join("")}
             </ul>

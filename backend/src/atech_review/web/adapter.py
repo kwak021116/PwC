@@ -237,6 +237,8 @@ def case_dto(item: dict, state: dict, run: dict, files: list[dict], decisions: d
         "rag_references": agent.get("references") or [],
         "standards_feedback": control.get("standards_feedback", []),
         "revisions": agent.get("revisions", 0),
+        # 다시 쓴 이유 (수정 요청 / 기준 피드백). 회차별 초안·4번 결과는 revision_history에 그대로 남는다
+        "revision_reasons": list(dict.fromkeys(r for h in agent.get("revision_history") or [] for r in h.get("reasons", []))),
         "human_review": agent.get("human_review"),
         "version_history": [{"case_version": 1, "created_at": run.get("finished_at"), "reason": "전체 검토",
                              "human_decision": decision or ("Awaiting" if queued else "NotRequired")}],

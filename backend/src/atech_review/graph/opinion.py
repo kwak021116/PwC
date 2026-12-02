@@ -28,6 +28,7 @@ class OpinionState(TypedDict, total=False):
     references: list[dict]  # RAG 검색 결과 (조항·사례·요약)
     control: Any  # 4번 검수 결과 (ControlReviewResult)
     revisions: int  # 4번 → 3번 수정 횟수
+    history: list[dict]  # 다시 쓰기 전 회차의 초안·4번 결과와 다시 쓴 이유 (최종 결과만 남으면 루프 효과를 알 수 없다)
     error: str
     agent_results: Annotated[list[dict], operator.add]  # 부모 그래프로 올라가는 Case 결과
 
@@ -38,6 +39,24 @@ def _package(s: OpinionState):
     return ReviewPackage.model_validate(s["package"])
 
 
+def rewrite_reasons(control) -> list[str]:
+    """4번 결과에서 다시 쓰게 만든 이유: 수정 요청(Rework)과 RAG 기준 피드백을 구분한다."""
+    reasons = []
+    if getattr(control, "disposition", "Pass") != "Pass":
+        reasons.append("수정 요청")
+    if getattr(control, "standards_feedback", None):
+        reasons.append("기준 피드백")
+    return reasons
+
+
+def _dump(value: Any) -> Any:
+    return value.model_dump(mode="json") if hasattr(value, "model_dump") else value
+
+
+def _round(draft, control) -> dict:
+    return {"reasons": rewrite_reasons(control), "accounting_review": _dump(draft), "control_review": _dump(control)}
+
+
 def write_node(s: OpinionState) -> OpinionState:
     """3번 · 회계 의견 작성. 4번 피드백으로 다시 쓸 때는 직전 초안·4번 결과·RAG 결과를 함께 넘긴다."""
     from changhoon_review.crew import run_accounting_review
@@ -46,7 +65,8 @@ def write_node(s: OpinionState) -> OpinionState:
         revision, again = None, {}
     else:
         revision = {"draft": s["draft"], "control": s.get("control"), "references": s.get("references")}
-        again = {"revisions": s.get("revisions", 0) + 1}
+        again = {"revisions": s.get("revisions", 0) + 1,
+                 "history": [*s.get("history", []), _round(s["draft"], s.get("control"))]}
     try:
         return {"draft": run_accounting_review(_package(s), revision=revision), **again}
     except Exception as exc:  # noqa: BLE001 — 한 Case가 실패해도 나머지는 계속, 실패한 Case는 사람에게
@@ -82,8 +102,7 @@ def after_check(s: OpinionState) -> str:
         return "finish"
     if _package(s).evidence_review.status != "Sufficient":  # 3번이 LLM 없이 같은 보류 초안을 낼 뿐이다
         return "finish"
-    needs = control.disposition != "Pass" or bool(getattr(control, "standards_feedback", None))
-    return "write" if needs else "finish"
+    return "write" if rewrite_reasons(control) else "finish"
 
 
 def finish_node(s: OpinionState) -> OpinionState:
@@ -108,7 +127,7 @@ def finish_node(s: OpinionState) -> OpinionState:
         accounting_review=draft, control_review=control, human_decision=decision, processing_state=state,
         allowed_actions=allowed)
     return {"agent_results": [{**result.model_dump(mode="json"), "revisions": s.get("revisions", 0),
-                               "references": s.get("references", [])}]}
+                               "revision_history": s.get("history", []), "references": s.get("references", [])}]}
 
 
 def build_opinion_graph():
