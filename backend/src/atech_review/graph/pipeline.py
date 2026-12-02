@@ -171,8 +171,11 @@ def _base_queue(s: State) -> list[dict]:
         q.append({"id": "1번-자료요청", "node": "1번", "state": HOLD,
                   "reason": f"계약서·증빙이 없는 거래 {len(m.data_requests)}건",
                   "txn_ids": [r.txn_id for r in m.data_requests]})
+    # 같은 계약서가 이미 1번 미해결(연결 후보 포함)로 올라갔으면 "빈 계약"으로 한 번 더 올리지 않는다
+    unresolved_files = {u["file_name"] for u in mr.unresolved}
     q += [{"id": f"1번-빈계약-{b.contract_no}", "node": "1번", "reason": "거래 0건 계약 (매칭 실패 또는 미계상 의심)",
-           "files": [d.file_name for d in b.contract_documents]} for b in m.bundles if not b.transactions]
+           "files": [d.file_name for d in b.contract_documents]} for b in m.bundles
+          if not b.transactions and not any(d.file_name in unresolved_files for d in b.contract_documents)]
     seen: Counter[str] = Counter()
     for h in s.get("human", []):  # 한 검토 단위가 자료요청·판단 필요로 함께 넘어오면 항목을 나눈다
         seen[h["review_id"]] += 1
