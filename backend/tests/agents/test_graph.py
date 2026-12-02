@@ -299,6 +299,8 @@ def test_cited_reads_every_clause_and_case_id():
     assert [(s, a[1], b[1]) for s, a, b in rag.cited("K-IFRS 제1115호 문단 31~34 및 38: x")] == \
         [("1115", 31, 34), ("1115", 38, 38)]
     assert [(a[1], b[1]) for _, a, b in rag.cited("K-IFRS 제1115호 문단 B77–B78: x")] == [(77, 78)]  # 긴 줄표
+    assert [(a[1], b[1]) for _, a, b in rag.cited("K-IFRS 제1115호 문단 31~34, 문단 38, 문단 B83~B86: x")] == \
+        [(31, 34), (38, 38), (83, 86)]  # 쉼표 뒤에 '문단'을 다시 쓴 경우
     assert rag.cited_cases("사례 ADDITIONAL-5633623903, FSS-ABEFF4DA37: 보완") == \
         ["ADDITIONAL-5633623903", "FSS-ABEFF4DA37"]
 

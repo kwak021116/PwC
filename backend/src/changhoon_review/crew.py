@@ -86,12 +86,14 @@ def standards_json(references: list[dict] | None) -> str:
                 "판정_이유": _clip(r.get("이유"), 200), "본문": _clip(r.get("본문"), 500)}
                for r in refs if r.get("type") == "clause"]
     cases = [{"사례": r.get("id"), "유형": r.get("유형"), "제목": _clip(r.get("title"), 80), "판정": r.get("판정"),
-              "쟁점": _clip(r.get("쟁점"), 200), "결론": _clip(r.get("결론"), 260)}
+              "판정_이유": _clip(r.get("이유"), 200), "관련기준서": r.get("관련기준서"),
+              "결론": _clip(r.get("결론"), 400), "판단_이유": _clip(r.get("판단_이유"), 300)}
              for r in refs if r.get("type") == "case"]
     if not clauses and not cases:
         return NO_STANDARDS
     summary = next((r for r in refs if r.get("type") == "summary"), {})
-    return _json({"검색_요약": {"확신도": summary.get("confidence"), "메모": summary.get("note")},
+    return _json({"검색_요약": {"직접_조항_있음": summary.get("direct_clause_found"),
+                             "직접_사례_있음": summary.get("direct_case_found"), "메모": summary.get("note")},
                   "조항": clauses, "사례": cases})
 
 

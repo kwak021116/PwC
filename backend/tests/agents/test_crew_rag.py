@@ -10,8 +10,8 @@ REFS = [
     {"type": "clause", "기준서": "1115", "문단범위": "B83~B86", "소제목": "미인도청구약정", "판정": "직접",
      "이유": "출하 전 매출", "본문": "미인도청구약정은 …"},
     {"type": "case", "id": "FSS-1", "유형": "지적사례", "title": "미인도 매출", "판정": "참고",
-     "쟁점": "q", "결론": "c"},
-    {"type": "summary", "confidence": "중간", "note": "n"},
+     "이유": "사실 구조가 다름", "결론": "c", "판단_이유": "문단 B81 요건 미충족", "관련기준서": "1115"},
+    {"type": "summary", "judged": True, "note": "n", "direct_clause_found": True, "direct_case_found": False},
 ]
 
 
@@ -38,7 +38,10 @@ def test_standards_json_formats_clauses_and_cases():
     assert standards_json([{"type": "summary", "error": "벡터DB 없음"}]) == NO_STANDARDS
     out = json.loads(standards_json(REFS))
     assert out["조항"][0]["조항"] == "K-IFRS 제1115호 문단 B83~B86" and out["조항"][0]["판정"] == "직접"
-    assert out["사례"][0]["사례"] == "FSS-1" and out["검색_요약"]["확신도"] == "중간"
+    case = out["사례"][0]
+    assert case["사례"] == "FSS-1" and case["판단_이유"] == "문단 B81 요건 미충족"
+    assert case["판정_이유"] == "사실 구조가 다름" and case["관련기준서"] == "1115" and "쟁점" not in case
+    assert out["검색_요약"] == {"직접_조항_있음": True, "직접_사례_있음": False, "메모": "n"}
 
 
 def test_control_review_uses_standards(monkeypatch, package):

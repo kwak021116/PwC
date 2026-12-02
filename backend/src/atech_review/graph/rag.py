@@ -189,7 +189,7 @@ def _clause_id(c: dict) -> str:
 # ── 4번 피드백이 가리킨 조항 바로 찾기 (임베딩·LLM 없음) ─────────────────────
 PARA = r"[A-Z]?\d+[A-Z]?"
 ITEM = rf"({PARA})(?:\s*[~\-–]\s*({PARA}))?"  # 문단 하나 또는 범위
-CITE = re.compile(rf"제\s*(\d{{4}})\s*호\s*문단\s*({ITEM}(?:\s*(?:및|,|와|과)\s*{ITEM})*)")
+CITE = re.compile(rf"제\s*(\d{{4}})\s*호\s*문단\s*({ITEM}(?:\s*(?:및|,|와|과)\s*(?:문단\s*)?{ITEM})*)")
 CASE_ID = re.compile(r"(?<![A-Za-z0-9-])([A-Z]+-[0-9A-F]{10})(?![0-9A-Za-z])")  # ADDITIONAL-5633623903 등
 
 
