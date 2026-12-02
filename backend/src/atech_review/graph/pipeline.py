@@ -40,23 +40,23 @@ from .opinion import build_opinion_graph
 
 
 class State(TypedDict, total=False):
-    data_dir: str
-    out_dir: str
-    run_id: str
-    closing: date
+    data_dir: str  # 0~4번이 원장·계약서·증빙을 읽는 입력 폴더
+    out_dir: str  # save에서 단계별 결과와 검토 내역을 저장하는 폴더
+    run_id: str  # 인계 패키지와 저장 결과에 붙이는 실행 식별자
+    closing: date  # 2번 검토와 인계 패키지에 쓰는 결산 기준일
     opinion: bool  # False면 의견 생성(3·4번)을 부르지 않고 입력(ReviewPackage)만 만든다
-    intake: IntakeResult
-    txns: list[Transaction]
-    matching: MatchingResult
-    matching_report: MatchingReport
-    review: ContractReviewResult
-    review_report: ContractReviewReport
-    packages: list[dict]  # ReviewPackage (json)
-    human: list[dict]  # 2번에서 바로 사람 검토로
-    closed: list[dict]  # 모두 적정 (저장만)
-    agent_results: Annotated[list[dict], operator.add]  # 의견 생성 Case 결과 (서브그래프가 모아 넣음)
-    queue: list[dict]  # 사람 검토 목록
-    decisions: dict[str, Any]
+    intake: IntakeResult  # 0번 정규화 결과·대사 내역; 불일치는 사람 검토로
+    txns: list[Transaction]  # 0번이 만든 거래 목록; 1·2번 검토와 인계에 사용
+    matching: MatchingResult  # 1번 매칭 결과; 2번 검토와 사람 검토 목록 구성에 사용
+    matching_report: MatchingReport  # 1번 미해결 항목·처리 기록; 사람 검토와 요약 저장에 사용
+    review: ContractReviewResult  # 2번 판정·근거·계산 결과; 인계와 사람 검토에 사용
+    review_report: ContractReviewReport  # 2번 검토 건수·검증 기록·비용·소요시간; 결과 저장용
+    packages: list[dict]  # handoff가 만든 Case별 ReviewPackage(JSON); 3·4번 입력
+    human: list[dict]  # handoff가 2번 결과에서 바로 사람 검토로 분류한 항목
+    closed: list[dict]  # handoff가 모두 적정으로 분류한 검토 단위; 저장·집계용
+    agent_results: Annotated[list[dict], operator.add]  # Case별 3·4번 결과를 누적; 사람 검토 분류·저장에 사용
+    queue: list[dict]  # hitl에서 모은 사람 검토 목록; 검토 대기·저장에 사용
+    decisions: dict[str, Any]  # hitl 재개 시 받은 항목별 사람 결정; hitl.json에 저장
 
 
 # ── 0·1·2번 ───────────────────────────────────────────────────────────
@@ -204,7 +204,7 @@ def build_graph(checkpointer: Any = None):
     g.add_edge("normalize", "match")
     g.add_edge("match", "review")
     g.add_edge("review", "handoff")
-    g.add_conditional_edges("handoff", to_opinion, ["opinion", "hitl"])
+    g.add_conditional_edges("handoff", to_opinion, ["opinion", "hitl"])  # Q1: 의견 생성이 켜져 있고 Case가 있으면 실행, 아니면 사람 검토 단계로
     g.add_edge("opinion", "hitl")
     g.add_edge("hitl", "save")
     g.add_edge("save", END)

@@ -14,6 +14,13 @@ accounting_review_task:
     [현재 검토 유형의 업무 기준]
     {evidence_policy_json}
 
+    [통제 검수의 수정 요청]
+    {revision_feedback_json}
+
+    - 위 항목이 "없음"이 아니면 이전 초안이 통제 검수를 통과하지 못해 다시 쓰는 것이다. rework_requests와 failed_checks의 지적을 하나씩 반영해 초안 전체를 새로 작성한다.
+    - 지적을 반영하려고 입력 자료에 없는 사실·근거·ID를 만들지 않는다. 자료로 해소할 수 없는 지적이면 uncertainties나 remaining_accounting_questions에 남긴다.
+    - 이전 초안에서 지적받지 않은 판단은 근거가 그대로라면 바꾸지 않는다.
+
     [선별 신호와 최종 판단]
     - 선별 단계의 review_priority, findings, selection_reason, docs_to_check는 검토 순서와 확인 방향을 알려주는 정보다. 그 자체로 최종 Risk=High 또는 Status=Review를 뜻하지 않는다.
     - Risk는 증거로 확인된 잠재적 재무제표 왜곡·조정 노출을 뜻한다. High는 증빙 검토·금액 계산이 기간귀속 오류 또는 미반영 계약상 금액 등 조정 대상 금액을 확인했고 회계사 판단이 남은 경우에 사용한다. Low는 정상 회계처리가 충분히 뒷받침되고 중요한 미해결 노출이 없을 때 사용한다. 선별 우선순위만으로 High를 주지는 않지만, 증빙 검토·금액 계산이 실제 노출을 확인한 경우 자료가 충분하다는 이유로 Low로 낮추지 않는다. 금액이 계산됐다는 사실만으로 오류를 확정하지 말고 계약조건과 원장·회계처리 증거를 함께 본다.

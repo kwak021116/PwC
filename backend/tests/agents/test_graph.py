@@ -166,15 +166,16 @@ class _Response:  # AgentReviewResponse 대신 (3·4번 모델의 필수 칸을 
         return {"case_id": self.kw["case_id"], "processing_state": self.kw["processing_state"]}
 
 
-def _run_opinion(monkeypatch, verdicts, status="Review", max_revisions=0, fail=None):
+def _run_opinion(monkeypatch, verdicts, status="Review", max_revisions=None, fail=None, evidence=None):
     import changhoon_review.crew as crew
     import changhoon_review.models as models
     from atech_review.graph import opinion
 
-    calls = {"write": 0, "check": 0}
+    calls = {"write": 0, "check": 0, "feedback": []}
 
-    def write(package):
+    def write(package, previous=None, control=None):
         calls["write"] += 1
+        calls["feedback"].append(control and control.disposition)
         if fail == "write":
             raise RuntimeError("x")
         return SimpleNamespace(status=status)
@@ -186,22 +187,29 @@ def _run_opinion(monkeypatch, verdicts, status="Review", max_revisions=0, fail=N
     monkeypatch.setattr(crew, "run_accounting_review", write)
     monkeypatch.setattr(crew, "run_control_review", check)
     monkeypatch.setattr(models, "AgentReviewResponse", _Response)
-    monkeypatch.setattr(opinion, "MAX_REVISIONS", max_revisions)
-    out = opinion.build_opinion_graph().invoke({"package": _case_package(), "agent_results": []})
+    if max_revisions is not None:
+        monkeypatch.setattr(opinion, "MAX_REVISIONS", max_revisions)
+    package = _case_package()
+    if evidence:
+        package["evidence_review"].update(status=evidence, missing_items=["검수확인서"])
+    out = opinion.build_opinion_graph().invoke({"package": package, "agent_results": []})
     return out["agent_results"][0], calls
 
 
 def test_opinion_subgraph_passes_or_goes_to_human(monkeypatch):
     result, calls = _run_opinion(monkeypatch, ["Pass"])
-    assert result["processing_state"] == "WaitingHuman" and calls == {"write": 1, "check": 1}
+    assert result["processing_state"] == "WaitingHuman" and (calls["write"], calls["check"]) == (1, 1)
     result, _ = _run_opinion(monkeypatch, ["Pass"], status="Closed")
     assert result["processing_state"] == "Completed"
-    result, calls = _run_opinion(monkeypatch, ["Rework"])  # 수정 상한 0: 다시 쓰지 않고 사람 검토로
-    assert result["processing_state"] == "Rework" and calls == {"write": 1, "check": 1}
+    result, calls = _run_opinion(monkeypatch, ["Rework"], evidence="Insufficient")  # 자료 부족: 다시 써도 같은 보류 초안
+    assert result["processing_state"] == "Rework" and (calls["write"], calls["check"]) == (1, 1)
 
 
 def test_opinion_subgraph_revision_loop_and_failure(monkeypatch):
-    result, calls = _run_opinion(monkeypatch, ["Rework", "Rework", "Pass"], max_revisions=2)
-    assert result["processing_state"] == "WaitingHuman" and result["revisions"] == 2 and calls["write"] == 3
+    result, calls = _run_opinion(monkeypatch, ["Rework", "Pass"])  # 기본 상한 1: 4번 지적을 받아 한 번 다시 씀
+    assert result["processing_state"] == "WaitingHuman" and result["revisions"] == 1
+    assert calls["feedback"] == [None, "Rework"]
+    result, calls = _run_opinion(monkeypatch, ["Rework", "Rework"])  # 다시 써도 미통과면 사람에게
+    assert result["processing_state"] == "Rework" and result["revisions"] == 1 and calls["write"] == 2
     result, calls = _run_opinion(monkeypatch, ["Pass"], fail="write")
     assert result["processing_state"] == "Failed" and calls["check"] == 0

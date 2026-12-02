@@ -115,15 +115,31 @@ def _pending_draft(package: ReviewPackage) -> AccountingReviewDraft:
     )
 
 
-def run_accounting_review(package: ReviewPackage, verbose: bool = False) -> AccountingReviewDraft:
-    """Agent03: Stage 2-4 handoff를 읽고 회계사 검토 의견 초안을 작성."""
+def _revision_feedback(previous: AccountingReviewDraft | None, control: ControlReviewResult | None) -> str:
+    """4번이 수정을 요청한 경우 3번에 넘길 이전 초안과 지적 사항. 처음 쓸 때는 없음."""
+    if previous is None or control is None:
+        return "없음 (처음 작성하는 초안이다)"
+    return _json({
+        "previous_draft": previous,
+        "rework_requests": control.rework_requests,
+        "failed_checks": [check for check in control.checks if check.passed is False],
+    })
+
+
+def run_accounting_review(package: ReviewPackage, verbose: bool = False, *,
+                          previous: AccountingReviewDraft | None = None,
+                          control: ControlReviewResult | None = None) -> AccountingReviewDraft:
+    """Agent03: Stage 2-4 handoff를 읽고 회계사 검토 의견 초안을 작성.
+
+    previous·control이 있으면 Agent04가 수정을 요청한 재작성이다. 지적 사항을 프롬프트에 넣는다.
+    """
     if package.evidence_review.status != "Sufficient":
         return _pending_draft(package)
     draft = _run_task(
         "accounting_review_agent",
         "accounting_review_task",
         AccountingReviewDraft,
-        _accounting_input(package),
+        {**_accounting_input(package), "revision_feedback_json": _revision_feedback(previous, control)},
         verbose,
     )
     return _apply_disposition_safeguards(package, draft)
