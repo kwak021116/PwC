@@ -56,6 +56,7 @@ class State(TypedDict, total=False):
     human: list[dict]  # handoff가 2번 결과에서 바로 사람 검토로 분류한 항목
     closed: list[dict]  # handoff가 모두 적정으로 분류한 검토 단위; 저장·집계용
     agent_results: Annotated[list[dict], operator.add]  # Case별 3·4번 결과를 누적; 사람 검토 분류·저장에 사용
+    notes: dict[str, dict]  # handoff가 만든 사람 검토 항목별 검토의견·후속조치 (graph/notes.py)
     queue: list[dict]  # hitl에서 모은 사람 검토 목록; 검토 대기·저장에 사용
     decisions: dict[str, Any]  # hitl 재개 시 받은 항목별 사람 결정; hitl.json에 저장
 
@@ -91,7 +92,41 @@ def handoff_node(s: State) -> State:
 
     routed = route(s["txns"], s["review"], s["closing"], lambda f, p: pages(f).get(p), s["run_id"])
     return {"packages": [p.model_dump(mode="json") for p in routed.packages], "human": routed.human,
-            "closed": routed.closed}
+            "closed": routed.closed, "notes": review_notes({**s, "human": routed.human})}
+
+
+def _item_context(s: State, item: dict) -> tuple[list, list[Transaction]]:
+    """사람 검토 항목의 판정(2번)과 거래."""
+    unit = next((r for r in (s["review"].reviews if s.get("review") else [])
+                 if r.review_id == item.get("review_id")), None)
+    findings = [f for f in (unit.findings if unit else []) if f.status != "ok"]
+    by_id = {t.txn_id: t for t in s.get("txns", [])}
+    ids = item.get("txn_ids") or item.get("suggested_txn_ids") or ([item["txn_id"]] if item.get("txn_id") else [])
+    return findings, [by_id[i] for i in ids if i in by_id]
+
+
+def review_notes(s: State) -> dict[str, dict]:
+    """의견 생성 전에 정해지는 사람 검토 항목(0·1·2번)의 검토의견·후속조치 문장. 코드 초안을 LLM이 한 번 다듬는다.
+    hitl은 재개할 때 다시 실행되므로 여기서 만들어 상태에 둔다 (같은 호출을 두 번 하지 않게)."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from .notes import human_note, polish, polish_enabled
+
+    jobs = []
+    for item in _base_queue(s):
+        findings, txns = _item_context(s, item)
+        if draft := human_note(item, findings, txns):
+            jobs.append((item, findings, txns, draft))
+    if not polish_enabled():
+        return {item["id"]: {"opinion": d[0], "action": d[1], "polished": False} for item, _, _, d in jobs}
+
+    def one(job):
+        item, findings, txns, draft = job
+        opinion, action, why = polish(item, findings, txns, draft)
+        return item["id"], {"opinion": opinion, "action": action, "polished": why is None, "fallback": why}
+
+    with ThreadPoolExecutor(8) as pool:
+        return dict(pool.map(one, jobs))
 
 
 # ── 의견 생성 서브에이전트 (3번 → RAG → 4번 서브그래프) ───────────────
@@ -108,11 +143,28 @@ def to_opinion(s: State) -> list[Send] | str:
 # ── 사람 검토와 저장 ──────────────────────────────────────────────────
 def review_queue(s: State) -> list[dict]:
     """사람 검토 목록: 0번 대사 불일치, 1번 미해결·안 이어진 문서·자료요청·빈 계약, 2번이 넘긴 것·묶음마다 다른 판정,
-    의견 생성 미통과."""
+    의견 생성 미통과. 0·1·2번 항목에는 handoff에서 만든 검토의견·후속조치 문장(note)을 붙인다."""
+    notes = s.get("notes") or {}
+    q = [{**item, "note": notes[item["id"]]} if item["id"] in notes else item for item in _base_queue(s)]
+    for r in s.get("agent_results", []):
+        if r.get("processing_state") != "Completed":
+            reason = r.get("error") or "; ".join(r.get("control_review", {}).get("rework_requests", [])[:3]) \
+                or r.get("accounting_review", {}).get("action", "")
+            q.append({"id": r["case_id"], "node": f"의견 생성 ({r.get('processing_state')})", "reason": reason})
+    if not s.get("opinion"):
+        q += [{"id": p["case"]["case_id"], "node": "의견 생성 미실행", "reason": p["case"]["perspective"]}
+              for p in s.get("packages", [])]
+    return q
+
+
+def _base_queue(s: State) -> list[dict]:
+    """의견 생성 결과와 관계없이 정해지는 사람 검토 항목 (0번·1번·2번)."""
     q: list[dict] = [{"id": f"0번-{i}", "node": "0번", "reason": x} for i, x in enumerate(s["intake"].issues, 1)]
     m, mr = s["matching"], s["matching_report"]
+    # 문서 행·AI 검색 결과도 넘긴다 (화면의 검토의견·후속조치 문장에 쓴다: graph/notes.py)
     q += [{"id": f"1번-미해결-{i}", "node": "1번", "file": u["file_name"], "reason": u["reason"],
-           "suggested_txn_ids": u.get("suggested_txn_ids", [])} for i, u in enumerate(mr.unresolved, 1)]
+           "suggested_txn_ids": u.get("suggested_txn_ids", []), "line": u.get("line"),
+           "agent_reason": u.get("agent_reason")} for i, u in enumerate(mr.unresolved, 1)]
     q += [{"id": f"1번-문서-{d.file_name}", "node": "1번", "file": d.file_name,
            "reason": "어느 거래에도 안 이어진 문서"} for d in m.unlinked_documents]
     if m.data_requests:
@@ -129,14 +181,6 @@ def review_queue(s: State) -> list[dict]:
     conflicts = s["review"].conflicts if s.get("review") else []
     q += [{"id": f"2번-판정다름-{c['txn_id']}-{c['assertion']}", "node": "2번",
            "reason": "여러 계약 묶음에 든 거래의 판정이 묶음마다 다름", **c} for c in conflicts]
-    for r in s.get("agent_results", []):
-        if r.get("processing_state") != "Completed":
-            reason = r.get("error") or "; ".join(r.get("control_review", {}).get("rework_requests", [])[:3]) \
-                or r.get("accounting_review", {}).get("action", "")
-            q.append({"id": r["case_id"], "node": f"의견 생성 ({r.get('processing_state')})", "reason": reason})
-    if not s.get("opinion"):
-        q += [{"id": p["case"]["case_id"], "node": "의견 생성 미실행", "reason": p["case"]["perspective"]}
-              for p in s.get("packages", [])]
     return q
 
 

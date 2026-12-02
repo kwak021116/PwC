@@ -16,6 +16,7 @@ from typing import Any
 
 from ..contract_review_schema import ASSERTION_LABELS, STATUS_LABELS
 from ..graph.handoff import HOLD
+from ..graph.notes import human_note
 
 ACTIONS = ["Approve", "Reject", "CreateRequest"]
 
@@ -180,6 +181,10 @@ def case_dto(item: dict, state: dict, run: dict, files: list[dict], decisions: d
         extra = [x for x in [item.get("file"), *item.get("files", [])] if x]
         issue = f"{item.get('node', '')} · {reason}"[:120]
         opinion = "; ".join(f.summary for f in findings) or reason
+        # 항목 종류별 검토의견·후속조치: 그래프가 저장한 문장(LLM 다듬음), 없으면(이전 실행) 코드 초안 (graph/notes.py)
+        note = (item["note"]["opinion"], item["note"]["action"]) if item.get("note") else human_note(item, findings, txns)
+        if note:
+            opinion, accounting = note[0], {**accounting, "action": note[1]}
         missing = list(dict.fromkeys(f.missing_item for f in findings if f.missing_item))
         evidence_state = "Insufficient" if missing else "Not Assessed"
         selection = f"{item.get('node', '')} 사람 검토 항목"
