@@ -11,7 +11,9 @@
   상한(MAX_REVISIONS)은 2회. 자료 부족으로 보류한 의견(Pending)은 다시 써도 같으므로 다시 쓰지 않는다.
 - 기준 피드백이 인용한 조항(K-IFRS 제○호 문단 ○)이 references에 없으면 check에서 번호로 찾아 더한다(rag.lookup).
   조항 DB에도 없으면 근거 없는 피드백이라 버린다.
-- 다시 쓴 뒤에도 4번이 새로 찾은 조항 없이 직전과 같은 조항만 다시 지적하면 멈춘다.
+- 사례 ID("사례 ADDITIONAL-…")로 인용한 피드백은 references에 있는 사례일 때만 남긴다.
+- 근거 꼬리표(조항 번호·사례 ID)가 없는 피드백은 3번에게 넘기지만 다시 쓰는 신호로는 쓰지 않는다.
+- 다시 쓴 뒤에도 4번이 새로 찾은 조항 없이 직전과 같은 조항·사례만 다시 지적하면 멈춘다.
   조항 본문은 이미 3번에게 있으므로 부족한 것은 글이 아니라 자료다.
 """
 
@@ -74,29 +76,33 @@ def check_node(s: OpinionState) -> OpinionState:
         control = run_control_review(_package(s), s["draft"], references=s.get("references"))
     except Exception as exc:  # noqa: BLE001
         return {"error": f"4번 실패 ({type(exc).__name__})"}
-    refs, fetched, keys, dropped = _cited_clauses(s, control)
+    refs, fetched, keys, dropped, uncited = _cited_clauses(s, control)
     draft = s["draft"]
     entry = {"round": s.get("revisions", 0),
              "draft": {k: getattr(draft, k, None) for k in ("status", "issue", "opinion", "evidence", "action")},
              "control": {k: getattr(control, k, None) for k in ("disposition", "rework_requests", "standards_feedback")},
              "feedback_clauses": keys, "fetched": [f"{r['기준서']}:{r['문단범위']}" for r in fetched],
-             "dropped_feedback": dropped}
+             "dropped_feedback": dropped, "uncited_feedback": uncited}
     return {"control": control, "references": refs, "history": [entry]}
 
 
-def _cited_clauses(s: OpinionState, control) -> tuple[list[dict], list[dict], list[str], list[str]]:
-    """기준 피드백이 인용한 조항을 references와 맞춘다. (references, 새로 찾은 조항, 지적한 조항 키, 버린 피드백).
-    references에 없는 조항은 번호로 찾아 더하고, DB에도 없는 조항만 인용한 피드백은 control에서 뺀다."""
+def _cited_clauses(s: OpinionState, control) -> tuple[list[dict], list[dict], list[str], list[str], list[str]]:
+    """기준 피드백의 근거 꼬리표(조항 번호·사례 ID)를 references와 맞춘다.
+    → (references, 새로 찾은 조항, 지적한 근거 키, 버린 피드백, 꼬리표 없는 피드백).
+    - 조항: references에 없으면 번호로 찾아 더한다. 사례: 4번이 볼 수 있는 사례는 이미 references에 있으므로 찾지 않는다.
+    - 인용한 근거가 references에도 조항 DB에도 없으면 근거 없는 피드백이라 control에서 뺀다.
+    - 꼬리표가 없으면 3번에게는 그대로 넘기되, 근거 키를 만들 수 없어 다시 쓰는 신호로는 쓰지 않는다."""
     from atech_review.graph import rag
 
     refs = list(s.get("references") or [])
+    case_ids = {r.get("id") for r in refs if r.get("type") == "case"}
     feedback = list(getattr(control, "standards_feedback", None) or [])
-    fetched, keys, kept, dropped = [], [], [], []
+    fetched, keys, kept, dropped, uncited = [], [], [], [], []
     for f in feedback:
-        cites = rag.cited(f)
-        if not cites:  # 문단 번호가 없으면 확인할 수 없으므로 그대로 둔다
+        cites, cases = rag.cited(f), rag.cited_cases(f)
+        if not cites and not cases:
             kept.append(f)
-            keys.append(f)
+            uncited.append(f)
             continue
         clauses = lambda: [r for r in refs if r.get("type") == "clause"]  # noqa: E731
         missing = [c for c in cites if not any(rag.covers(r, c) for r in clauses())]
@@ -113,14 +119,15 @@ def _cited_clauses(s: OpinionState, control) -> tuple[list[dict], list[dict], li
             refs += new
             fetched += new
         hit = [rag._clause_id(r) for r in clauses() if any(rag.covers(r, c) for c in cites)]
-        if not hit and rag.enabled():  # 인용한 조항이 검색 결과에도 DB에도 없다
+        hit += [c for c in cases if c in case_ids]
+        if not hit and rag.enabled():  # 인용한 조항·사례가 검색 결과에도 DB에도 없다
             dropped.append(f)
             continue
         kept.append(f)
         keys += hit or [f]
     if dropped:
         control.standards_feedback = kept
-    return refs, fetched, sorted(set(keys)), dropped
+    return refs, fetched, sorted(set(keys)), dropped, uncited
 
 
 def after_write(s: OpinionState) -> str:
@@ -133,9 +140,9 @@ def after_check(s: OpinionState) -> str:
         return "finish"
     if control.disposition != "Pass":
         return "write"
-    if not getattr(control, "standards_feedback", None):
-        return "finish"
     hist = s.get("history") or []
+    if not hist or not hist[-1]["feedback_clauses"]:  # 근거 꼬리표가 있는 기준 피드백이 없다
+        return "finish"
     if len(hist) >= 2 and not hist[-1]["fetched"] and set(hist[-1]["feedback_clauses"]) <= set(hist[-2]["feedback_clauses"]):
         return "finish"  # 같은 조항 재지적: 조항 본문은 이미 3번에게 있어 더 써도 같다
     return "write"

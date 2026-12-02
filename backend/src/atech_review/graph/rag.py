@@ -188,7 +188,9 @@ def _clause_id(c: dict) -> str:
 
 # ── 4번 피드백이 가리킨 조항 바로 찾기 (임베딩·LLM 없음) ─────────────────────
 PARA = r"[A-Z]?\d+[A-Z]?"
-CITE = re.compile(rf"제\s*(\d{{4}})\s*호\s*문단\s*({PARA})(?:\s*(?:~|-|및|,)\s*({PARA}))?")
+ITEM = rf"({PARA})(?:\s*[~\-–]\s*({PARA}))?"  # 문단 하나 또는 범위
+CITE = re.compile(rf"제\s*(\d{{4}})\s*호\s*문단\s*({ITEM}(?:\s*(?:및|,|와|과)\s*{ITEM})*)")
+CASE_ID = re.compile(r"(?<![A-Za-z0-9-])([A-Z]+-[0-9A-F]{10})(?![0-9A-Za-z])")  # ADDITIONAL-5633623903 등
 
 
 def _para_key(p: str) -> tuple | None:
@@ -202,8 +204,14 @@ def _span(rng: str) -> tuple[tuple, tuple]:
 
 
 def cited(feedback: str) -> list[tuple[str, tuple, tuple]]:
-    """'K-IFRS 제1115호 문단 50 및 51: …' → [('1115', 시작, 끝)]. 문단 번호가 없으면 []."""
-    return [(std, _para_key(a), _para_key(b or a)) for std, a, b in CITE.findall(feedback)]
+    """'K-IFRS 제1115호 문단 31~34 및 38: …' → [('1115', 31, 34), ('1115', 38, 38)]. 문단 번호가 없으면 []."""
+    return [(m[1], _para_key(a), _para_key(b or a)) for m in CITE.finditer(feedback)
+            for a, b in re.findall(ITEM, m[2])]
+
+
+def cited_cases(feedback: str) -> list[str]:
+    """'사례 ADDITIONAL-5633623903: …' → ['ADDITIONAL-5633623903']."""
+    return list(dict.fromkeys(CASE_ID.findall(feedback)))
 
 
 def covers(clause: dict, cite: tuple) -> bool:

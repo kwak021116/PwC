@@ -289,6 +289,44 @@ def test_opinion_subgraph_drops_feedback_citing_unknown_clause(monkeypatch):
     assert result["history"][0]["dropped_feedback"] == ["K-IFRS 제1115호 문단 999: 없는 조항"]
 
 
+def _case(cid):
+    return {"type": "case", "id": cid, "title": "사례", "판정": "직접"}
+
+
+def test_cited_reads_every_clause_and_case_id():
+    from atech_review.graph import rag
+
+    assert [(s, a[1], b[1]) for s, a, b in rag.cited("K-IFRS 제1115호 문단 31~34 및 38: x")] == \
+        [("1115", 31, 34), ("1115", 38, 38)]
+    assert [(a[1], b[1]) for _, a, b in rag.cited("K-IFRS 제1115호 문단 B77–B78: x")] == [(77, 78)]  # 긴 줄표
+    assert rag.cited_cases("사례 ADDITIONAL-5633623903, FSS-ABEFF4DA37: 보완") == \
+        ["ADDITIONAL-5633623903", "FSS-ABEFF4DA37"]
+
+
+def test_opinion_subgraph_keeps_case_feedback_and_stops_on_same_case(monkeypatch):
+    _rag_on(monkeypatch, [_clause("1115", "70~72"), _case("ADDITIONAL-5633623903")], db=[])
+    fb = [["사례 ADDITIONAL-5633623903: 장려금 인식 시점 보완"], ["사례 ADDITIONAL-5633623903: 다시 보완"]]
+    result, calls = _run_opinion(monkeypatch, ["Pass"] * 3, max_revisions=2, feedback=fb)
+    assert calls == {"write": 2, "check": 2}  # 같은 사례 재지적이면 멈춤
+    assert [h["feedback_clauses"] for h in result["history"]] == [["ADDITIONAL-5633623903"]] * 2
+
+
+def test_opinion_subgraph_drops_feedback_citing_unknown_case(monkeypatch):
+    _rag_on(monkeypatch, [_case("ADDITIONAL-5633623903")], db=[])
+    result, calls = _run_opinion(monkeypatch, ["Pass"], max_revisions=2,
+                                 feedback=[["사례 FSS-0000000000: 검색 결과에 없는 사례"]])
+    assert calls == {"write": 1, "check": 1}
+    assert result["history"][0]["dropped_feedback"] == ["사례 FSS-0000000000: 검색 결과에 없는 사례"]
+
+
+def test_opinion_subgraph_does_not_loop_on_feedback_without_citation(monkeypatch):
+    _rag_on(monkeypatch, [_clause("1115", "70~72")], db=[])
+    note = "판매장려금 인식 사례: 근거 꼬리표 없음"
+    result, calls = _run_opinion(monkeypatch, ["Pass"], max_revisions=2, feedback=[[note]])
+    assert calls == {"write": 1, "check": 1}  # 기록에는 남기되 다시 쓰는 신호로 쓰지 않는다
+    assert result["history"][0]["uncited_feedback"] == [note]
+
+
 def test_opinion_subgraph_does_not_rewrite_pending(monkeypatch):
     result, calls = _run_opinion(monkeypatch, ["Rework"], status="Pending", max_revisions=1)
     assert calls == {"write": 1, "check": 1} and result["processing_state"] == "Rework"
