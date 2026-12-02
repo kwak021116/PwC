@@ -227,6 +227,14 @@ def _control_input(package: ReviewPackage, draft: AccountingReviewDraft,
     }
 
 
+def _direct_conflict(review: str, references: list[dict] | None) -> bool:
+    """4번의 충돌 주장(standards_review)이 검색 결과의 '직접' 조항을 문단 번호로 짚었는지."""
+    from atech_review.graph import rag
+
+    direct = [r for r in references or [] if r.get("type") == "clause" and r.get("판정") == "직접"]
+    return any(rag.covers(r, c) for c in rag.cited(review or "") for r in direct)
+
+
 def run_control_review(package: ReviewPackage, draft: AccountingReviewDraft,
                        verbose: bool = False, *, references: list[dict] | None = None) -> ControlReviewResult:
     """Agent04 semantic review plus Python checks for evidence, calculations and state invariants.
@@ -247,6 +255,15 @@ def run_control_review(package: ReviewPackage, draft: AccountingReviewDraft,
         task_inputs,
         verbose,
     )
+    standards_feedback = list(dict.fromkeys(ai.standards_feedback)) if has_standards else []
+    conflict = has_standards and ai.standards_conflict and _direct_conflict(ai.standards_review, references)
+    if has_standards and ai.standards_conflict and not conflict:
+        # 충돌 주장이 '직접' 조항으로 확인되지 않으면 검수 실패 대신 3번이 보완할 의견으로만 넘긴다
+        standards_feedback = list(dict.fromkeys([*standards_feedback, ai.standards_review]))
+        standards_message = "충돌 주장이 검색 결과의 '직접' 조항으로 확인되지 않아 보완 의견으로 넘깁니다: " \
+            + (ai.standards_review or "(근거 없음)")
+    else:
+        standards_message = ai.standards_review or "검색된 기준·사례와 어긋나는 결론이 없습니다."
 
     allowed_reference_ids = {
         ref.reference_id for ref in package.evidence_review.references
@@ -331,8 +348,8 @@ def run_control_review(package: ReviewPackage, draft: AccountingReviewDraft,
         ControlCheck(
             code="AI_STANDARDS_CONSISTENT",
             label="회계기준·공개 사례에 비춘 판단 검수",
-            passed=not ai.standards_conflict if has_standards else True,
-            message=(ai.standards_review or "검색된 기준·사례와 어긋나는 결론이 없습니다.") if has_standards
+            passed=not conflict,
+            message=standards_message if has_standards
             else "회계기준·사례 검색 결과가 없어 이 점검은 적용하지 않습니다.",
             references=[],
         ),
@@ -345,7 +362,7 @@ def run_control_review(package: ReviewPackage, draft: AccountingReviewDraft,
         disposition="Rework" if failures else "Pass",
         checks=checks,
         rework_requests=[f"{check.label}: {check.message}" for check in failures],
-        standards_feedback=list(dict.fromkeys(ai.standards_feedback)) if has_standards else [],
+        standards_feedback=[f for f in standards_feedback if f],
         accountant_handoff_summary=ai.accountant_handoff_summary,
         accountant_approval_required=not failures and draft.status == "Review",
     )

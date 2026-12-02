@@ -55,24 +55,32 @@ def test_control_review_uses_standards(monkeypatch, package):
             opinion_supported=True, opinion_review="ok", accounting_reasoning_supported=True,
             accounting_reasoning_review="ok", finding_resolution_supported=True, finding_resolution_review="ok",
             disposition_supported=True, disposition_review="ok", normal_treatment_supported=None,
-            normal_treatment_review="", accountant_handoff_summary="s", standards_conflict=conflict,
-            standards_review="제1115호 B83과 어긋남" if conflict else "",
+            normal_treatment_review="", accountant_handoff_summary="s", standards_conflict=bool(conflict),
+            standards_review=conflict or "",
             standards_feedback=["K-IFRS 제1115호 문단 B83: 요건 대응", "K-IFRS 제1115호 문단 B83: 요건 대응"])
 
     monkeypatch.setattr(crew, "_run_task", fake)
     draft = _draft(package.case.case_id)
 
-    conflict = False
+    conflict = ""
     result = crew.run_control_review(package, draft, references=REFS)
     check = next(c for c in result.checks if c.code == "AI_STANDARDS_CONSISTENT")
     assert check.passed is True and result.standards_feedback == ["K-IFRS 제1115호 문단 B83: 요건 대응"]
     assert "제1115호" in seen["control_review_task"]["standards_json"]
 
-    conflict = True
+    # '직접' 조항(B83~B86)을 번호로 짚은 충돌만 검수 실패
+    conflict = "K-IFRS 제1115호 문단 B83: 인수 전 매출 인식과 어긋남"
     result = crew.run_control_review(package, draft, references=REFS)
     check = next(c for c in result.checks if c.code == "AI_STANDARDS_CONSISTENT")
     assert check.passed is False and result.disposition == "Rework"
     assert any("회계기준" in r for r in result.rework_requests)
+
+    # 번호가 없거나, 검색 결과에 없거나, '직접'이 아닌 근거면 실패로 두지 않고 보완 의견으로 넘긴다
+    for conflict in ["제1115호 B83과 어긋남", "K-IFRS 제1115호 문단 70: 어긋남", "사례 FSS-1: 어긋남"]:
+        result = crew.run_control_review(package, draft, references=REFS)
+        check = next(c for c in result.checks if c.code == "AI_STANDARDS_CONSISTENT")
+        assert check.passed is True, conflict
+        assert result.standards_feedback[-1] == conflict and "확인되지 않아" in check.message
 
     # 검색 결과가 없으면 적용하지 않는다: 통과로 두고 피드백도 버린다
     result = crew.run_control_review(package, draft, references=[])
