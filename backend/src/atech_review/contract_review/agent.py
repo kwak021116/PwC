@@ -1057,6 +1057,29 @@ def narrative_amounts(text: str) -> set[int]:
     return found
 
 
+def _stated_amount_conflict(text: str | None, calcs: list[Calc], ids: list[str], s: Session) -> str | None:
+    """모델이 기준상 처리(expected)에 적은 금액이 코드 계산과 어긋나는가.
+
+    설명에는 거래 총액·입력값 같은 다른 금액도 적힌다. 계산 결과·입력·중간 결과·판정 거래의 원장 금액으로 설명되지 않는
+    금액이 있고 계산 결과가 설명에 없을 때만 어긋남으로 본다. 배분 항목을 잘못 넣어 설명(88,000,000)과 다른
+    금액(132,000,000)이 계산된 경우처럼, 둘 중 하나가 틀렸으니 확정하지 않는다."""
+    stated = narrative_amounts(text or "")
+    amount = abs(amount_of(calcs) or 0)
+    if not stated or not amount or amount in stated:
+        return None
+    explained = {amount, *(abs(s.seen[i].amount) for i in ids if i in s.seen)}
+    for c in calcs:
+        explained.add(abs(c.result))
+        explained.update(abs(int(v.value)) for v in c.inputs if isinstance(v.value, (int, float)))
+        explained.update(abs(st.result) for st in c.steps if st.result is not None)
+    orphan = sorted(stated - explained)
+    if not orphan:
+        return None
+    return (f"기준상 처리(expected)에 적은 금액 {', '.join(f'{v:,}' for v in orphan)}원이 코드 계산 금액 {amount:,}원과 다르고 "
+            "계산의 입력·중간 결과에도 없음. 원문 값으로 어느 쪽이 맞는지 다시 판단해, 계산의 항목·순서(예: 배분할 항목)를 "
+            "고치거나 설명을 계산과 같은 금액으로 고칠 것")
+
+
 def _amount_note(summary: str, calcs: list[Calc], amount_error: str | None) -> str:
     """설명의 금액은 모델이 쓴 값이다. 코드 계산과 다르거나 금액이 미확정이면 그렇다고 적는다."""
     written = narrative_amounts(summary)
@@ -1390,6 +1413,8 @@ def check_answer(s: Session, raw: dict[str, Any], last: bool,
                     if (item["assertion"] != "completeness" and item["calc"].get("type") not in ESTIMATES
                             and not measured_steps and abs(amount) > abs(total)):
                         raise ValueError(f"수정 금액 {amount:,}이 판정한 거래 금액 합계 {total:,}보다 큼 (계산 종류·값을 확인할 것)")
+                    if conflict := _stated_amount_conflict(item.get("expected"), calcs, ids, s):
+                        raise ValueError(conflict)
                 except ValueError as exc:  # 전제 거짓(PremiseFailed) 포함
                     s.scope = None
                     calcs = []

@@ -98,7 +98,7 @@ NO_HIT = query(amount_min=39_000, amount_max=39_000)
 
 def _finding(**kw):
     return {"txn_ids": ["T1", "T2"], "assertion": "completeness", "status": "issue", "summary": "s",
-            "expected": "장려금 39,000원 계상", "recorded": "원장에 장려금 없음", "decisive_fact": None,
+            "expected": "장려금 계상", "recorded": "원장에 장려금 없음", "decisive_fact": None,
             "main_entry": "판매장려금 / 미지급금",
             "judgment_point": None,
             "quotes": [{"file": "c.pdf", "page": 1, "text": "연간 구매금액이 1,000,000원을 초과하면 전체 금액의 3%를 장려금으로 지급한다"}],
@@ -188,7 +188,7 @@ def test_issue_must_show_expected_vs_recorded_ledger_check_and_positive_amount()
     errors = check_answer(s, _answer(_finding(main_entry="")), last=False)[1]
     assert "findings에서 뺄 것" in errors[0]  # 바로잡을 분개가 없으면 오류가 아니라고 알려 준다
     out, errors, _ = check_answer(s, _answer(_finding()), last=False)
-    assert not errors and "기준: 장려금 39,000원 계상" in out[0].finding.summary
+    assert not errors and "기준: 장려금 계상" in out[0].finding.summary
 
 
 def test_agent_picks_a_calculation_type_and_code_computes_the_amount():

@@ -289,3 +289,25 @@ def test_allocate_parts_sums_item_prices_so_no_unsourced_total_is_needed():
     assert calcs[0].steps[0].operation == "allocate" and calcs[0].steps[0].inputs["factors"][2] == "300000000"
     with pytest.raises(ValueError):
         run_calc(make(), calc("steps", steps=[step("allocate_parts", factors=["240000000", "120000000"])]))
+
+
+def test_stated_amount_that_the_calculation_cannot_explain_is_a_conflict():
+    """기준상 처리에 적은 금액(88,000,000)이 계산 결과(132,000,000)와 다르고 입력·중간 결과로도 설명되지 않으면 확정하지 않는다.
+    거래 총액·입력값처럼 계산으로 설명되는 금액이 함께 적힌 것은 어긋남이 아니다."""
+    from atech_review.contract_review.agent import _stated_amount_conflict, run_calc
+    from test_bundle_agent import calc, step
+
+    sale = txn("B-1", 240_000_000, date(2026, 12, 1))
+    text = "구축 독립판매가격 180,000,000원, 연간 지원 독립판매가격 120,000,000원. 지원 기간 2026-12-01~2027-11-30."
+    s = Session(unit([sale]), [sale], date(2026, 12, 31), {"c.pdf": {1: text}}, seen={"B-1": sale})
+    wrong = run_calc(s, calc("steps", steps=[  # 배분할 항목을 구축으로 잘못 넣음
+        step("allocate_parts", factors=["240000000", "180000000", "120000000"]),
+        step("prorate", amount="#1", period_from="2026-12-01", period_to="2027-11-30")]))
+    stated = "구축 대가와 1개월 지원분만 매출로, 나머지 지원 대가 88,000,000원은 계약부채로 이연한다 (총 240,000,000원)."
+    assert "88,000,000" in _stated_amount_conflict(stated, wrong, ["B-1"], s)
+    right = run_calc(s, calc("steps", steps=[
+        step("allocate_parts", factors=["240000000", "120000000", "180000000"]),
+        step("prorate", amount="#1", period_from="2026-12-01", period_to="2027-11-30")]))
+    assert _stated_amount_conflict(stated, right, ["B-1"], s) is None
+    assert _stated_amount_conflict("지원 대가 96,000,000원 중 결산일 후 몫을 이연", right, ["B-1"], s) is None  # 중간 결과
+    assert _stated_amount_conflict("계약부채로 이연한다", wrong, ["B-1"], s) is None  # 금액을 적지 않음
