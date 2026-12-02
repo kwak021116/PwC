@@ -6,6 +6,8 @@ import re
 import unicodedata
 from decimal import Decimal
 
+from ..amount_text import has_unit_amount
+
 
 def _compact(text: str) -> str:
     return re.sub(r"\s+", "", unicodedata.normalize("NFC", text)).casefold()
@@ -71,9 +73,10 @@ def source_quote(quote: str, pages: dict[int, str], page: int | None) -> str | N
 
 
 def has_value(text: str, value: int) -> bool:
-    """금액·수량이 원문에 있는가. 천 단위 쉼표만 없애고 비교한다 (표의 다른 칸 숫자와 이어 붙이지 않는다)."""
+    """금액·수량이 원문에 있는가. 천 단위 쉼표만 없애고 비교한다 (표의 다른 칸 숫자와 이어 붙이지 않는다).
+    "600백만원"처럼 단위를 붙여 적은 금액도 원 단위로 읽어 비교한다."""
     body = re.sub(r"(?<=\d),(?=\d{3})", "", unicodedata.normalize("NFC", text))
-    return re.search(rf"(?<![\d.]){abs(value)}(?![\d])", body) is not None
+    return re.search(rf"(?<![\d.]){abs(value)}(?![\d])", body) is not None or has_unit_amount(text, value)
 
 
 def has_rate(text: str, rate: float) -> bool:
