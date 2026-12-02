@@ -316,7 +316,7 @@ def run_step(s: Session, c: dict[str, Any], earlier: list[Calc]) -> Calc:
             locations = [f"{file} {page}쪽" for file, pages in s.pages.items() for page, text in pages.items()
                          if (has_value(text, int(value)) if float(value).is_integer() else has_rate(text, value))]
             hint = (f". 같은 묶음의 {', '.join(locations[:4])}에는 값이 있으나 현재 인용 범위에는 없음. "
-                    "해당 값의 계정·대상 관계가 맞는 구절을 quotes에 함께 인용할 것" if locations else "")
+                    "해당 값의 계정·대상 관계가 맞는 구절을 quotes에 함께 인용할 것" if locations else ". " + DERIVED_HINT)
             s.problem(f"{op}: {name}={raw}의 출처가 원장·원문·앞 단계 결과에 없음{hint}")
             src = UNSOURCED
         inputs.append(CalcInput(name=name, value=value, source=src))
@@ -411,6 +411,10 @@ def run_step(s: Session, c: dict[str, Any], earlier: list[Calc]) -> Calc:
     raise ValueError(f"모르는 계산 {op}")
 
 
+# 보여 준 원문 어디에도 없는 값: 계산으로 만든 값을 원문 값처럼 적은 경우가 대부분이다
+DERIVED_HINT = ("보여 준 원문 어디에도 없는 값임. 차액·합계·곱·비율·개월 수처럼 계산으로 얻은 값이면 숫자로 적지 말고 "
+                "원문 값을 넣은 앞 단계(subtract·add·multiply·divide·allocate)를 만들어 #번호로 참조할 것. "
+                "결산일 후 몫은 prorate, 결산일까지 경과분은 subtract(금액, prorate 결과)로 계산할 것")
 UNSOURCED = "출처 미확인"  # 출처를 찾지 못한 입력 (문제로 모아 돌려주고, 계산은 확인용으로만 이어 간다)
 
 
@@ -916,7 +920,11 @@ def _value_sources(s: Session, raw: list[dict[str, Any]], ids: list[str]) -> tup
                 continue
             present = has_value(row, int(number)) if float(number).is_integer() else has_rate(row, number)
         if not present:
-            problems.append(f"{label}: 그 값이 적힌 행이 아님")
+            anywhere = day is None and any(
+                has_value(text, int(number)) if float(number).is_integer() else has_rate(text, number)
+                for pages in s.pages.values() for text in pages.values())
+            problems.append(f"{label}: 그 값이 적힌 행이 아님" + ("" if day is not None or anywhere else
+                            " — 원문 어디에도 없는 값. 계산으로 만든 값은 value_sources에 넣지 말고 steps로 만들 것"))
             continue
         own = any(_literal_token(m, row) for m in marks)
         if hit[0].file_name in s.policy_files and not own:
