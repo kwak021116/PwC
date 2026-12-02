@@ -46,3 +46,7 @@ __MACOSX/
 /_강사용/
 /snapshots/
 /Atech_backend_handoff_v0.1/
+
+# RAG 벡터DB는 넣지 않는다 (docs/development.md RAG 준비)
+rag_chroma/
+chroma_db/

@@ -16,6 +16,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[3]
 _lock = threading.Lock()
 _spent = [0.0]
 _client: Any = None
+_last = threading.local()  # 이 스레드의 마지막 ask_json 토큰 (input, output). 호출처별로 토큰을 따로 셀 때
 
 
 class BudgetExceeded(RuntimeError):
@@ -25,6 +26,11 @@ class BudgetExceeded(RuntimeError):
 def spent_usd() -> float:
     with _lock:
         return _spent[0]
+
+
+def last_usage() -> tuple[int, int]:
+    """이 스레드에서 마지막으로 성공한 ask_json의 (입력 토큰, 출력 토큰)."""
+    return getattr(_last, "usage", (0, 0))
 
 
 def reset_budget() -> None:
@@ -131,6 +137,7 @@ def ask_json(
     resp, sent_tier = _create_with_retry(client or _get_client(), kwargs, s)
     tier = getattr(resp, "service_tier", None) or sent_tier
     usage = resp.usage
+    _last.usage = (usage.input_tokens, usage.output_tokens)
     usd = s.cost_usd(usage.input_tokens, usage.output_tokens, tier)
     with _lock:
         _spent[0] += usd
