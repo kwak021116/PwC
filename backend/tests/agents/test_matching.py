@@ -453,6 +453,20 @@ def test_amendment_sharing_original_contract_no_joins_one_bundle():
     assert {d.file_name for d in result.bundles[0].contract_documents} == {"c.pdf", "c-am.pdf"}
 
 
+def test_amendment_numbered_from_the_original_joins_without_citing_it():
+    """변경계약 번호가 원계약 번호에 꼬리를 붙인 것이면(K-1-AM1) 본문에 원계약 번호가 따로 없어도 한 묶음이다.
+    번호가 비슷할 뿐인 다른 계약(K-10)은 합치지 않는다."""
+    txns = [txn("T1", 100, date(2026, 1, 5)), txn("T2", -20, date(2026, 10, 5)), txn("T3", 50, date(2026, 3, 5))]
+    facts = {"c.pdf": doc("c.pdf", kind="contract", document_no="K-1", contract_nos=["K-1"]),
+             "c-am.pdf": doc("c-am.pdf", kind="contract", document_no="K-1-AM1", contract_nos=["K-1-AM1"]),
+             "k10.pdf": doc("k10.pdf", kind="contract", document_no="K-10", contract_nos=["K-10"])}
+    links = [Link("T1", "c.pdf", None, "contract_no", "k"), Link("T2", "c-am.pdf", None, "contract_no", "k"),
+             Link("T3", "k10.pdf", None, "contract_no", "k")]
+    by_no = {b.contract_no: b for b in assemble(txns, links, facts).bundles}
+    assert sorted(by_no) == ["K-1", "K-10"]
+    assert by_no["K-1"].txn_ids == ["T1", "T2"] and by_no["K-10"].txn_ids == ["T3"]
+
+
 def test_linked_document_of_unknown_kind_stays_in_bundle():
     """종류를 정하지 못한 문서(other)도 거래에 이어졌으면 묶음에 남아 2번이 본다 (조용히 빠지지 않는다)."""
     txns = [txn("T1", 100, date(2026, 1, 5))]

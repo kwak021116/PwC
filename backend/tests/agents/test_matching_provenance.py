@@ -167,3 +167,28 @@ def test_transaction_with_a_verified_voucher_id_is_not_extracted_twice():
     raw = {"kind": "evidence", "lines": [dict(kind="transaction", amount=170, scope_quote=row)]}
     doc = verify_facts(raw, row, "s.pdf", ["T-77"])
     assert doc.txn_ids == ["T-77"] and not doc.lines
+
+
+def test_document_cache_is_written_once_and_not_rewritten_on_read(monkeypatch, tmp_path):
+    """캐시는 새로 추출했을 때만 임시 파일을 거쳐 쓴다. 캐시에서 읽은 실행은 파일을 다시 쓰지 않는다
+    (같은 문서를 동시에 읽는 다른 실행이 쓰다 만 파일을 읽지 않게)."""
+    from atech_review.document_reader import DocumentPage, DocumentRecord
+    from atech_review.matching import documents
+    row = "해당거래처 2031년 기장 충당금 0원"
+    monkeypatch.setattr(documents, "read_pdf", lambda _: DocumentRecord(
+        file_name="s.pdf", pages=[DocumentPage(page=1, text=row)]))
+    (tmp_path / "s.pdf").write_bytes(b"pdf")
+    calls = []
+
+    def ask(*args):
+        calls.append(args)
+        return {"kind": "summary", "lines": [dict(kind="accounting_state", counterparty="해당거래처",
+                scope_year=2031, amount=0, scope_quote=row)]}, 0.001
+
+    cfg, cache = load_yaml("matching.yaml"), tmp_path / "cache"
+    interpret_document(tmp_path / "s.pdf", [], cfg, ask, cache_dir=cache)
+    (written,) = list(cache.iterdir())
+    stamp = written.stat().st_mtime_ns
+    _, _, usd = interpret_document(tmp_path / "s.pdf", [], cfg, ask, cache_dir=cache)
+    assert len(calls) == 1 and usd == 0 and written.stat().st_mtime_ns == stamp
+    assert [p.name for p in cache.iterdir()] == [written.name]  # 임시 파일이 남지 않는다

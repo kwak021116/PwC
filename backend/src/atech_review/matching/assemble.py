@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import Counter, defaultdict
 
 from ..matching_schema import (
@@ -57,6 +58,12 @@ def _contract_groups(files: list[str], facts: dict[str, DocumentFacts]) -> list[
                 parent[root(f)] = root(owner[no])
             else:
                 owner[no] = f
+    # 변경계약은 원계약 번호에 꼬리를 붙인 번호를 쓰기도 한다 (D-P-202-2026 → D-P-202-2026-AM1).
+    # 변경 문서 본문에 원계약 번호가 따로 뽑히지 않아도 같은 계약으로 묶는다. 꼬리는 "-" 뒤 영문·숫자로 시작해야 한다.
+    for no, f in owner.items():
+        for base, g in owner.items():
+            if no != base and re.fullmatch(re.escape(base) + r"[-_ ][A-Za-z0-9]{1,6}", no):
+                parent[root(f)] = root(g)
     groups: dict[str, set[str]] = defaultdict(set)
     for f in files:
         groups[root(f)].add(f)

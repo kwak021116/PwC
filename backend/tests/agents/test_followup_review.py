@@ -4,6 +4,7 @@ from datetime import date
 import pytest
 
 from atech_review.contract_review.agent import Session, _scope, check_answer
+from atech_review.schema import Transaction
 from atech_review.contract_review_schema import Adjustment, BundleReview, ContractReviewResult, Finding, Quote, Step
 from atech_review.graph.handoff import route
 from atech_review.matching.context import attach_accounting_contexts
@@ -238,3 +239,75 @@ def test_derived_values_get_a_steps_hint_and_elapsed_share_is_computed_from_sour
 
     _, problems = _value_sources(make(), [{"value": "1600000", "file": "c.pdf", "page": 1, "text": text}], ["P-1"])
     assert problems and "원문 어디에도 없는 값" in problems[0]
+
+
+def test_same_memo_is_not_a_shared_event_so_separate_vouchers_drop_duplicate_suspicion():
+    """두 전표에 똑같이 적힌 적요("1월 운반비 정산")는 같은 기초 사건의 식별자가 아니다. 전표마다 별도 완료일이 있으면
+    중복 의심을 철회한다. 작업번호 같은 원문 코드가 두 전표에 함께 있을 때만 중복 근거로 인정한다."""
+    from atech_review.contract_review.agent import _event_identifier
+
+    a = Transaction(txn_id="R-1", ledger="AP", date=date(2034, 1, 8), counterparty_code="C", counterparty_name="거래처A",
+                    amount=1_200_000, memo="1월 운반비 정산", source=txn("x", 1).source)
+    assert not _event_identifier("1월 운반비 정산", [a])
+    assert not _event_identifier("운반비 정산", [a])
+    assert _event_identifier("작업 J-98", [a]) and _event_identifier("INV-2034-001", [a])
+
+
+def test_shared_statement_is_trimmed_to_the_units_rows_but_kept_when_not_splittable():
+    """여러 거래처가 섞인 공유 문서는 이 묶음의 행만 남긴다 (머리글 유지, 표지 없는 줄은 앞 행에 붙음)."""
+    from atech_review.contract_review.agent import _row_markers, unit_view
+
+    t1, t2 = txn("S-1", 360, date(2034, 12, 28), party="주식회사 다온"), txn("S-2", 96, date(2034, 12, 1), party="새롬전력")
+    text = ("관련 계정 전표 및 마감확인\n상대방 / 관련 내용\nS-1 / 주식회사 다온\n매출채권 / 매출\n360\n"
+            "새롬전력 / 본사 UPS\n수선비 / 미지급금\n96\n본사 UPS 증설 / 당기 추가기록\n유형자산 반영\n0")
+    markers = _row_markers([t1, t2])
+    view = unit_view({1: text}, {"새롬전력"}, markers)[1]
+    assert "관련 계정 전표 및 마감확인" in view and "본사 UPS 증설" in view and "S-1" not in view and "360" not in view
+    assert "S-1 / 주식회사 다온" in unit_view({1: text}, {"주식회사 다온"}, markers)[1]
+    assert unit_view({1: "S-1 / 주식회사 다온\n360"}, {"주식회사 다온"}, markers) is None  # 거래처가 하나뿐
+    assert unit_view({1: text}, {"다른거래처"}, markers) is None  # 이 묶음의 행이 없으면 자르지 않는다
+
+
+def test_allocate_parts_sums_item_prices_so_no_unsourced_total_is_needed():
+    """원문에 항목별 독립판매가격만 있으면 allocate_parts로 배분한다. 합계(300,000,000)는 코드가 더하므로 출처가 필요 없고,
+    4번 재검산용 기록은 기존 allocate 형식 [총대가, 해당 가격, 합계]로 남는다."""
+    from atech_review.contract_review.agent import amount_of, run_calc
+    from test_bundle_agent import calc, step
+
+    sale = txn("B-1", 240_000_000, date(2026, 12, 1))
+    text = "구축 독립판매가격 180,000,000원, 연간 지원 독립판매가격 120,000,000원. 지원 기간 2026-12-01~2027-11-30."
+    make = lambda: Session(unit([sale]), [sale], date(2026, 12, 31), {"c.pdf": {1: text}}, seen={"B-1": sale})
+
+    with pytest.raises(ValueError) as caught:  # 합계를 숫자로 적으면 출처가 없다
+        run_calc(make(), calc("steps", steps=[step("allocate", factors=["240000000", "120000000", "300000000"])]))
+    assert "allocate_parts" in str(caught.value)
+
+    calcs = run_calc(make(), calc("steps", steps=[
+        step("allocate_parts", factors=["240000000", "120000000", "180000000"]),
+        step("prorate", amount="#1", period_from="2026-12-01", period_to="2027-11-30")]))
+    assert calcs[0].result == 96_000_000 and amount_of(calcs) == 88_000_000  # 지원 배분액, 결산일 후 11개월 이연
+    assert calcs[0].steps[0].operation == "allocate" and calcs[0].steps[0].inputs["factors"][2] == "300000000"
+    with pytest.raises(ValueError):
+        run_calc(make(), calc("steps", steps=[step("allocate_parts", factors=["240000000", "120000000"])]))
+
+
+def test_stated_amount_that_the_calculation_cannot_explain_is_a_conflict():
+    """기준상 처리에 적은 금액(88,000,000)이 계산 결과(132,000,000)와 다르고 입력·중간 결과로도 설명되지 않으면 확정하지 않는다.
+    거래 총액·입력값처럼 계산으로 설명되는 금액이 함께 적힌 것은 어긋남이 아니다."""
+    from atech_review.contract_review.agent import _stated_amount_conflict, run_calc
+    from test_bundle_agent import calc, step
+
+    sale = txn("B-1", 240_000_000, date(2026, 12, 1))
+    text = "구축 독립판매가격 180,000,000원, 연간 지원 독립판매가격 120,000,000원. 지원 기간 2026-12-01~2027-11-30."
+    s = Session(unit([sale]), [sale], date(2026, 12, 31), {"c.pdf": {1: text}}, seen={"B-1": sale})
+    wrong = run_calc(s, calc("steps", steps=[  # 배분할 항목을 구축으로 잘못 넣음
+        step("allocate_parts", factors=["240000000", "180000000", "120000000"]),
+        step("prorate", amount="#1", period_from="2026-12-01", period_to="2027-11-30")]))
+    stated = "구축 대가와 1개월 지원분만 매출로, 나머지 지원 대가 88,000,000원은 계약부채로 이연한다 (총 240,000,000원)."
+    assert "88,000,000" in _stated_amount_conflict(stated, wrong, ["B-1"], s)
+    right = run_calc(s, calc("steps", steps=[
+        step("allocate_parts", factors=["240000000", "120000000", "180000000"]),
+        step("prorate", amount="#1", period_from="2026-12-01", period_to="2027-11-30")]))
+    assert _stated_amount_conflict(stated, right, ["B-1"], s) is None
+    assert _stated_amount_conflict("지원 대가 96,000,000원 중 결산일 후 몫을 이연", right, ["B-1"], s) is None  # 중간 결과
+    assert _stated_amount_conflict("계약부채로 이연한다", wrong, ["B-1"], s) is None  # 금액을 적지 않음

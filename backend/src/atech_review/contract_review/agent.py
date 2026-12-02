@@ -44,7 +44,8 @@ from .source_text import find_quote, has_rate, has_value, quote_fragments, sourc
 from .unit import ReviewUnit
 
 _NS, _NI = {"type": ["string", "null"]}, {"type": ["integer", "null"]}
-OPS = ["sum_transactions", "sum_counterparty", "multiply", "divide", "subtract", "add", "allocate", "prorate", "source_value",
+OPS = ["sum_transactions", "sum_counterparty", "multiply", "divide", "subtract", "add", "allocate", "allocate_parts", "prorate",
+       "source_value",
        "check_greater"]
 _STEP = {
     "type": "object", "additionalProperties": False,
@@ -370,6 +371,17 @@ def run_step(s: Session, c: dict[str, Any], earlier: list[Calc]) -> Calc:
         result = won(Decimal(str(a)) - Decimal(str(b)))
         return Calc(f"{a:,.0f} − {b:,.0f}", result, inputs,
                     [Step(name="차감", operation=op, inputs={"a": str(a), "b": str(b)}, result=result)])
+    if op == "allocate_parts":
+        # [총대가, 해당 항목 가격, 다른 항목 가격…]: 원문에 항목별 가격만 있고 합계가 따로 없을 때. 합계는 코드가 더한다.
+        # 4번 재검산은 기존 allocate 형식([총대가, 해당 가격, 합계])으로 기록한다.
+        values = [need(f"인수{k}", f) for k, f in enumerate(c["factors"] or [], start=1)]
+        if len(values) < 3 or any(v < 0 for v in values[1:]) or sum(values[1:]) <= 0:
+            raise ValueError("allocate_parts: [총대가, 해당 항목 가격, 다른 항목 가격…]가 필요함 (가격은 0 이상, 다른 항목 1개 이상)")
+        total_weight = won(sum(Decimal(str(v)) for v in values[1:]))
+        result = won(Decimal(str(values[0])) * Decimal(str(values[1])) / Decimal(total_weight))
+        return Calc(f"{values[0]:,.0f} × {values[1]:,.0f} ÷ ({' + '.join(f'{v:,.0f}' for v in values[1:])})", result,
+                    inputs, [Step(name="비례 배분", operation="allocate",
+                                  inputs={"factors": [str(values[0]), str(values[1]), str(total_weight)]}, result=result)])
     if op in {"add", "allocate"}:
         values = [need(f"인수{k}", f) for k, f in enumerate(c["factors"] or [], start=1)]
         if op == "add":
@@ -414,7 +426,8 @@ def run_step(s: Session, c: dict[str, Any], earlier: list[Calc]) -> Calc:
 # 보여 준 원문 어디에도 없는 값: 계산으로 만든 값을 원문 값처럼 적은 경우가 대부분이다
 DERIVED_HINT = ("보여 준 원문 어디에도 없는 값임. 차액·합계·곱·비율·개월 수처럼 계산으로 얻은 값이면 숫자로 적지 말고 "
                 "원문 값을 넣은 앞 단계(subtract·add·multiply·divide·allocate)를 만들어 #번호로 참조할 것. "
-                "결산일 후 몫은 prorate, 결산일까지 경과분은 subtract(금액, prorate 결과)로 계산할 것")
+                "결산일 후 몫은 prorate, 결산일까지 경과분은 subtract(금액, prorate 결과)로 계산할 것. "
+                "배분의 전체 가격 합계가 원문에 없으면 allocate_parts(총대가, 해당 항목 가격, 다른 항목 가격…)를 쓸 것")
 UNSOURCED = "출처 미확인"  # 출처를 찾지 못한 입력 (문제로 모아 돌려주고, 계산은 확인용으로만 이어 간다)
 
 
@@ -974,6 +987,20 @@ def _voucher_blocks(s: Session, txn_id: str) -> list[str]:
     return out
 
 
+_CODE = re.compile(r"[A-Za-z]+\s*[-_/]?\s*\d|\d+\s*[-_/]\s*[A-Za-z0-9]")
+
+
+def _event_identifier(shared: str, txns: list[Transaction]) -> bool:
+    """중복 판정의 근거로 인정할 '같은 기초 사건'의 식별자인가: 작업·송장·주문번호 같은 코드여야 하고,
+    전표마다 원장 적요·품목명에 그대로 적힌 설명("1월 운반비 정산")이면 아니다. 같은 적요는 같은 사건의 증거가 아니다."""
+    key = re.sub(r"\s+", "", unicodedata.normalize("NFC", shared))
+    for t in txns:
+        for text in (t.memo, t.item_name):
+            if text and key and key in re.sub(r"\s+", "", unicodedata.normalize("NFC", text)):
+                return False
+    return bool(_CODE.search(shared))
+
+
 def _separate_performance(s: Session, ids: list[str]) -> bool:
     """각 전표가 서로 다른 날짜의 독립된 이행 명세로 확인되는지 본다. 중복을 무조건 배제하지는 않는다."""
     if len(ids) < 2 or len({s.seen[i].date for i in ids}) != len(ids):
@@ -1028,6 +1055,29 @@ def narrative_amounts(text: str) -> set[int]:
             return " "
         rest = re.sub(pattern, take, rest)
     return found
+
+
+def _stated_amount_conflict(text: str | None, calcs: list[Calc], ids: list[str], s: Session) -> str | None:
+    """모델이 기준상 처리(expected)에 적은 금액이 코드 계산과 어긋나는가.
+
+    설명에는 거래 총액·입력값 같은 다른 금액도 적힌다. 계산 결과·입력·중간 결과·판정 거래의 원장 금액으로 설명되지 않는
+    금액이 있고 계산 결과가 설명에 없을 때만 어긋남으로 본다. 배분 항목을 잘못 넣어 설명(88,000,000)과 다른
+    금액(132,000,000)이 계산된 경우처럼, 둘 중 하나가 틀렸으니 확정하지 않는다."""
+    stated = narrative_amounts(text or "")
+    amount = abs(amount_of(calcs) or 0)
+    if not stated or not amount or amount in stated:
+        return None
+    explained = {amount, *(abs(s.seen[i].amount) for i in ids if i in s.seen)}
+    for c in calcs:
+        explained.add(abs(c.result))
+        explained.update(abs(int(v.value)) for v in c.inputs if isinstance(v.value, (int, float)))
+        explained.update(abs(st.result) for st in c.steps if st.result is not None)
+    orphan = sorted(stated - explained)
+    if not orphan:
+        return None
+    return (f"기준상 처리(expected)에 적은 금액 {', '.join(f'{v:,}' for v in orphan)}원이 코드 계산 금액 {amount:,}원과 다르고 "
+            "계산의 입력·중간 결과에도 없음. 원문 값으로 어느 쪽이 맞는지 다시 판단해, 계산의 항목·순서(예: 배분할 항목)를 "
+            "고치거나 설명을 계산과 같은 금액으로 고칠 것")
 
 
 def _amount_note(summary: str, calcs: list[Calc], amount_error: str | None) -> str:
@@ -1244,7 +1294,7 @@ def check_answer(s: Session, raw: dict[str, Any], last: bool,
             item["decisive_fact"] = item.get("decisive_fact") or "결산일까지 계약상 인식 조건이 충족됐는지 확인되면 오류 여부를 판단할 수 있음"
         duplicate = item.get("occurrence_basis") == "duplicate_underlying_event"
         shared = (item.get("shared_event_id") or "").strip()
-        grounded_shared = bool(shared and shared not in unit_ids and (
+        grounded_shared = bool(shared and shared not in unit_ids and _event_identifier(shared, [s.seen[i] for i in ids if i in s.seen]) and (
             any(_literal_token(shared, q.text) and all(_literal_token(i, q.text) for i in ids) for q in quotes)
             or all(any(_literal_token(shared, b) for b in _voucher_blocks(s, i)) for i in ids)))
         if status != "ok" and duplicate and not grounded_shared and _separate_performance(s, ids):
@@ -1363,6 +1413,8 @@ def check_answer(s: Session, raw: dict[str, Any], last: bool,
                     if (item["assertion"] != "completeness" and item["calc"].get("type") not in ESTIMATES
                             and not measured_steps and abs(amount) > abs(total)):
                         raise ValueError(f"수정 금액 {amount:,}이 판정한 거래 금액 합계 {total:,}보다 큼 (계산 종류·값을 확인할 것)")
+                    if conflict := _stated_amount_conflict(item.get("expected"), calcs, ids, s):
+                        raise ValueError(conflict)
                 except ValueError as exc:  # 전제 거짓(PremiseFailed) 포함
                     s.scope = None
                     calcs = []
@@ -1495,6 +1547,44 @@ def _attempt_findings(s: Session, raw: dict[str, Any], width: int = 160) -> list
     return out
 
 
+def _row_markers(txns: list[Transaction]) -> dict[str, str]:
+    """표의 행 시작을 알리는 표지 → 그 표지가 가리키는 거래처: 전표번호, 거래처명(법인 표기 제외 포함), 계약번호."""
+    marks: dict[str, str] = {}
+    for t in txns:
+        party = (t.counterparty_name or "").strip()
+        for m in (t.txn_id, t.contract_no or "", party, _CORPORATE.sub("", party).strip()):
+            if len(m.strip()) >= 2:
+                marks.setdefault(m.strip(), party)
+    return marks
+
+
+def _split_rows(text: str, markers: dict[str, str]) -> list[tuple[str | None, list[str]]]:
+    """행은 전표번호·거래처명·계약번호로 시작하는 줄부터 다음 행 시작 직전까지. 첫 칸(거래처 None)은 머리글.
+    표지 없는 줄은 앞 행에 붙는다 ("새롬전력시스템 / 본사 UPS" 다음 줄의 "본사 UPS 증설 / 당기 추가기록")."""
+    keys = sorted(markers, key=len, reverse=True)
+    start = re.compile(r"^\s*(?:주식회사\s*|\(주\)\s*|㈜\s*)?(" + "|".join(re.escape(k) for k in keys) + r")(?![\w-])")
+    rows: list[tuple[str | None, list[str]]] = [(None, [])]
+    for line in text.split("\n"):
+        m = start.match(line) if keys else None
+        if m:
+            rows.append((markers[m.group(1)], [line]))
+        else:
+            rows[-1][1].append(line)
+    return rows
+
+
+def unit_view(pages: dict[int, str], own: set[str], markers: dict[str, str]) -> dict[int, str] | None:
+    """여러 거래처의 행이 섞인 문서에서 이 묶음의 행만 남긴다 (쪽마다 머리글은 남긴다). 나누지 않으면 None.
+
+    문서 전체에 거래처가 둘 이상 나오고 그중 이 묶음의 행이 있을 때만 나눈다 (잘못 잘라 근거를 잃지 않게)."""
+    split = {p: _split_rows(text, markers) for p, text in pages.items()}
+    parties = {party for rows in split.values() for party, _ in rows[1:]}
+    if len(parties) < 2 or not parties & own:
+        return None
+    return {p: "\n".join("\n".join(lines) for party, lines in rows if party is None or party in own)
+            for p, rows in split.items()}
+
+
 def review_bundle(unit: ReviewUnit, txns: list[Transaction], matching: MatchingResult, closing: date,
                   cfg: dict[str, Any], ask: Ask, pdf_pages: dict[str, dict[int, str]],
                   docs: list[dict[str, Any]] | None = None,
@@ -1506,8 +1596,18 @@ def review_bundle(unit: ReviewUnit, txns: list[Transaction], matching: MatchingR
     policy = [d.file_name for d in matching.common_documents if d.file_name in pdf_pages]
     shown = [*unit.contract_files, *unit.evidence_files, *policy]
     pages = {f: pdf_pages[f] for f in shown if f in pdf_pages}
+    shared = shared_documents(matching)
+    # 여러 거래처가 섞인 공유 문서(월별 명세·마감확인)는 이 묶음의 행만 남겨 보여 준다. 다른 거래처의 같은 월·금액 행과
+    # 섞여 중복으로 오해하거나 다른 거래처 행을 근거로 인용하는 일을 막는다. 잘라 낸 문서는 행마다 이 묶음의 것이다.
+    markers = _row_markers(txns)
+    own = {(t.counterparty_name or "").strip() for t in unit.txns} | set(unit.counterparty_names)
+    trimmed = set()
+    for f in [f for f in pages if f in shared and f not in policy]:
+        if (view := unit_view(pages[f], own, markers)) is not None:
+            pages[f] = view
+            trimmed.add(f)
     s = Session(unit, txns, closing, pages, seen={t.txn_id: t for t in unit.txns},
-                row_check=bool(acfg["occurrence_row_check"]), shared_files=shared_documents(matching),
+                row_check=bool(acfg["occurrence_row_check"]), shared_files=shared - trimmed,
                 policy_files=set(policy))
     inline = sum(len(t) for f in policy for t in pdf_pages[f].values()) <= acfg["policy_max_chars"]
     if not inline:

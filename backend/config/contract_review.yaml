@@ -76,6 +76,7 @@ prompts:
       특정 이행 조건을 확인할 사실이 없으면 missing_performance_fact, 발생 주장과 무관하면 not_applicable.
       duplicate_underlying_event에는 비교하는 전표를 모두 txn_ids에 넣고 동일 기초 작업의 원문 shared_event_id를 적는다.
       shared_event_id는 금액·월·거래처나 각 전표번호를 대신 적는 칸이 아니다. 근거가 없으면 null.
+      작업번호·송장번호·주문번호처럼 두 전표가 같은 기초 작업을 가리키는 원문 코드만 적는다. "1월 운반비 정산"처럼 전표마다 적힌 적요·품목 설명은 식별자가 아니다.
       각 전표의 별도 명세와 서로 다른 실제 완료·수령일이 있는데 같은 월·금액이라는 이유만으로 자료 부족을 만들지 않는다.
       계약의 일반적인 중복 방지 문구는 실제 중복이 발생했다는 증거가 아니다.
     - 문서에 실제로 적힌 사실만 쓴다. 판정마다 근거 원문 구절을 quotes에 그대로 옮긴다 (파일명·쪽, 한 문장 이내).
@@ -120,8 +121,9 @@ prompts:
         lower_of_cost_nrv: 수량(quantity) × (단위 원가(unit_cost) − (단위 판매가(unit_price) − 단위 판매비(unit_selling_cost)))
         expected_value: 수량(quantity, 없으면 null) × 결과별 확률·금액(outcomes)의 기대값. 확률 합은 1
         recoverable_shortfall: 장부 잔액(balance) − 회수 가능액(recoverable)
-        steps: 복합 계산은 최대 12개의 steps로 구성한다. op는 sum_transactions/sum_counterparty/multiply/divide/subtract/add/allocate/prorate/source_value/check_greater.
-          숫자는 출처가 있어야 하며 앞 단계 결과는 #1, #2 형태로 참조한다. allocate의 factors는 [총대가, 해당 독립판매가격, 전체 독립판매가격]으로 비례 배분한다.
+        steps: 복합 계산은 최대 12개의 steps로 구성한다. op는 sum_transactions/sum_counterparty/multiply/divide/subtract/add/allocate/allocate_parts/prorate/source_value/check_greater.
+          숫자는 출처가 있어야 하며 앞 단계 결과는 #1, #2 형태로 참조한다. allocate의 factors는 [총대가, 해당 독립판매가격, 전체 독립판매가격]으로 비례 배분한다 (원문에 전체 합계가 적혀 있을 때).
+          원문에 항목별 가격만 있고 합계가 없으면 allocate_parts의 factors를 [총대가, 해당 항목 가격, 다른 항목 가격…]으로 적는다. 합계는 코드가 더한다.
           add/multiply는 factors, divide/subtract/check_greater는 a/b, source_value는 a, sum_transactions는 txn_ids를 쓴다.
           prorate는 amount와 원문 period_from/period_to로 결산일 후 몫을 계산한다. 사용하지 않는 단계 필드는 null 또는 빈 배열.
           sum_counterparty는 판정 거래와 같은 거래처·같은 원장에서 원문 기간(period_from~period_to)의 거래를 다른 계약까지 모두 합한다
@@ -133,7 +135,9 @@ prompts:
           현재가치 산정 뒤 이자 계산처럼 중간 측정이 필요하면 해당 산정 단계를 먼저 둔다. 해당 finding의 한 분개 금액을 마지막 단계로 낸다.
           원문에 그대로 적혀 있지 않은 값(차액·합계·곱·비율·개월 수 등)은 숫자로 적지 않는다. 원문 값을 넣은 단계로 만들고 #번호로 참조한다.
           예: 개당 평가손실은 subtract(단위 원가, 단위 순실현가능가). 결산일 후 남은 기간의 금액(10개월분 등)은 개월 수를 곱하지 않고
-          prorate(총액, 전체 기간)로, 결산일까지 경과분(감가상각·이미 제공된 용역)은 subtract(금액, 그 prorate 결과)로 계산한다.
+          prorate(총액, 전체 기간)로 계산한다. 무엇을 바로잡는지에 따라 마지막 단계가 다르다:
+          이연할 금액(계약부채·선수수익·선급비용처럼 결산일 후 몫)은 prorate 결과가 그대로 최종 금액이다. 그 뒤에 빼지 않는다.
+          결산일까지 경과분(감가상각비·이미 제공된 용역의 비용)은 subtract(금액, 그 prorate 결과)로 계산한다.
         none: 위 종류로 정할 수 없음 (회계사가 금액을 정한다)
       booked: 필요한 금액 중 이미 기장한 금액이 있으면 그 금액 (수정액 = 필요한 금액 − booked). 없으면 null.
         기장액은 booked에만 적고 코드가 한 번 뺀다. steps 안에서 같은 기장액을 따로 빼지 않는다 (마지막 단계는 필요한 금액).
