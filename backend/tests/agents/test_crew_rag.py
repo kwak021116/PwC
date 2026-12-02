@@ -89,14 +89,16 @@ def test_accounting_review_revision_input(monkeypatch, package):
     seen = []
     monkeypatch.setattr(crew, "_run_task", lambda a, t, m, inputs, v=False: seen.append(inputs) or _draft(
         package.case.case_id))
+    crew.run_accounting_review(package, references=REFS)  # 첫 작성부터 검색 결과를 받는다
+    assert seen[0]["revision_json"] == crew.NO_REVISION and "제1115호" in seen[0]["standards_json"]
     crew.run_accounting_review(package)
-    assert seen[0]["revision_json"] == crew.NO_REVISION
+    assert seen[1]["standards_json"] == crew.NO_STANDARDS
 
     control = ControlReviewResult(case_id=package.case.case_id, disposition="Pass", checks=[],
                                   standards_feedback=["K-IFRS 제1115호 문단 B83: 요건 대응"],
                                   accountant_handoff_summary="s")
-    crew.run_accounting_review(package, revision={"draft": _draft(package.case.case_id), "control": control,
-                                                  "references": REFS})
-    rev = json.loads(seen[1]["revision_json"])
+    crew.run_accounting_review(package, revision={"draft": _draft(package.case.case_id), "control": control},
+                               references=REFS)
+    rev = json.loads(seen[2]["revision_json"])
     assert rev["직전_초안"]["opinion"] == "o" and rev["4번_기준_피드백"] == ["K-IFRS 제1115호 문단 B83: 요건 대응"]
-    assert "제1115호" in rev["회계기준_사례_검색_결과"]
+    assert "제1115호" in seen[2]["standards_json"]

@@ -95,7 +95,8 @@ def standards_json(references: list[dict] | None) -> str:
                   "조항": clauses, "사례": cases})
 
 
-def _accounting_input(package: ReviewPackage, revision: dict | None = None) -> dict[str, str]:
+def _accounting_input(package: ReviewPackage, revision: dict | None = None,
+                      references: list[dict] | None = None) -> dict[str, str]:
     evidence = package.evidence_review
     with open(ROOT / "backend" / "config" / "evidence_rules.yaml", encoding="utf-8") as file:
         policies = yaml.safe_load(file).get("review_policies", {})
@@ -117,16 +118,16 @@ def _accounting_input(package: ReviewPackage, revision: dict | None = None) -> d
         "calculation_json": _json(package.calculation),
         "closing_date": package.closing_date.isoformat(),
         "revision_json": _revision_json(revision),
+        "standards_json": standards_json(references),  # RAG 결과. 3번은 첫 작성부터 받는다
     }
 
 
 def _revision_json(revision: dict | None) -> str:
-    """다시 쓸 때 3번에 주는 입력: 직전 초안, 4번 수정 요청·기준 피드백, 피드백이 가리킬 수 있는 조항 본문."""
+    """다시 쓸 때 3번에 주는 입력: 직전 초안, 4번 수정 요청·통과 못 한 검사·기준 피드백 (검색 결과는 standards_json)."""
     if not revision:
         return NO_REVISION
     control = revision.get("control")
     draft = revision.get("draft")
-    standards = standards_json(revision.get("references"))
     return _json({
         "직전_초안": {k: getattr(draft, k, None) for k in ("risk", "evidence", "status", "issue", "opinion", "action")}
         if draft is not None else None,
@@ -134,7 +135,6 @@ def _revision_json(revision: dict | None) -> str:
         "4번_통과_못한_검사": [{"label": c.label, "message": c.message}
                           for c in (getattr(control, "checks", []) or []) if c.passed is False],
         "4번_기준_피드백": list(getattr(control, "standards_feedback", []) or []),
-        "회계기준_사례_검색_결과": standards if standards != NO_STANDARDS else None,
     })
 
 
@@ -160,10 +160,11 @@ def _pending_draft(package: ReviewPackage) -> AccountingReviewDraft:
 
 
 def run_accounting_review(package: ReviewPackage, verbose: bool = False, *,
-                          revision: dict | None = None) -> AccountingReviewDraft:
+                          revision: dict | None = None, references: list[dict] | None = None) -> AccountingReviewDraft:
     """Agent03: Stage 2-4 handoff를 읽고 회계사 검토 의견 초안을 작성.
 
-    revision: 4번 피드백으로 다시 쓸 때 {"draft": 직전 초안, "control": 4번 결과, "references": RAG 결과}.
+    references: RAG 결과(조항·사례). 첫 작성부터 받아 조항을 인용한다.
+    revision: 4번 수정 요청으로 다시 쓸 때 {"draft": 직전 초안, "control": 4번 결과}.
     """
     if package.evidence_review.status != "Sufficient":
         return _pending_draft(package)
@@ -171,7 +172,7 @@ def run_accounting_review(package: ReviewPackage, verbose: bool = False, *,
         "accounting_review_agent",
         "accounting_review_task",
         AccountingReviewDraft,
-        _accounting_input(package, revision),
+        _accounting_input(package, revision, references),
         verbose,
     )
     return _apply_disposition_safeguards(package, draft)

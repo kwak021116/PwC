@@ -41,6 +41,8 @@ def fake_index(monkeypatch):
     monkeypatch.setattr(rag, "_load", lambda name: index[name])
     monkeypatch.setattr(rag, "_embed", lambda text: np.array([1.0, 0.0], dtype=np.float32))
     monkeypatch.setattr(rag, "_excluded", lambda: {"FSS-3"})
+    # 3번 초안이 없을 때 사례 검색어를 만드는 LLM 호출 (자동 테스트는 API를 부르지 않는다)
+    monkeypatch.setattr(rag, "search_issue_of", lambda package, query: "2번 판정으로 만든 쟁점 ~인지")
     monkeypatch.setenv("ATECH_RAG", "1")  # 자동 테스트는 기본으로 꺼 두므로(conftest) 이 테스트에서만 켠다
     return rag
 
@@ -91,16 +93,22 @@ def test_case_search_uses_search_issue(fake_index, package, monkeypatch):
     monkeypatch.setattr(fake_index, "judge", lambda *a: {})
     fake_index.retrieve(package, {"issue": "i", "search_issue": "최종 인수 전 매출 인식 ~인지"})
     assert seen["cq"] == "회계 쟁점: 최종 인수 전 매출 인식 ~인지"
-    fake_index.retrieve(package, {"issue": "i"})
-    assert seen["cq"] is None
+    fake_index.retrieve(package)  # 3번보다 먼저 검색: 2번 판정으로 쟁점 문장을 만든다
+    assert seen["cq"] == "회계 쟁점: 2번 판정으로 만든 쟁점 ~인지"
+
+    def fail(package, query):
+        raise RuntimeError("x")
+
+    monkeypatch.setattr(fake_index, "search_issue_of", fail)
+    out = fake_index.retrieve(package)  # 쟁점 문장을 못 만들면 조항 검색어로 사례도 찾고 이유를 남긴다
+    assert seen["cq"] is None and "쟁점 문장 생성 실패" in out[-1]["note"]
 
 
-def test_retrieve_node_reuses_references_on_revision(monkeypatch):
+def test_retrieve_node_searches_from_the_package_before_the_draft(monkeypatch):
+    """검색은 3번보다 먼저 한 번만 한다 (수정 루프는 retrieve로 돌아오지 않는다)."""
     from atech_review.graph import opinion, rag
 
     calls = []
-    monkeypatch.setattr(rag, "retrieve", lambda package, draft: calls.append(1) or [{"type": "summary"}])
-    out = opinion.retrieve_node({"package": {}, "draft": None})
-    assert out == {"references": [{"type": "summary"}]}
-    assert opinion.retrieve_node({"package": {}, "references": out["references"]}) == {}
-    assert len(calls) == 1
+    monkeypatch.setattr(rag, "retrieve", lambda package, draft=None: calls.append(draft) or [{"type": "summary"}])
+    assert opinion.retrieve_node({"package": {}}) == {"references": [{"type": "summary"}]}
+    assert calls == [None]

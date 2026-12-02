@@ -1,14 +1,16 @@
 """의견 생성 서브에이전트: Case 하나에 대한 서브그래프 (docs/architecture.md의 CrewAI 서브그래프).
 
-    write (3번) → retrieve (RAG) → check (4번) ─┬─ 통과·기준 피드백 없음 → finish
-         ↑                                      ├─ 수정 요청 또는 기준 피드백, 횟수 남음 → write (1회)
-         └──────────────────────────────────────┘  횟수 끝 → finish
+    retrieve (RAG) → write (3번) → check (4번) ─┬─ 통과 → finish
+                         ↑                      ├─ 수정 요청(Rework), 횟수 남음 → write (1회)
+                         └──────────────────────┘  횟수 끝 → finish
 
-- write·check는 CrewAI 3·4번(changhoon_review.crew)을 부른다.
-- retrieve는 2번 판정·계약 조건으로 K-IFRS 조항·공개 사례를 찾아 references에 담는다(graph/rag.py).
-- check(4번)는 references에 비추어 의견을 검수하고 기준 피드백(standards_feedback)을 쓴다.
-- 4번이 수정을 요청하거나 기준 피드백을 쓰면 write(3번)가 직전 초안, 4번 지적(수정 요청·통과 못 한 검사·
-  기준 피드백), references를 받아 다시 쓴다. 상한(MAX_REVISIONS)은 1회.
+- retrieve는 3번보다 먼저 2번 판정·계약 조건으로 K-IFRS 조항·공개 사례를 찾아 references에 담는다(graph/rag.py).
+  3번은 첫 작성부터 references를 받아 조항을 인용한다.
+- write·check는 CrewAI 3·4번(changhoon_review.crew)을 부른다. check(4번)는 references에 비추어 검수한다.
+  의견 결론이 '직접' 조항과 어긋나면(standards_conflict) 4번이 Rework로 낸다.
+- 4번이 수정을 요청(Rework)할 때만 write(3번)가 직전 초안, 4번 지적(수정 요청·통과 못 한 검사·기준 피드백),
+  references를 받아 다시 쓴다. 상한(MAX_REVISIONS)은 1회. 기준 피드백(인용 보완)만으로는 다시 쓰지 않고
+  회계사 참고로 화면에 보여 준다.
 - 자료가 부족한 Case(증빙 Sufficient 아님)나 보류 의견(Pending)은 다시 써도 같으므로 다시 쓰지 않는다.
 """
 
@@ -58,17 +60,18 @@ def _round(draft, control) -> dict:
 
 
 def write_node(s: OpinionState) -> OpinionState:
-    """3번 · 회계 의견 작성. 4번 피드백으로 다시 쓸 때는 직전 초안·4번 결과·RAG 결과를 함께 넘긴다."""
+    """3번 · 회계 의견 작성. 첫 작성부터 RAG 결과를 받고, 4번 수정 요청으로 다시 쓸 때는 직전 초안·4번 결과도 받는다."""
     from changhoon_review.crew import run_accounting_review
 
     if s.get("draft") is None:
         revision, again = None, {}
     else:
-        revision = {"draft": s["draft"], "control": s.get("control"), "references": s.get("references")}
+        revision = {"draft": s["draft"], "control": s.get("control")}
         again = {"revisions": s.get("revisions", 0) + 1,
                  "history": [*s.get("history", []), _round(s["draft"], s.get("control"))]}
     try:
-        return {"draft": run_accounting_review(_package(s), revision=revision), **again}
+        draft = run_accounting_review(_package(s), revision=revision, references=s.get("references"))
+        return {"draft": draft, **again}
     except Exception as exc:  # noqa: BLE001 — 한 Case가 실패해도 나머지는 계속, 실패한 Case는 사람에게
         return {"error": f"3번 실패 ({type(exc).__name__})"}
 
@@ -77,9 +80,7 @@ def retrieve_node(s: OpinionState) -> OpinionState:
     """RAG · 감사 기준·공개 사례 검색. 실패해도 계속한다(이유는 references의 summary에)."""
     from atech_review.graph import rag
 
-    if s.get("references"):  # 수정 루프로 다시 와도 쿼리 재료(패키지)가 같으므로 다시 찾지 않는다
-        return {}
-    return {"references": rag.retrieve(s["package"], s.get("draft"))}
+    return {"references": rag.retrieve(s["package"])}
 
 
 def check_node(s: OpinionState) -> OpinionState:
@@ -93,7 +94,7 @@ def check_node(s: OpinionState) -> OpinionState:
 
 
 def after_write(s: OpinionState) -> str:
-    return "finish" if s.get("error") else "retrieve"
+    return "finish" if s.get("error") else "check"
 
 
 def after_check(s: OpinionState) -> str:
@@ -102,7 +103,8 @@ def after_check(s: OpinionState) -> str:
         return "finish"
     if _package(s).evidence_review.status != "Sufficient":  # 3번이 LLM 없이 같은 보류 초안을 낼 뿐이다
         return "finish"
-    return "write" if rewrite_reasons(control) else "finish"
+    # 기준 피드백(인용 보완)만으로는 다시 쓰지 않는다. 첫 작성부터 references를 받았기 때문이다
+    return "write" if "수정 요청" in rewrite_reasons(control) else "finish"
 
 
 def finish_node(s: OpinionState) -> OpinionState:
@@ -135,9 +137,9 @@ def build_opinion_graph():
     for name, fn in [("write", write_node), ("retrieve", retrieve_node), ("check", check_node),
                      ("finish", finish_node)]:
         g.add_node(name, fn)
-    g.add_edge(START, "write")
-    g.add_conditional_edges("write", after_write, ["retrieve", "finish"])  # Q2: 초안 작성 성공 시 검색 단계로, 오류 시 실패 결과 정리
-    g.add_edge("retrieve", "check")
-    g.add_conditional_edges("check", after_check, ["finish", "write"])  # Q3: 오류 없이 검수 미통과·자료 충분·보완 횟수 남으면 재작성, 아니면 결과 정리
+    g.add_edge(START, "retrieve")
+    g.add_edge("retrieve", "write")
+    g.add_conditional_edges("write", after_write, ["check", "finish"])  # Q2: 초안 작성 성공 시 검수로, 오류 시 실패 결과 정리
+    g.add_conditional_edges("check", after_check, ["finish", "write"])  # Q3: 오류 없이 검수 미통과(Rework)·자료 충분·보완 횟수 남으면 재작성, 아니면 결과 정리
     g.add_edge("finish", END)
     return g.compile()

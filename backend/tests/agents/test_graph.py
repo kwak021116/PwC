@@ -175,10 +175,11 @@ def _run_opinion(monkeypatch, verdicts, status="Review", max_revisions=None, fai
     calls = {"write": 0, "check": 0, "feedback": []}
     seen = seen if seen is not None else {}
 
-    def write(package, revision=None):
+    def write(package, revision=None, references=None):
         calls["write"] += 1
         calls["feedback"].append(revision and revision["control"].disposition)
         seen.setdefault("revisions", []).append(revision)
+        seen.setdefault("write_references", []).append(references)
         if fail == "write":
             raise RuntimeError("x")
         return SimpleNamespace(status=status)
@@ -230,23 +231,23 @@ def test_opinion_subgraph_default_revision_cap_is_one(monkeypatch):
     assert (calls["write"], calls["check"]) == (2, 2)
 
 
-def test_opinion_subgraph_rewrites_with_standards_feedback(monkeypatch):
+def test_opinion_subgraph_searches_first_and_rewrites_only_on_rework(monkeypatch):
+    """검색이 3번보다 먼저다. 3번은 첫 작성부터 검색 결과를 받고, 기준 피드백만으로는 다시 쓰지 않는다."""
     from atech_review.graph import rag
 
     refs = [{"type": "clause", "기준서": "1115", "문단범위": "B83~B86", "판정": "직접"}]
-    monkeypatch.setattr(rag, "retrieve", lambda package, draft: refs)
+    monkeypatch.setattr(rag, "retrieve", lambda package, draft=None: refs)
     seen = {}
-    # 통과했지만 기준 피드백이 있으면 1회 다시 쓴다. 다시 쓸 때 직전 초안·4번 결과·RAG 결과를 받는다
-    result, calls = _run_opinion(monkeypatch, ["Pass", "Pass"], max_revisions=1,
+    result, calls = _run_opinion(monkeypatch, ["Pass"], max_revisions=1,
                                  feedback=[["K-IFRS 제1115호 문단 B83: 통제 이전 요건을 대응"]], seen=seen)
+    assert (calls["write"], calls["check"]) == (1, 1) and result["revisions"] == 0  # 기준 피드백은 회계사 참고
+    assert seen["write_references"] == [refs] and seen["references"] == [refs] and result["references"] == refs
+    # 4번 수정 요청이면 1회 다시 쓰고, 다시 쓸 때도 같은 검색 결과와 직전 초안·4번 결과를 받는다
+    seen = {}
+    result, calls = _run_opinion(monkeypatch, ["Rework", "Pass"], max_revisions=1, seen=seen)
     assert (calls["write"], calls["check"]) == (2, 2) and result["revisions"] == 1
-    assert seen["revisions"][0] is None
-    rev = seen["revisions"][1]
-    assert rev["references"] == refs and rev["control"].standards_feedback and rev["draft"] is not None
-    assert seen["references"] == [refs, refs] and result["references"] == refs
-    # 통과하고 피드백이 없으면 다시 쓰지 않는다
-    _, calls = _run_opinion(monkeypatch, ["Pass"], max_revisions=1)
-    assert (calls["write"], calls["check"]) == (1, 1)
+    assert seen["revisions"][0] is None and seen["revisions"][1]["draft"] is not None
+    assert seen["write_references"] == [refs, refs]
 
 
 def test_opinion_subgraph_does_not_rewrite_pending(monkeypatch):
@@ -261,8 +262,8 @@ def test_opinion_subgraph_keeps_the_round_before_rewrite_and_its_reasons(monkeyp
     result, _ = _run_opinion(monkeypatch, ["Rework", "Pass"], max_revisions=1)
     (round1,) = result["revision_history"]
     assert round1["reasons"] == ["수정 요청"] and round1["control_review"].disposition == "Rework"
-    result, _ = _run_opinion(monkeypatch, ["Pass", "Pass"], max_revisions=1, feedback=[["K-IFRS 제1116호 문단 18: …"]])
-    assert result["revision_history"][0]["reasons"] == ["기준 피드백"]
+    result, _ = _run_opinion(monkeypatch, ["Rework", "Pass"], max_revisions=1, feedback=[["K-IFRS 제1116호 문단 18: …"]])
+    assert result["revision_history"][0]["reasons"] == ["수정 요청", "기준 피드백"]
     result, _ = _run_opinion(monkeypatch, ["Pass"], max_revisions=1)
     assert result["revision_history"] == []
     assert opinion.rewrite_reasons(SimpleNamespace(disposition="Rework", standards_feedback=["x"])) == ["수정 요청", "기준 피드백"]
