@@ -4,11 +4,11 @@
 model: gpt-6-luna
 effort: none              # reasoning.effort. none이면 추론 토큰을 거의 쓰지 않음
 temperature: 0            # effort가 none일 때만 전송
-service_tier: flex        # 단가 50%. 거절(429·5xx·타임아웃)되면 default로 한 번 더
+service_tier: default     # 기본 등급. flex(단가 50%)는 거절·지연이 잦아 쓰지 않는다 (flex로 바꾸면 거절 시 default로 한 번 더)
 verbosity: low
 max_output_tokens: 16000  # 잘림 방지용 넉넉한 상한. 비용은 실제 출력 토큰만큼만 든다
 timeout_seconds: 60
-overload_retries: 4          # 과부하(429·5xx·타임아웃)로 flex·default가 모두 실패하면 다시 시도하는 횟수
+overload_retries: 4          # 과부하(429·5xx·타임아웃)로 실패하면 다시 시도하는 횟수
 overload_backoff_seconds: 5  # 재시도 대기: 5 → 10 → 20 → 40초 (지수 증가)
 budget_usd_per_run: 0.5   # 실행(프로세스) 전체 상한. 정상 실행(세트당 약 $0.05)은 닿지 않고, 반복 호출 같은 버그만 막는다
 

@@ -398,3 +398,19 @@ def test_disclosure_without_note_material_requests_evidence_instead_of_interpret
     checked, errors, _ = check_answer(session(), _answer(claim), True)
     assert not errors and checked[0].finding.status == "insufficient"
     assert "주석" in checked[0].finding.missing_item and not checked[0].calcs
+
+
+def test_state_row_linked_to_the_transaction_proves_the_account_without_quoting_it():
+    """1번이 판정 거래에 연결한 기장 상태 행에 계정이 적혀 있으면, 에이전트가 그 행을 인용하지 않아도 계정 근거로 인정한다."""
+    s = session()
+    claim = structured(s, 170000)
+    row = "결산연도 2026 기장계정 170,000원"
+    s.pages["journal.pdf"][1] = "T1 지급 170,000원\n" + row
+    context = AccountingContext(file_name="journal.pdf", txn_ids=["T1"], basis="1번 연결",
+                                line=DocumentLine(kind="accounting_state", scope_year=2026, scope_quote=row))
+    claim["quotes"][0]["text"] = "T1 지급 170,000원"
+    s.unit.accounting_contexts = []
+    unlinked = check_answer(s, _answer(claim), last=False)[1]
+    s.unit.accounting_contexts = [context]
+    out, errors, _ = check_answer(s, _answer(claim), last=False)
+    assert unlinked and not errors and out[0].finding.status == "issue"

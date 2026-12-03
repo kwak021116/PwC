@@ -78,6 +78,9 @@ def test_amount_steps_need_sourced_inputs():
         run_amount(s, [step("sum_transactions", txn_ids=["T1"]), step("check_greater", a="#1", b="1000000")])
     assert amount_of(run_amount(s, [step("prorate", amount="1200000", period_from="2026-12-01",
                                          period_to="2027-11-30")])) == 1_100_000
+    # 금액 대신 거래를 적은 안분 단계는 그 거래의 원장 금액을 안분한다 (T3 = 1,200,000)
+    assert amount_of(run_amount(s, [step("prorate", txn_ids=["T3"], period_from="2026-12-01",
+                                         period_to="2027-11-30")])) == 1_100_000
     with pytest.raises(ValueError, match="원문에 없음"):
         run_amount(s, [step("prorate", amount="1200000", period_from="2026-11-01", period_to="2027-11-30")])
     assert amount_of(run_amount(s, [step("source_value", a="1200000")])) == 1_200_000
@@ -449,3 +452,54 @@ def test_unused_value_source_row_does_not_block_a_sourced_calculation():
     assert not errors and amount_of(out[0].calcs) == 39_000
     broken = _finding(calc=INCENTIVE_CALC | {"rate": "0.05"}, value_sources=stray)  # 계산이 실패하면 함께 알린다
     assert "value_sources" in check_answer(s, _answer(broken), last=False)[1][0]
+
+
+def test_same_entry_and_amount_on_the_same_transactions_is_merged_once():
+    """한 거래를 두 주장으로 잡아 같은 분개·같은 금액이 나오면 하나로 합친다. 금액이 다르면 둘 다 둔다."""
+    entry = {"debit": "판매장려금", "credit": "미지급금"}
+    answers = iter([_answer(_finding(journal_entry=entry), _finding(journal_entry=entry, summary="다른 말"))])
+    cfg = load_yaml("contract_review.yaml")
+    matching = MatchingResult(bundles=[], total_transactions=0)
+    findings, adjs, _, notes, *_ = review_bundle(unit(), TXNS, matching, CLOSING, cfg,
+                                                 lambda *a: (next(answers), 0.0), PAGES)
+    assert len(findings) == 1 and [a.amount for a in adjs] == [39_000] and any("하나로 합침" in x for x in notes)
+    other = _finding(journal_entry=entry, calc=INCENTIVE_CALC | {"base": "excess"})  # 9,000: 금액이 다름
+    answers = iter([_answer(_finding(journal_entry=entry), other)])
+    findings, *_ = review_bundle(unit(), TXNS, matching, CLOSING, cfg, lambda *a: (next(answers), 0.0), PAGES)
+    assert len(findings) == 2
+
+
+def test_issue_silently_dropped_on_retry_stays_for_accountant():
+    """근거 표기 때문에 다시 물었는데 다음 답에서 오류 판정이 아무 판정 없이 사라지면 적정으로 끝내지 않는다."""
+    bad = _finding(calc=None, treatment_relation="different")  # 금액식 없음 → 다시 묻는다
+    answers = iter([_answer(bad), _answer()])
+    cfg = load_yaml("contract_review.yaml")
+    findings, adjs, human, notes, *_ = review_bundle(unit(), TXNS, MatchingResult(bundles=[], total_transactions=0),
+                                                     CLOSING, cfg, lambda *a: (next(answers), 0.0), PAGES)
+    assert [f.status for f in findings] == ["issue"] and any("이유 없이 빠져" in x for x in notes)
+    assert all(a.status == "review" for a in adjs)
+
+
+def test_split_calc_none_then_silent_drop_stays_for_accountant():
+    """계산 단계가 금액을 정할 값이 없다고 해 판정을 다시 물었는데 답에서 말없이 빠지면 적정이 아니라 회계사 확인."""
+    judgments = iter([_answer(_judgment_only(_finding())), _answer()])
+
+    def ask(instructions, prompt, schema, name):
+        if name == "bundle_review":
+            return next(judgments), 0.0
+        return {"calcs": [{"finding": 1, "calc": {"type": "none"}, "value_sources": []}]}, 0.0
+
+    cfg = load_yaml("contract_review.yaml")
+    findings, adjs, _, notes, *_ = review_bundle(unit(), TXNS, MatchingResult(bundles=[], total_transactions=0),
+                                                 CLOSING, cfg, ask, PAGES)
+    assert [f.status for f in findings] == ["issue"] and [a.status for a in adjs] == ["review"]
+    assert any("값이 없다고" in x for x in notes)
+
+
+def test_amount_written_after_account_name_is_stripped_not_rejected():
+    from atech_review.contract_review.agent import _entry
+    item = {"journal_entry": {"debit": "매출 180,000,000원", "credit": "금융부채(180,000,000원)"}}
+    entry, problem = _entry(item)
+    assert problem is None and (entry.debit, entry.credit) == ("매출", "금융부채")
+    assert item["journal_entry"]["debit"] == "매출"
+    assert _entry({"journal_entry": {"debit": "매출 1,000원 차감분", "credit": "매출채권"}})[1]
