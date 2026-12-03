@@ -525,6 +525,30 @@ def _step(op: str, **kw: Any) -> dict[str, Any]:
             "period_from": None, "period_to": None} | kw
 
 
+def _refs(step: dict[str, Any]) -> list[int]:
+    """단계가 참조한 앞 단계 번호들 ("#k")."""
+    out = []
+    for value in step.values():
+        for v in value if isinstance(value, list) else [value]:
+            if isinstance(v, str) and re.fullmatch(r"\s*#\d+\s*", v):
+                out.append(int(v.strip()[1:]))
+    return out
+
+
+def _with_implicit_total(steps: list[dict[str, Any]], total: dict[str, Any]) -> list[dict[str, Any]]:
+    """다른 계산 종류는 1단계가 거래 합계라, 모델이 steps에서도 #1을 "거래 합계"로 쓰는 일이 있다
+    (1단계에서 #1을 참조하고 다음 단계는 #2를 참조). 자기 자신이나 뒤 단계를 참조하는 단계가 있고,
+    맨 앞에 거래 합계 단계를 넣으면 모든 참조가 앞 단계를 가리키게 될 때만 그 단계를 넣는다."""
+    refs = [_refs(st) for st in steps]
+    if not any(r >= k for k, rs in enumerate(refs, start=1) for r in rs):
+        return steps
+    if any(st.get("op") in ("sum_transactions", "sum_counterparty") for st in steps):
+        return steps  # 합계 단계를 직접 둔 답은 #1을 암묵적 합계로 쓴 것이 아니다 (번호를 밀면 엉뚱한 단계를 가리킨다)
+    if all(r <= k for k, rs in enumerate(refs, start=1) for r in rs) and total.get("txn_ids"):
+        return [total, *steps]
+    return steps
+
+
 def calc_steps(c: dict[str, Any], order: tuple[str, str] = ("#1", "#2")) -> list[dict[str, Any]]:
     """계산 종류 → 금액식 단계. 값의 출처 확인과 실행은 run_amount가 한다."""
     kind, ids = c.get("type"), list(c.get("txn_ids") or [])
@@ -533,7 +557,7 @@ def calc_steps(c: dict[str, Any], order: tuple[str, str] = ("#1", "#2")) -> list
         steps = c.get("steps") or []
         if not 1 <= len(steps) <= 12:
             raise ValueError("steps: 1~12단계가 필요함")
-        return steps
+        return _with_implicit_total(steps, total)
     if kind == "full":  # 거래 금액 전체를 취소·이연·재분류
         return [total]
     if kind == "prorate":  # 거래 금액 × 결산일 후 기간 ÷ 전체 기간
@@ -1410,7 +1434,11 @@ def check_answer(s: Session, raw: dict[str, Any], last: bool,
                         value = _num(item["calc"].get("source_amount"), [])
                         if not value.is_integer() or not any(has_value(q.text, int(value)) for b in documented for q in b.evidence):
                             raise ValueError("source_amount는 해당 기장 계정의 근거 인용에 있는 금액이어야 함")
-                    calcs = run_calc(s, item.get("calc"))
+                    recipe = item.get("calc") or {}
+                    if recipe.get("type") == "steps" and not recipe.get("txn_ids"):
+                        # steps에서 #1을 거래 합계로 쓴 답을 바로잡을 때 쓸 판정 거래 (calc_steps의 _with_implicit_total)
+                        recipe = {**recipe, "txn_ids": ids}
+                    calcs = run_calc(s, recipe)
                     if role_problem := _ledger_role_problem(s, bases, calcs):
                         raise ValueError(role_problem)
                     amount = amount_of(calcs)
