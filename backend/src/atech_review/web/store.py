@@ -45,6 +45,11 @@ def get(kind: str, key: str) -> Any:
     return json.loads(row[0]) if row else None
 
 
+def delete(kind: str, key: str) -> None:
+    with LOCK, _connection() as con:
+        con.execute("DELETE FROM records WHERE kind=? AND id=?", (kind, key))
+
+
 def all_records(kind: str) -> list[Any]:
     with LOCK, _connection() as con:
         rows = con.execute("SELECT value FROM records WHERE kind=? ORDER BY rowid DESC", (kind,)).fetchall()

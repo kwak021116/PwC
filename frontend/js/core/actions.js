@@ -121,6 +121,33 @@
       });
       return;
     }
+    if (name === "delete-projects") {
+      // 되돌릴 수 없는 삭제라 확인 창에서 고른 프로젝트 이름을 보여 주고 한 번 더 묻는다
+      const ids = [...App.ui.selectedProjects],
+        names = App.state.projects.filter((p) => ids.includes(p.dataset_id)).map((p) => p.client_name);
+      if (!ids.length) return;
+      App.modal(
+        "프로젝트 삭제",
+        /* HTML */ `<p class="description">${names.map(App.esc).join(", ")}</p>
+          <div class="notice error">
+            선택한 프로젝트 ${ids.length}개의 업로드 자료·검토 결과·회계사 결정·추가자료 요청을 모두
+            지웁니다. 지운 뒤에는 되돌릴 수 없습니다. 나중에 다시 볼 수도 있다면 보관함으로 옮기세요.
+          </div>`,
+        '<button class="danger" data-action="confirm-delete-projects">삭제하기</button>',
+        { ids },
+      );
+      return;
+    }
+    if (name === "confirm-delete-projects") {
+      const { ids } = App.ui.modalContext;
+      await App.mutation(async () => {
+        for (const id of ids) await App.api.deleteDataset(id);
+        App.state.projects = App.state.projects.filter((p) => !ids.includes(p.dataset_id));
+        App.ui.selectedProjects.clear();
+        App.toast(`${ids.length > 1 ? `${ids.length}개 프로젝트를 ` : ""}삭제했습니다.`);
+      });
+      return;
+    }
     if (name === "approve") {
       if (!App.has("Approve")) return;
       const { amount } = App.reviewerValues(App.state.detail);
