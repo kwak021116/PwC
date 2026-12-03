@@ -184,15 +184,6 @@
               AI가 전체 거래 ${App.money(total)}건 중 ${App.money(flagged)}건(전체의
               ${pct(flagged, total)}%)을 선별해 Case ${cs.length}건으로 올렸습니다.
             </p>
-            ${c.normal_contracts
-              ? /* HTML */ `<p>
-                  계약서·증빙과 대조해 이상 없음으로 본 계약 ${App.money(c.normal_contracts)}건
-                  (거래 ${App.money(c.normal_transactions)}건 · ${eok(c.normal_amount_krw)}억 원).
-                  <a class="original-link" href="${App.link("cases")}" data-filter-go="Normal"
-                    >정상 계약 보기 →</a
-                  >
-                </p>`
-              : ""}
           </div>
         </div>
         <div class="summary-body">

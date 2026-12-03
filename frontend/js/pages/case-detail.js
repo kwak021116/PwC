@@ -140,9 +140,7 @@ ${App.esc(memo)}</textarea
             <div class="adjustment-row">
               <span class="adjustment-label"
                 >${c.stage === "Done" ? "확정 조정 금액" : "조정 금액"}</span
-              ><strong
-                >${c.normal ? "조정 없음" : amount === null ? "미산정" : `${App.money(amount)}원`}</strong
-              >
+              ><strong>${amount === null ? "미산정" : `${App.money(amount)}원`}</strong>
             </div>`}
     </div>`;
   };
@@ -283,15 +281,7 @@ ${App.esc(memo)}</textarea
           </section>`
         : ""}
       ${App.standardsBlock(c)}
-      ${c.normal
-        ? /* HTML */ `<section class="detail-section">
-            <div class="detail-section-title"><h2>연결 근거</h2><span class="detail-muted">1번 매칭</span></div>
-            ${(c.evidence_summary || [])
-              .map((x) => App.paragraph("detail-opinion", x))
-              .join("") || '<p class="detail-muted">기록된 연결 근거가 없습니다.</p>'}
-          </section>`
-        : ""}
-      <section class="detail-section" ${c.normal ? "hidden" : ""}>
+      <section class="detail-section">
         <div class="detail-section-title"><h2>검증 결과</h2></div>
         ${App.controlSummary(c.control_checks)
           .map(
@@ -532,18 +522,25 @@ ${App.esc(memo)}</textarea
   App.detail = function detail() {
     const c = App.state.detail;
     if (!c) return App.noResults("검토 결과가 없습니다", "목록에서 결과를 선택하세요.");
-    const tabs = [
-      ["calc", "금액 산정"],
-      ["process", "판단 근거"],
-      ["ledger", "원장 거래"],
-      ["evidence", "근거자료"],
-      ["history", "검토 기록"],
-    ];
+    // 정상 종결 계약(2번이 이상 없다고 본 계약)은 읽기 전용: 원장 거래와 근거자료만 (의견·회계사 검토 칸 없음)
+    const tabs = c.normal
+        ? [
+            ["ledger", "원장 거래"],
+            ["evidence", "근거자료"],
+          ]
+        : [
+            ["calc", "금액 산정"],
+            ["process", "판단 근거"],
+            ["ledger", "원장 거래"],
+            ["evidence", "근거자료"],
+            ["history", "검토 기록"],
+          ],
+      tab = tabs.some(([key]) => key === App.ui.detailTab) ? App.ui.detailTab : tabs[0][0];
     return /* HTML */ `<article class="case-detail">
       <a class="back" href="${App.link("cases")}">← 결산검토 목록</a>
       <header class="case-title">
         <div>
-          <p>${App.esc(c.issue)}</p>
+          <p class="${c.normal ? "normal-text" : ""}">${App.esc(c.issue)}</p>
           <h1>${App.esc(c.customer_name)}</h1>
           <div class="case-title-state">
             <span
@@ -580,9 +577,11 @@ ${App.esc(memo)}</textarea
                 <p>${c.missing_items.map(App.esc).join(" · ")}</p>
               </div>`
             : ""}
-          ${App.detailOverview(c)}
+          ${c.normal ? "" : App.detailOverview(c)}
         </div>
-        <aside class="reviewer-panel" aria-label="회계사 검토">
+        ${c.normal
+          ? ""
+          : /* HTML */ `<aside class="reviewer-panel" aria-label="회계사 검토">
           ${App.reviewerOpinion(c)}
           <div class="actions reviewer-actions">
             ${c.stage === "Waiting" && !App.viewingOldRun()
@@ -603,16 +602,16 @@ ${App.esc(memo)}</textarea
                 </button>`
               : ""}
           </div>
-        </aside>
+        </aside>`}
         <div class="case-evidence-area">
           <nav class="case-tabs" aria-label="근거">
             ${tabs
               .map(
                 ([key, label]) =>
                   /* HTML */ `<button
-                    class="${App.ui.detailTab === key ? "active" : ""}"
+                    class="${tab === key ? "active" : ""}"
                     data-detail-tab="${key}"
-                    aria-current="${App.ui.detailTab === key ? "page" : "false"}"
+                    aria-current="${tab === key ? "page" : "false"}"
                   >
                     ${label}${key === "ledger"
                       ? ` <span>${c.transactions.length}</span>`
@@ -624,11 +623,11 @@ ${App.esc(memo)}</textarea
               .join("")}
           </nav>
           <div class="case-tab-content">
-            ${App.ui.detailTab === "calc"
+            ${tab === "calc"
               ? App.detailCalc(c)
-              : App.ui.detailTab === "process"
+              : tab === "process"
                 ? App.detailProcess(c)
-                : App.ui.detailTab === "ledger"
+                : tab === "ledger"
                   ? /* HTML */ `<section class="detail-section">
                       <div class="detail-section-title">
                         <h2>검토에 연결된 원장 거래</h2>
@@ -644,7 +643,7 @@ ${App.esc(memo)}</textarea
                         ? App.pager(App.caseLedgerPage(c), c.transactions.length, 20, "caseLedger")
                         : ""}
                     </section>`
-                  : App.ui.detailTab === "evidence"
+                  : tab === "evidence"
                     ? App.detailEvidence(c)
                     : App.detailHistory(c)}
           </div>
