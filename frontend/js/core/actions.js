@@ -129,10 +129,10 @@
       App.modal(
         "프로젝트 삭제",
         /* HTML */ `<p class="description">${names.map(App.esc).join(", ")}</p>
-          <div class="notice error">
-            선택한 프로젝트 ${ids.length}개의 업로드 자료·검토 결과·회계사 결정·추가자료 요청을 모두
-            지웁니다. 지운 뒤에는 되돌릴 수 없습니다. 나중에 다시 볼 수도 있다면 보관함으로 옮기세요.
-          </div>`,
+          <p class="project-delete-message">
+            선택한 프로젝트 ${ids.length}개와 관련 자료를 모두 삭제합니다.<br />
+            삭제한 뒤에는 되돌릴 수 없습니다.
+          </p>`,
         '<button class="danger" data-action="confirm-delete-projects">삭제하기</button>',
         { ids },
       );
