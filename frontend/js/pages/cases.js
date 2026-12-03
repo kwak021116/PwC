@@ -88,11 +88,11 @@
       <div class="toolbar">
         <div class="filters">
           ${[
+            ["", "전체"],
             ["Todo", "미결"],
+            ["Normal", "정상"],
             ["Waiting", "자료 대기"],
             ["Done", "완료"],
-            ["Normal", "정상"],
-            ["", "전체"],
           ]
             .map(
               ([value, label]) =>
@@ -159,9 +159,7 @@
                       ><small>${App.esc(c.case_id)}</small>
                     </td>
                     <td>
-                      ${c.reason === "Normal"
-                        ? `<span class="normal-text">${App.esc(c.issue)}</span>`
-                        : App.esc(c.issue)}
+                      ${c.reason === "Normal" ? "" : App.esc(c.issue)}
                       <div class="amount">거래 합계 ${App.money(c.transaction_amount_krw)}</div>
                       <small
                         >조정 후보
