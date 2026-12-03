@@ -133,3 +133,29 @@ def test_first_call_failure_retries_once_then_reports_the_cause():
         return _answer(), 0.0
 
     assert _run(session(), flaky)[2] is None
+
+
+class _Refused(Exception):
+    code = "invalid_prompt"
+
+
+def test_prompt_refusal_is_resent_up_to_three_times_and_reported_as_not_a_judgment():
+    seen = []
+
+    def refuse(*args):
+        seen.append(1)
+        raise _Refused("Error code: 400 - flagged as potentially violating usage policy")
+
+    findings, _, human, _, _, _ = _run(session(), refuse)
+    assert not findings and len(seen) == 4  # 처음 1회 + 거절 재시도 3회 (일반 재시도는 더하지 않음)
+    assert "프롬프트 검사 거절, 판단 아님" in human
+
+    calls = []
+
+    def refused_twice(*args):
+        calls.append(1)
+        if len(calls) <= 2:
+            raise _Refused("flagged")
+        return _answer(), 0.0
+
+    assert _run(session(), refused_twice)[2] is None  # 일반 실패(1회 재시도)였다면 사람에게 넘어갔을 경우
