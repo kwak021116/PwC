@@ -160,7 +160,7 @@
                     </td>
                     <td>
                       ${c.reason === "Normal"
-                        ? '<span aria-hidden="true">&nbsp;</span>' /* 글씨는 빼도 줄 높이는 다른 행과 같게 */
+                        ? '<span class="row-spacer" aria-hidden="true"></span>' /* 유형 한 줄 높이를 위아래로 나눠 가운데 정렬 */
                         : App.esc(c.issue)}
                       <div class="amount">거래 합계 ${App.money(c.transaction_amount_krw)}</div>
                       <small
@@ -168,7 +168,7 @@
                         ${App.adjustmentText(c)}${c.adjustment_amount_krw !== null
                           ? "원"
                           : ""}</small
-                      >
+                      >${c.reason === "Normal" ? '<span class="row-spacer" aria-hidden="true"></span>' : ""}
                     </td>
                     <td>${App.reasonText(c.reason)}</td>
                     <td>

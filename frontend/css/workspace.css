@@ -1190,6 +1190,11 @@ td .stage-note {
   color: var(--muted);
 }
 /* 정상 종결 (2번이 이상 없다고 본 계약): 목록 검토 사유, 상세 제목 위 */
+/* 정상 종결 행: 유형 글씨 한 줄(줄 높이 1.9em) 자리를 위아래 반씩 비워 다른 행과 높이·가운데 정렬을 맞춘다 */
+.case-table .row-spacer {
+  display: block;
+  height: 0.95em;
+}
 .review-value.reason-normal,
 .normal-text,
 .case-title p.normal-text {
