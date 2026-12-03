@@ -207,3 +207,30 @@ def test_state_row_without_party_inherits_the_row_just_above_when_they_share_a_s
     assert facts.lines[0].counterparty == "새롬전력" and not facts.lines[0].scope_error
     other = verify_facts(raw("다른건 / 기타 정리\n잡비 반영\n0"), text, "gl.pdf", [], party_names=["새롬전력", "다온"])
     assert other.lines[0].counterparty is None and "대상 계약·거래처 근거 필요" in other.lines[0].scope_error
+
+
+def test_amendment_number_counts_as_the_same_contract_for_state_rows():
+    """머리글의 "C-1 및 C-1-R"(원계약 + 부속 약정)은 계약 하나다. 계약번호 없는 기장 상태 행은 그 원계약 번호를 이어받고,
+    행 인용에 없는 금액("수취액 전액"이 가리키는 다른 행의 금액)은 행을 미해결로 두지 않고 금액만 버린다."""
+    text = ("확인서\n거래처·적용 대상\n한울\n관련 약정\nC-1 및 C-1-R\n최초 수취\n2026-12-01 공급가액180,000,000원 수취\n"
+            "기장\n수취액 전액 매출, 매출원가108,000,000원")
+    quote = "기장\n수취액 전액 매출, 매출원가108,000,000원"
+    def raw(amount, nos):
+        return {"kind": "summary", "contract_nos": nos, "lines": [dict(
+            kind="accounting_state", counterparty="한울", amount=amount, scope_quote=quote,
+            scope_context=["거래처·적용 대상\n한울", "관련 약정\nC-1 및 C-1-R"])]}
+    (line,) = verify_facts(raw(108_000_000, ["C-1", "C-1-R"]), text, "x.pdf", [], ["한울"]).lines
+    assert line.contract_no == "C-1" and line.amount == 108_000_000 and not line.scope_error
+    facts = verify_facts(raw(180_000_000, ["C-1", "C-1-R"]), text, "x.pdf", [], ["한울"])
+    assert facts.lines[0].amount is None and not facts.lines[0].scope_error
+    assert any("금액 제외" in w for w in facts.warnings)
+
+
+def test_two_different_contracts_in_header_are_not_inherited():
+    text = "확인서\n거래처·적용 대상\n한울\n관련 약정\nC-1 및 C-2\n기장\n매출원가108,000,000원"
+    raw = {"kind": "summary", "contract_nos": ["C-1", "C-2"], "lines": [dict(
+        kind="accounting_state", counterparty="한울", amount=108_000_000, scope_quote="기장\n매출원가108,000,000원",
+        scope_context=["거래처·적용 대상\n한울", "관련 약정\nC-1 및 C-2"])]}
+    (line,) = verify_facts(raw, text, "x.pdf", [], ["한울"]).lines
+    assert line.contract_no is None and "적용 연도·기간 또는 계약번호" in line.scope_error
+

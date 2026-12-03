@@ -1153,6 +1153,13 @@ def _literal_token(value: str, text: str) -> bool:
     return bool(value and re.search(r"(?<![\w-])" + pattern + r"(?![\w-])", unicodedata.normalize("NFC", text)))
 
 
+def _whole_to_account(account: str, text: str) -> bool:
+    """원문이 "수취액 전액 매출"처럼 금액 전부를 그 계정으로 기장했다고 적었는가 (숫자 없이 선택 원장 금액 전체를 가리킴)."""
+    value = re.sub(r"\s+", "", unicodedata.normalize("NFC", account))
+    pattern = r"\s*".join(re.escape(c) for c in value)
+    return bool(value and re.search(r"전액\s*" + pattern + r"(?![\w-])", unicodedata.normalize("NFC", text)))
+
+
 def _entry(item: dict[str, Any], ledger_accounts: list[str] | None = None) -> tuple[JournalEntry | None, str | None]:
     raw = item.get("journal_entry")
     if raw is None:
@@ -1447,7 +1454,8 @@ def check_answer(s: Session, raw: dict[str, Any], last: bool,
                     if ((item.get("calc") or {}).get("type") == "full" and accounts
                             and not all(account == (s.seen[i].account_name or "").strip() for i in ids)):
                         total = sum(s.seen[i].amount for i in ids)
-                        proved = (all(b.basis in {"ledger", "ledger_role"} or any(_literal_token(b.account, q.text) and has_value(q.text, total)
+                        proved = (all(b.basis in {"ledger", "ledger_role"} or any(_literal_token(b.account, q.text) and (has_value(q.text, total)
+                                                                             or _whole_to_account(b.account, q.text))
                                       for q in b.evidence) for b in bases) if bases else
                                   any(all(_literal_token(a, q.text) for a in accounts) and has_value(q.text, total) for q in quotes))
                         if not proved:
