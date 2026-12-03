@@ -6,6 +6,7 @@
 | 의견 생성 Case (`ReviewPackage` + 3·4번 결과) | 거래·근거 인용·계산·의견 |
 | 2번이 바로 사람에게 넘긴 검토 단위 (자료 부족·계산 보류) | 거래·판정 요약·근거 인용 |
 | 0·1번 항목 (미해결 연결·안 이어진 문서·자료요청 등) | 사유·관련 거래·문서 |
+| 2번이 이상 없다고 본 계약 묶음 (위 어디에도 안 든 것, 정상 종결) | 거래·1번 연결 근거·2번 적정 판정과 인용 |
 """
 
 from __future__ import annotations
@@ -104,7 +105,12 @@ def _status(item: dict, queued: bool, decision: str | None) -> str:
 REASONS = ("Adjust", "Judge", "Data", "Link", "Normal")
 
 
+NORMAL_PREFIX = "정상-"
+
+
 def normal_closed(c: dict) -> bool:
+    if c["case_id"].startswith(NORMAL_PREFIX):
+        return True
     return (c.get("status") == "Closed" and c.get("human_decision") == "NotRequired"
             and c.get("processing_state") == "Completed"
             and (c.get("control_review") or {}).get("disposition") == "Pass")
@@ -161,6 +167,8 @@ def case_dto(item: dict, state: dict, run: dict, files: list[dict], decisions: d
     accounting = agent.get("accounting_review") or {}
     by_id = {t.txn_id: t for t in state.get("txns", [])}
 
+    if item.get("normal"):
+        return normal_dto(item, state, run, files)
     if package:
         case, evidence, calcs = package["case"], package["evidence_review"], package["calculation"]["results"]
         txns = case["transactions"]
@@ -250,15 +258,77 @@ def case_dto(item: dict, state: dict, run: dict, files: list[dict], decisions: d
     }
 
 
+def normal_dto(item: dict, state: dict, run: dict, files: list[dict]) -> dict:
+    """2번이 이상 없다고 본 계약 묶음 → 정상 종결 Case (회계사 결정 불필요, 읽기 전용).
+    근거: 1번이 거래와 계약·증빙을 이은 이유, 2번의 적정 판정과 인용."""
+    unit, bundle = item["normal"], item.get("bundle")
+    by_id = {t.txn_id: t for t in state.get("txns", [])}
+    rows = [transaction(by_id[i], files) for i in unit.txn_ids if i in by_id]
+    ok = [f for f in unit.findings if f.status == "ok"]
+    # 계약 근거(계약번호)를 앞에, 그다음 증빙 근거
+    basis = sorted(dict.fromkeys((b.method != "contract_no", b.detail) for m in (bundle.matches if bundle else [])
+                                 for b in m.basis))
+    basis = list(dict.fromkeys(detail for _, detail in basis))
+    docs = [d.file_name for d in [*bundle.contract_documents, *bundle.evidence_documents, *bundle.other_documents]] \
+        if bundle else list(unit.documents)
+    parties = list(dict.fromkeys(r["customer_name"] for r in rows if r["customer_name"]))
+    opinion = "계약서·증빙과 대조한 결과 수정할 사항이 없다." + (
+        " " + " ".join(f.summary for f in ok) if ok else "")
+    links = _links(_finding_refs(item["id"], ok), files, docs)
+    for link in links:
+        if not link["references"]:
+            link["link_reason"] = "계약 묶음의 계약서·증빙"
+    return {
+        "run_id": run["run_id"], "case_id": item["id"], "case_version": 1, "bundle": unit.review_id,
+        "customer_code": rows[0]["customer_code"] if len(parties) == 1 else None,
+        "customer_name": parties[0] if len(parties) == 1 else
+        (f"{parties[0]} 외 {len(parties) - 1}곳" if parties else "-"),
+        "issue": "정상 종결", "screening_issue": "정상 종결", "accounting_issue": None,
+        "transaction_amount_krw": sum(r["amount_krw"] for r in rows),
+        "adjustment_amount_krw": None, "provisional_adjustment_amount_krw": None,
+        "risk": "Low", "evidence": "Sufficient", "status": "Closed",
+        "human_decision": "NotRequired", "processing_state": "Completed",
+        "linked_transaction_count": len(rows), "evidence_summary": basis[:8],
+        "evidence_links": links, "allowed_actions": [],
+        "action": "회계사 조치 없음. 필요하면 연결 근거와 원본을 확인한다.",
+        "review_opinion": opinion, "selection_reason": "2번 검토에서 이상 없음", "missing_items": [],
+        "transactions": rows, "calculation": None, "calculations": [], "timeline": [],
+        "control_checks": [], "control_review": None, "finding_assessments": [], "rag_references": [],
+        "standards_feedback": [], "revisions": 0, "revision_reasons": [], "human_review": None,
+        "normal": True,
+        "version_history": [{"case_version": 1, "created_at": run.get("finished_at"), "reason": "전체 검토",
+                             "human_decision": "NotRequired"}],
+    }
+
+
+def _item_txns(item: dict) -> set[str]:
+    p = item.get("package")
+    return {*(item.get("txn_ids") or []), *(item.get("suggested_txn_ids") or []),
+            *([item["txn_id"]] if item.get("txn_id") else []), *((p or {}).get("case", {}).get("txn_ids") or [])}
+
+
+def normal_items(state: dict, taken: set[str]) -> list[dict]:
+    """2번이 이상 없다고 본 계약 묶음: 판정이 모두 적정이거나 없고, 사람에게 넘기지 않았고,
+    거래가 다른 Case(사람 검토·의견 생성)에 하나도 안 든 것. 계약서 없이 증빙만 본 단위는 넣지 않는다."""
+    review, matching = state.get("review"), state.get("matching")
+    bundles = {b.contract_no: b for b in (matching.bundles if matching else [])}
+    return [{"id": f"{NORMAL_PREFIX}{u.contract_no}", "queued": False, "normal": u,
+             "bundle": bundles.get(u.contract_no), "reason": ""}
+            for u in (review.reviews if review else [])
+            if u.contract_no and not u.needs_human and all(f.status == "ok" for f in u.findings)
+            and not set(u.txn_ids) & taken]
+
+
 def items(state: dict, queue: list[dict]) -> list[dict]:
-    """사람 검토 목록 + 통과한 의견 생성 Case (목록에 없음) → Case 항목."""
+    """사람 검토 목록 + 통과한 의견 생성 Case (목록에 없음) + 정상 종결 계약 → Case 항목."""
     packages = {p["case"]["case_id"]: p for p in state.get("packages", [])}
     agents = {r["case_id"]: r for r in state.get("agent_results", [])}
     out = [{**q, "queued": True, "package": packages.get(q["id"]), "agent": agents.get(q["id"])} for q in queue]
     seen = {q["id"] for q in queue}
     out += [{"id": cid, "queued": False, "package": p, "agent": agents.get(cid), "reason": ""}
             for cid, p in packages.items() if cid not in seen]
-    return out
+    taken = {t for i in out for t in _item_txns(i)}
+    return out + normal_items(state, taken)
 
 
 def file_roles(state: dict) -> dict[str, str]:
@@ -295,10 +365,16 @@ def coverage(state: dict) -> dict:
 
 
 def counts(state: dict, cases: list[dict]) -> dict:
+    """AI 선별(Case에 담긴 거래)에는 정상 종결 계약을 넣지 않는다. 정상은 따로 센다."""
+    normal = [c for c in cases if c.get("normal")]
+    cases = [c for c in cases if not c.get("normal")]
     total = len(state.get("txns", []))
     selected = {t["transaction_id"] for c in cases for t in c["transactions"]}
     return {**coverage(state), "total_transactions": total, "selected_transactions": len(selected),
             "not_selected_transactions": total - len(selected), "unresolved_transactions": 0,
             "case_count": len(cases), "review": sum(c["status"] == "Review" for c in cases),
             "pending": sum(c["status"] == "Pending" for c in cases),
-            "closed": sum(c["status"] == "Closed" for c in cases), "failed_cases": 0}
+            "closed": sum(c["status"] == "Closed" for c in cases), "failed_cases": 0,
+            "normal_contracts": len(normal),
+            "normal_transactions": len({t["transaction_id"] for c in normal for t in c["transactions"]}),
+            "normal_amount_krw": sum(c["transaction_amount_krw"] for c in normal)}

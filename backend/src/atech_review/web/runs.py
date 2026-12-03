@@ -211,8 +211,14 @@ def _resume(run_id: str) -> dict | None:
 
 
 def recover() -> None:
-    """서버가 꺼질 때 진행 중이던 실행은 이어 갈 스레드가 없다 → 실패로 표시 (사람 검토 대기는 그대로)."""
+    """서버가 꺼질 때 진행 중이던 실행은 이어 갈 스레드가 없다 → 실패로 표시 (사람 검토 대기는 그대로).
+    끝난 실행은 Case를 지금 코드로 다시 만든다 (refresh_cases)."""
     for run in store.all_records("run"):
+        if run["status"] == "Completed" and run.get("graph_state") in ("WaitingHuman", "Saved"):
+            try:
+                refresh_cases(run["run_id"])
+            except Exception:  # noqa: BLE001 — 체크포인트가 없는 이전 실행은 저장된 Case 그대로
+                pass
         if run.get("graph_state") == "Saving":  # 재개 도중 꺼짐: 결정은 저장돼 있으므로 다시 재개
             _resume(run["run_id"])
         elif run["status"] == "Running":
@@ -227,6 +233,28 @@ def recover() -> None:
             _update(run["run_id"], status="Failed", graph_state="Failed", finished_at=now(),
                     error={"code": "INTERRUPTED", "message": "서버가 다시 시작되어 실행이 중단되었습니다.",
                            "details": {}, "retryable": False})
+
+
+def refresh_cases(run_id: str) -> None:
+    """끝난 실행의 Case·건수를 지금 코드로 다시 만든다 (그래프·결정은 그대로). 서버 시작 때:
+    화면 변환(adapter)이 바뀌면 이전 실행에도 반영된다 (예: 정상 종결 계약)."""
+    snap = graph().get_state(_config(run_id))
+    state = snap.values
+    if not state.get("review"):
+        return
+    pending = _waiting_queue(snap)
+    waiting = pending is not None
+    queue = pending if waiting else state.get("queue", [])
+    run = store.get("run", run_id)
+    dataset = store.get("dataset", run["dataset_id"])
+    decisions = store.get("decisions", run_id) or {}
+    cases = [adapter.case_dto(i, state, run, dataset["files"], decisions, waiting)
+             for i in adapter.items(state, queue)]
+    with store.LOCK:
+        store.put("cases", run_id, cases)
+        run = store.get("run", run_id)
+        run["counts"] = adapter.counts(state, cases)
+        store.put("run", run_id, run)
 
 
 def _reached_review(run_id: str) -> bool:
