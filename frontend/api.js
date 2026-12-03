@@ -94,6 +94,7 @@
     setArchived: (id, archived) =>
       request("/datasets/" + segment(id), { method: "PATCH", body: { archived } }),
     getDataset: (id) => request("/datasets/" + segment(id)),
+    deleteDataset: (id) => request("/datasets/" + segment(id), { method: "DELETE" }),
     uploadFiles: (id, files) => {
       const body = new FormData();
       files.forEach((f) => body.append("files", f));

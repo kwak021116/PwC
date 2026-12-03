@@ -123,6 +123,41 @@ def update_dataset(dataset_id: str, body: DatasetUpdate):
     return {**dataset, "pending_files": pending_files(dataset)}
 
 
+# 실행마다 run_id로 저장한 기록 (결과·결정·회계사 메모·플래그·자료 대기·이력)
+RUN_KINDS = ("run", "cases", "ledgers", "decisions", "activity", "case_waiting", "case_flags", "case_reviews")
+
+
+@router.delete("/datasets/{dataset_id}", status_code=204)
+def delete_dataset(dataset_id: str):
+    """프로젝트 삭제: 자료 묶음과 그 회차·결과·결정·요청·업로드 원본·체크포인트를 모두 지운다 (되돌릴 수 없음).
+    실행 중이거나 저장 중인 회차가 있으면 거절한다."""
+    import shutil
+
+    with store.LOCK:
+        dataset = require("dataset", dataset_id)
+        mine = [r for r in store.all_records("run") if r["dataset_id"] == dataset_id]
+        if any(r["status"] == "Running" or r.get("graph_state") == "Saving" for r in mine):
+            raise ReviewError(409, "INVALID_STATE", "실행 중인 회차가 있어 삭제할 수 없습니다. 끝난 뒤에 지우세요.")
+        for r in mine:
+            for kind in RUN_KINDS:
+                store.delete(kind, r["run_id"])
+            shutil.rmtree(store.root() / "runs" / r["run_id"], ignore_errors=True)
+            try:
+                runs.graph().checkpointer.delete_thread(r["run_id"])
+            except Exception:  # noqa: BLE001 — 체크포인트가 없으면 지울 것도 없다
+                pass
+        for m in store.all_records("manifest"):
+            if m["dataset_id"] == dataset_id:
+                store.delete("manifest", m["manifest_id"])
+        for q in store.all_records("request"):
+            if q["dataset_id"] == dataset_id:
+                store.delete("request", q["request_id"])
+        for f in dataset["files"]:
+            store.delete("file", f["file_id"])
+            (store.root() / "files" / f["file_id"]).unlink(missing_ok=True)
+        store.delete("dataset", dataset_id)
+
+
 @router.get("/datasets/{dataset_id}")
 def get_dataset(dataset_id: str):
     dataset = require("dataset", dataset_id)

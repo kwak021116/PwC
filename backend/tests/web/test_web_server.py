@@ -374,3 +374,30 @@ def test_contracts_with_no_finding_become_read_only_normal_cases():
     counts = adapter.counts(state, cases)
     assert counts["selected_transactions"] == 1 and counts["case_count"] == 1  # 정상은 AI 선별에 넣지 않음
     assert (counts["normal_contracts"], counts["normal_transactions"], counts["normal_amount_krw"]) == (2, 2, 700)
+
+
+def test_delete_project_removes_its_runs_results_and_uploads(client):
+    """프로젝트 삭제: 회차·결과·요청·업로드 원본을 모두 지우고, 다른 프로젝트는 그대로. 실행 중이면 거절."""
+    from atech_review.web import runs, store
+
+    ds, run = start(client)
+    other = client.post("/api/v1/datasets", json={"client_name": "다른회사", "closing_date": "2026-12-31"}).json()
+    run = wait(client, run["run_id"], lambda r: r["status"] != "Running")
+    files = [f["file_id"] for f in client.get(f"/api/v1/datasets/{ds['dataset_id']}").json()["files"]]
+    assert files and all((store.root() / "files" / f).exists() for f in files)
+    assert runs.graph().get_state(runs._config(run["run_id"])).values  # 체크포인트가 있음
+
+    assert client.delete(f"/api/v1/datasets/{ds['dataset_id']}").status_code == 204
+    assert client.get(f"/api/v1/datasets/{ds['dataset_id']}").status_code == 404
+    assert client.get(f"/api/v1/runs/{run['run_id']}").status_code == 404
+    assert store.get("cases", run["run_id"]) is None and store.get("ledgers", run["run_id"]) is None
+    assert not (store.root() / "runs" / run["run_id"]).exists()
+    assert not any((store.root() / "files" / f).exists() for f in files)
+    assert not runs.graph().get_state(runs._config(run["run_id"])).values
+    listed = [d["dataset_id"] for d in client.get("/api/v1/datasets").json()["items"]]
+    assert listed == [other["dataset_id"]]
+    assert client.delete(f"/api/v1/datasets/{ds['dataset_id']}").status_code == 404
+
+    busy = {**run, "run_id": "run-busy", "dataset_id": other["dataset_id"], "status": "Running"}
+    store.put("run", "run-busy", busy)
+    assert client.delete(f"/api/v1/datasets/{other['dataset_id']}").status_code == 409

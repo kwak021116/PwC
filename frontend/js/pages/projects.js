@@ -73,9 +73,14 @@
                   .join("")}
               </div>
               ${selected.length
-                ? /* HTML */ `<button data-move-selected="${toArchive}">
-                    ${toArchive ? "보관함으로 옮기기" : "업무함으로 꺼내기"} (${selected.length})
-                  </button>`
+                ? /* HTML */ `<div class="actions">
+                    <button class="danger" data-action="delete-projects">
+                      삭제하기 (${selected.length})
+                    </button>
+                    <button data-move-selected="${toArchive}">
+                      ${toArchive ? "보관함으로 옮기기" : "업무함으로 꺼내기"} (${selected.length})
+                    </button>
+                  </div>`
                 : ""}
             </div>
             <div class="table-wrap">
