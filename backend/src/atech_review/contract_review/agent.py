@@ -689,6 +689,14 @@ def less_booked(s: Session, c: dict[str, Any], calcs: list[Calc]) -> list[Calc]:
             raise FinalPremiseFailed(f"기장액 {booked:,.0f}을 반영한 결과 {net:,} ≤ 0 — {NOT_AN_ERROR}")
         return calcs
     need = amount_of(calcs) or 0
+    if need < booked and c.get("_reverses_booked"):
+        # 과다 기장: 분개가 기장 계정을 대변에 두어 되돌린다 (예: 감가상각비 과다 → 누계액 / 감가상각비). 차이는 기장 − 필요.
+        result = won(Decimal(str(booked)) - Decimal(need))
+        return [*calcs, Calc(f"기장 {booked:,.0f} − {need:,}", result,
+                             [CalcInput(name="기장액", value=booked, source=src)],
+                             [Step(name="과다 기장액", operation="subtract",
+                                   inputs={"a": str(booked), "b": str(need)}, result=result,
+                                   input_refs={"b": sum(len(v.steps) for v in calcs)})], op="subtract")]
     if need <= booked:
         raise FinalPremiseFailed(f"필요한 금액 {need:,} ≤ 기장액 {booked:,.0f} — {NOT_AN_ERROR}")
     result = won(Decimal(need) - Decimal(str(booked)))
@@ -1461,6 +1469,9 @@ def check_answer(s: Session, raw: dict[str, Any], last: bool,
                     if recipe.get("type") == "steps" and not recipe.get("txn_ids"):
                         # steps에서 #1을 거래 합계로 쓴 답을 바로잡을 때 쓸 판정 거래 (calc_steps의 _with_implicit_total)
                         recipe = {**recipe, "txn_ids": ids}
+                    if entry and accounts and re.sub(r"\s+", "", entry.credit) in {re.sub(r"\s+", "", a) for a in accounts} \
+                            and re.sub(r"\s+", "", entry.debit) not in {re.sub(r"\s+", "", a) for a in accounts}:
+                        recipe = {**recipe, "_reverses_booked": True}  # 기장 계정을 대변으로 되돌리는 분개 (과다 기장 수정)
                     calcs = run_calc(s, recipe)
                     if role_problem := _ledger_role_problem(s, bases, calcs):
                         raise ValueError(role_problem)
