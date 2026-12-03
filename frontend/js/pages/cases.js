@@ -159,7 +159,9 @@
                       ><small>${App.esc(c.case_id)}</small>
                     </td>
                     <td>
-                      ${c.reason === "Normal" ? "" : App.esc(c.issue)}
+                      ${c.reason === "Normal"
+                        ? '<span aria-hidden="true">&nbsp;</span>' /* 글씨는 빼도 줄 높이는 다른 행과 같게 */
+                        : App.esc(c.issue)}
                       <div class="amount">거래 합계 ${App.money(c.transaction_amount_krw)}</div>
                       <small
                         >조정 후보
