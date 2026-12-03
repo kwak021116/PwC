@@ -78,6 +78,11 @@ def test_amount_steps_need_sourced_inputs():
         run_amount(s, [step("sum_transactions", txn_ids=["T1"]), step("check_greater", a="#1", b="1000000")])
     assert amount_of(run_amount(s, [step("prorate", amount="1200000", period_from="2026-12-01",
                                          period_to="2027-11-30")])) == 1_100_000
+    # a를 비우고 금액을 amount나 거래로 적은 나눗셈·차감 단계도 그 값을 쓴다
+    assert amount_of(run_amount(s, [step("divide", txn_ids=["T3"], b="12")])) == 100_000
+    assert amount_of(run_amount(s, [step("divide", amount="1200000", b="12")])) == 100_000
+    with pytest.raises(ValueError, match="a 값이 필요함"):
+        run_amount(s, [step("divide", b="12")])
     # 금액 대신 거래를 적은 안분 단계는 그 거래의 원장 금액을 안분한다 (T3 = 1,200,000)
     assert amount_of(run_amount(s, [step("prorate", txn_ids=["T3"], period_from="2026-12-01",
                                          period_to="2027-11-30")])) == 1_100_000
@@ -503,3 +508,17 @@ def test_amount_written_after_account_name_is_stripped_not_rejected():
     assert problem is None and (entry.debit, entry.credit) == ("매출", "금융부채")
     assert item["journal_entry"]["debit"] == "매출"
     assert _entry({"journal_entry": {"debit": "매출 1,000원 차감분", "credit": "매출채권"}})[1]
+
+
+def test_prepaid_expense_amount_must_be_the_post_closing_share():
+    """선급비용으로 옮기는 금액은 결산일 후 기간의 몫이다. 원장 전액(full)은 받지 않고 prorate로 계산하게 한다."""
+    s = session()
+    prepaid = _finding(txn_ids=["T3"], assertion="cutoff", ledger_check=None, expected="선급비용", recorded="비용",
+                       main_entry=None, journal_entry={"debit": "선급비용", "credit": "지급수수료"},
+                       quotes=[{"file": "e.pdf", "page": 1, "text": "용역기간 2026-12-01 ~ 2027-11-30 대가 1,200,000원 선지급"}],
+                       calc=calc("full", txn_ids=["T3"]))
+    _, errors, _ = check_answer(s, _answer(prepaid), last=False)
+    assert any("결산일 후 기간" in e for e in errors)
+    prepaid["calc"] = calc("prorate", txn_ids=["T3"], period_from="2026-12-01", period_to="2027-11-30")
+    out, errors, _ = check_answer(session(), _answer(prepaid), last=False)
+    assert not [e for e in errors if "선급비용" in e] and amount_of(out[0].calcs) == 1_100_000

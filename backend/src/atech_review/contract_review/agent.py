@@ -395,15 +395,27 @@ def run_step(s: Session, c: dict[str, Any], earlier: list[Calc]) -> Calc:
         return Calc(" × ".join(f"{f:,.0f}" if float(f).is_integer() else f"{f:g}" for f in factors), result,
                     inputs, [Step(name="곱", operation="multiply", inputs={"factors": [str(f) for f in factors]},
                                   result=result)])
+    def first(name: str) -> float:
+        """a를 비우고 금액을 amount나 거래(txn_ids)로 적은 단계: 그 값을 a로 쓴다 (값의 출처 확인은 그대로)."""
+        if c.get(name) not in (None, ""):
+            return need(name, c[name])
+        if c.get("amount") not in (None, ""):
+            return need("amount", c["amount"])
+        ids = list(dict.fromkeys(c.get("txn_ids") or []))
+        if ids and all(i in s.seen and (s.source_ids is None or i in s.source_ids) for i in ids):
+            inputs.extend(CalcInput(name="원장 금액", value=s.seen[i].amount, source=f"원장 {i}") for i in ids)
+            return float(sum(s.seen[i].amount for i in ids))
+        return need(name, None)
+
     if op == "divide":
-        a, b = need("a", c["a"]), need("b", c["b"])
+        a, b = first("a"), need("b", c["b"])
         if not b:
             raise ValueError("divide: 0으로 나눌 수 없음")
         result = won(Decimal(str(a)) / Decimal(str(b)))
         return Calc(f"{a:,.0f} ÷ {b:g}", result, inputs,
                     [Step(name="나눗셈", operation=op, inputs={"a": str(a), "b": str(b)}, result=result)])
     if op == "subtract":
-        a, b = need("a", c["a"]), need("b", c["b"])
+        a, b = first("a"), need("b", c["b"])
         result = won(Decimal(str(a)) - Decimal(str(b)))
         return Calc(f"{a:,.0f} − {b:,.0f}", result, inputs,
                     [Step(name="차감", operation=op, inputs={"a": str(a), "b": str(b)}, result=result)])
@@ -1401,6 +1413,16 @@ CALC_NONE_SPLIT = ("calc none. 원문 값으로 계산할 수 있으면 계산 �
                    "금액을 정할 값이 원문에 정말 없으면 none을 유지할 것 (회계사가 금액을 정한다)")
 
 
+PREPAID = "선급비용"
+PREPAID_NOTE = ("계산: 선급비용으로 옮기는 금액은 결산일 후 기간(아직 제공받지 않은 기간)의 몫이다. 원장 금액 전체를 그대로 쓰지 말고 "
+                "prorate(그 대가가 덮는 원문 제공 기간 period_from·period_to)로 계산할 것. 제공 기간이 모두 결산일 후면 결과가 전액이고, "
+                "모두 결산일까지면 결과가 0이다")
+
+
+def _uses_prorate(recipe: dict[str, Any]) -> bool:
+    return recipe.get("type") == "prorate" or any((st or {}).get("op") == "prorate" for st in recipe.get("steps") or [])
+
+
 def _check_calc(s: Session, item: dict[str, Any], ids: list[str], quotes: list[Quote], bases: list[AccountBasis],
                 entry: JournalEntry | None, last: bool,
                 split: bool = False) -> tuple[list[Calc], list[Quote], list[str], str | None, tuple[str, str] | None]:
@@ -1456,6 +1478,9 @@ def _check_calc(s: Session, item: dict[str, Any], ids: list[str], quotes: list[Q
             if entry and accounts and re.sub(r"\s+", "", entry.credit) in {re.sub(r"\s+", "", a) for a in accounts} \
                     and re.sub(r"\s+", "", entry.debit) not in {re.sub(r"\s+", "", a) for a in accounts}:
                 recipe = {**recipe, "_reverses_booked": True}  # 기장 계정을 대변으로 되돌리는 분개 (과다 기장 수정)
+            if entry and PREPAID in re.sub(r"\s+", "", entry.debit) and not _uses_prorate(recipe):
+                # 선급비용은 기간이 지나며 비용이 되는 선급분이다: 금액은 언제나 결산일 후 기간의 몫 (원장 전액이 아니다)
+                raise ValueError(PREPAID_NOTE)
             calcs = run_calc(s, recipe)
             if role_problem := _ledger_role_problem(s, bases, calcs):
                 raise EvidenceSignal(role_problem)
