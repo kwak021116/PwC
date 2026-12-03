@@ -175,9 +175,9 @@
 
 .brand-logo {
   display: block;
-  width: 226px; /* 가로로 긴 로고 (290×51), 사이드바 안쪽 너비 (264 − 좌우 19) */
+  width: auto;
   max-width: 100%;
-  height: auto;
+  height: 52px; /* 삼일PwC 로고 (360×180) */
   object-fit: contain;
 }
 
