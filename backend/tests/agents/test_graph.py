@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from atech_review.contract_review_schema import Adjustment, BundleReview, ContractReviewResult, Finding, Quote, Step
 from atech_review.graph.handoff import route, source_span
 from atech_review.graph.pipeline import build_graph, review_queue
-from atech_review.matching_schema import ContractBundle, DocumentRef, MatchingResult, TxnMatch
+from atech_review.matching_schema import ContractBundle, DocumentRef, MatchBasis, MatchingResult, TxnMatch
 from atech_review.schema import SourceRef, Transaction
 from changhoon_review.models import ReviewPackage
 
@@ -139,6 +139,32 @@ def test_review_queue_collects_every_node():
     }
     ids = [q["id"] for q in review_queue(state)]
     assert ids == ["0번-1", "1번-미해결-1", "1번-문서-lost.pdf", "1번-자료요청", "1번-빈계약-K-9", "계약 K-3", "CR001"]
+
+
+def test_unresolved_line_folds_into_contract_already_sent_to_accountant():
+    """1번 미해결 문서 행의 계약을 2번이 이미 Case나 사람 검토로 넘겼으면 따로 띄우지 않는다.
+    2번이 넘기지 않은 계약이면 그대로 띄운다 (2번이 놓쳤을 때 대비)."""
+    contract = DocumentRef(file_name="c.pdf", role="contract", document_no="K-1")
+    bill = DocumentRef(file_name="bill.pdf", role="evidence")
+    other_contract = DocumentRef(file_name="d.pdf", role="contract")
+    covered = ContractBundle(contract_no="K-1", contract_documents=[contract], evidence_documents=[bill],
+                             transactions=[txn("T1", 100)],
+                             matches=[TxnMatch(txn_id="T1", ledger="AR", status="linked", documents=[contract, bill],
+                                              basis=[MatchBasis(method="contract_no", detail="K-1")])])
+    other = ContractBundle(contract_no="K-2", contract_documents=[other_contract], transactions=[txn("T2", 100)],
+                           matches=[TxnMatch(txn_id="T2", ledger="AR", status="linked", documents=[other_contract, bill],
+                                            basis=[MatchBasis(method="contract_no", detail="K-2")])])
+    unresolved = [{"file_name": "bill.pdf", "reason": "원장에 해당 거래 없음"},
+                  {"file_name": "x.pdf", "reason": "원장에 해당 거래 없음", "line": {"contract_no": "K-1"}},
+                  {"file_name": "y.pdf", "reason": "원장에 해당 거래 없음", "line": {"contract_no": "K-2"}}]
+    base = {"intake": SimpleNamespace(issues=[]),
+            "matching": MatchingResult(bundles=[covered, other], total_transactions=2),
+            "matching_report": SimpleNamespace(unresolved=unresolved), "opinion": True}
+    case = {"packages": [{"case": {"case_id": "CR001", "txn_ids": ["T1"]}}]}
+    assert [q["id"] for q in review_queue({**base, **case})] == ["1번-미해결-3"]
+    human = {"human": [{"review_id": "계약 K-1", "txn_ids": ["T1"], "reason": "자료요청"}]}
+    assert [q["id"] for q in review_queue({**base, **human})] == ["1번-미해결-3", "계약 K-1"]
+    assert [q["id"] for q in review_queue(base)] == ["1번-미해결-1", "1번-미해결-2", "1번-미해결-3"]
 
 
 def test_same_txn_in_two_contracts_goes_to_human_only_when_judgments_differ():

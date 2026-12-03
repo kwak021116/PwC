@@ -162,9 +162,11 @@ def _base_queue(s: State) -> list[dict]:
     q: list[dict] = [{"id": f"0번-{i}", "node": "0번", "reason": x} for i, x in enumerate(s["intake"].issues, 1)]
     m, mr = s["matching"], s["matching_report"]
     # 문서 행·AI 검색 결과도 넘긴다 (화면의 검토의견·후속조치 문장에 쓴다: graph/notes.py)
+    covered = _covered_contracts(s)
     q += [{"id": f"1번-미해결-{i}", "node": "1번", "file": u["file_name"], "reason": u["reason"],
            "suggested_txn_ids": u.get("suggested_txn_ids", []), "line": u.get("line"),
-           "agent_reason": u.get("agent_reason")} for i, u in enumerate(mr.unresolved, 1)]
+           "agent_reason": u.get("agent_reason")} for i, u in enumerate(mr.unresolved, 1)
+          if not _contracts_of(m, u) & covered]
     q += [{"id": f"1번-문서-{d.file_name}", "node": "1번", "file": d.file_name,
            "reason": "어느 거래에도 안 이어진 문서"} for d in m.unlinked_documents]
     if m.data_requests:
@@ -185,6 +187,24 @@ def _base_queue(s: State) -> list[dict]:
     q += [{"id": f"2번-판정다름-{c['txn_id']}-{c['assertion']}", "node": "2번",
            "reason": "여러 계약 묶음에 든 거래의 판정이 묶음마다 다름", **c} for c in conflicts]
     return q
+
+
+def _contracts_of(m: MatchingResult, u: dict) -> set[str]:
+    """1번 미해결 항목이 속한 계약: 문서 행에 적힌 계약번호와, 그 문서가 들어 있는 묶음."""
+    line = u.get("line") or {}
+    names = {b.contract_no for b in m.bundles
+             if any(d.file_name == u["file_name"]
+                    for d in [*b.contract_documents, *b.evidence_documents, *b.other_documents])}
+    return names | ({line["contract_no"]} if line.get("contract_no") else set())
+
+
+def _covered_contracts(s: State) -> set[str]:
+    """2번이 이미 회계사에게 넘긴 계약 (조정 후보 Case나 2번 사람 검토 항목의 거래가 든 묶음).
+    이런 계약의 1번 미해결 문서 행은 따로 띄우지 않는다: 문서는 그 묶음에 이미 들어 있고,
+    회계사는 그 계약 사례에서 함께 본다 (세트 B 솔담운영: 1번 "원장에 대응 거래 없음"과 2번 누락 판정이 같은 건)."""
+    txns = {t for p in s.get("packages", []) for t in p["case"].get("txn_ids", [])}
+    txns |= {t for h in s.get("human", []) for t in h.get("txn_ids", [])}
+    return {b.contract_no for b in s["matching"].bundles if txns & set(b.txn_ids)}
 
 
 def hitl_node(s: State) -> State:
