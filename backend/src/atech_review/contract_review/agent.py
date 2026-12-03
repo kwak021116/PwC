@@ -1,10 +1,11 @@
 """2번 계약·증빙 검토: 에이전트가 묶음 원문 전체로 판단하고, 코드가 한 번에 실행·검증한다.
 
     프롬프트: 역할·작업 → 계약서 원문 → 증빙 원문 → 회계정책 원문 → 묶음 거래 목록 → 문서 목록
-    답 하나: 판정 전부. 판정마다 근거 인용, 오류 의심이면 수정 금액식, "원장에 없음"이면 원장 확인 조건.
+    1차 답: 판정 전부. 판정마다 근거 인용, 분개·계정, "원장에 없음"이면 원장 확인 조건 (금액 계산 없음).
+    2차 답: 판정 검증을 통과한 오류 의심마다 수정 금액식만 (판정은 바꿀 수 없음).
 
-코드는 금액식을 실행하고(입력 값은 원장·원문·앞 단계 결과에 있어야 함), 원장 확인 조건을 원장 전체에서 실행하고,
-인용이 원문에 있는지, 거래가 묶음 안인지, 모든 거래를 검토했는지 본다. 실패한 판정만 이유를 붙여 한 번 다시 묻는다.
+코드는 원장 확인 조건을 원장 전체에서 실행하고, 인용이 원문에 있는지, 거래가 묶음 안인지, 모든 거래를 검토했는지 보고,
+금액식을 실행한다(입력 값은 원장·원문·앞 단계 결과에 있어야 함). 판정 문제는 판정을, 계산 문제는 계산만 이유를 붙여 다시 묻는다.
 """
 
 from __future__ import annotations
@@ -174,6 +175,30 @@ ANSWER_SCHEMA: dict[str, Any] = {
     },
     "required": ["need_documents", "reviewed_txn_ids", "findings"],
 }
+# 판정과 금액 계산을 나눠 묻는다. 1차는 판정만 (금액 칸 없음), 2차는 오류 판정마다 금액 계산만 (판정은 바꿀 수 없음).
+# 계산 검증이 실패하면 판정은 그대로 두고 계산만 다시 묻는다. ANSWER_SCHEMA(둘을 함께 낸 답)도 check_answer가 그대로 검증한다.
+CALC_FIELDS = ("calc", "value_sources")
+
+
+def _judgment_only(variant: dict[str, Any]) -> dict[str, Any]:
+    properties = {k: v for k, v in variant["properties"].items() if k not in CALC_FIELDS}
+    return {**variant, "properties": properties, "required": [k for k in variant["required"] if k not in CALC_FIELDS]}
+
+
+JUDGE_SCHEMA: dict[str, Any] = {
+    **ANSWER_SCHEMA,
+    "properties": {**ANSWER_SCHEMA["properties"], "findings": {"type": "array", "items": {"anyOf": [
+        _judgment_only(v) for v in ANSWER_SCHEMA["properties"]["findings"]["items"]["anyOf"]]}}},
+}
+CALC_SCHEMA: dict[str, Any] = {
+    "type": "object", "additionalProperties": False,
+    "properties": {"calcs": {"type": "array", "items": {
+        "type": "object", "additionalProperties": False,
+        "properties": {"finding": {"type": "integer"}, "calc": _CALC,
+                       "value_sources": _FINDING["properties"]["value_sources"]},
+        "required": ["finding", "calc", "value_sources"]}}},
+    "required": ["calcs"],
+}
 
 
 @dataclass
@@ -263,6 +288,14 @@ class FinalPremiseFailed(PremiseFailed):
     """최종 결론의 전제가 거짓: 필요한 금액 ≤ 기장액, 또는 단일 측정·계산 종류 자체의 조건 불성립.
 
     여러 단계 금액식 중간의 비교(품목 하나의 원가 이하 등)는 여기에 들지 않는다 (다른 부분에 오류가 있을 수 있다)."""
+
+class JudgmentSignal(ValueError):
+    """계산 검증이 판정 쪽 문제를 드러냄 (고칠 금액이 0 등). 계산만 고쳐서는 풀리지 않는다."""
+
+
+class EvidenceSignal(JudgmentSignal):
+    """판정의 계정 근거 인용이 금액과 맞지 않음: 오류 여부가 아니라 근거를 보강할 문제다."""
+
 
 def _num(raw: Any, earlier: list[Calc]) -> float:
     """숫자 또는 "#k" (k번째 단계 결과)."""
@@ -966,6 +999,8 @@ def _value_sources(s: Session, raw: list[dict[str, Any]], ids: list[str]) -> tup
             except ValueError:
                 problems.append(f"{label}: 값이 숫자나 YYYY-MM-DD 날짜가 아님")
                 continue
+            if number == 0:  # 0원 결과(무상 처리 등)는 출처를 따지지 않는다 (expected_value와 같은 규칙)
+                continue
             present = has_value(row, int(number)) if float(number).is_integer() else has_rate(row, number)
         if not present:
             anywhere = day is None and any(
@@ -1152,6 +1187,8 @@ class Checked:
     finding: Finding
     calcs: list[Calc]  # 수정 금액식 (오류 의심만)
     amount_error: str | None = None  # 끝까지 코드 검증을 통과하지 못한 이유 (회계사 확인, 금액 미확정)
+    # 판정 검증은 통과했고 금액 계산을 따로 물을 오류 판정 (판정 번호·원래 답·검증한 인용·계정 근거 등)
+    pending: dict[str, Any] | None = None
 
 
 def _literal_token(value: str, text: str) -> bool:
@@ -1180,6 +1217,8 @@ def _entry(item: dict[str, Any], ledger_accounts: list[str] | None = None) -> tu
                       f"같은 계정이라는 뜻일 수 있음. 판정 거래의 원장 계정({booked})과 expected의 계정을 다시 대조해 같으면 "
                       "오류를 철회(ok 또는 생략)하고, 원문에 다른 계정으로 기록된 사실이 있으면 그 전표·계정·금액을 인용해 "
                       "그 계정을 되돌리는 분개로 적을 것")
+    if any(re.search(r"\d[\d,]*\s*원", a) for a in (debit, credit)):
+        return None, "journal_entry의 계정명에 금액을 넣지 말 것 (계정 이름만 적고 금액은 계산 단계에서 정한다)"
     if not debit or not credit or any("/" in a for a in (debit, credit)):
         return None, "journal_entry에는 한 분개의 서로 다른 차변·대변 계정을 각각 적을 것. 복수 분개는 별도 finding으로 분리할 것"
     entry = JournalEntry(debit=debit, credit=credit)
@@ -1314,6 +1353,96 @@ def _missing_entries(item: dict[str, Any], proposed: set[tuple[str, str]]) -> li
             if (key := _entry_key(e)) and key != own and key not in proposed]
 
 
+PREMISE, EVIDENCE = "premise", "evidence"  # 판정 쪽 신호의 종류: 오류 자체가 의심됨 / 근거 인용 보강이 필요함
+CALC_NONE_SPLIT = ("calc none. 원문 값으로 계산할 수 있으면 계산 종류 또는 steps를 선택할 것. "
+                   "금액을 정할 값이 원문에 정말 없으면 none을 유지할 것 (회계사가 금액을 정한다)")
+
+
+def _check_calc(s: Session, item: dict[str, Any], ids: list[str], quotes: list[Quote], bases: list[AccountBasis],
+                entry: JournalEntry | None, last: bool,
+                split: bool = False) -> tuple[list[Calc], list[Quote], list[str], str | None, tuple[str, str] | None]:
+    """오류 판정 하나의 금액 계산을 코드로 확인한다 → (금액식, 값 출처 행, 문제, 최종 전제가 거짓인 이유, 판정 쪽 신호).
+
+    판정 쪽 신호: 전제 불성립(고칠 금액 없음·기준 미달)이나 계정 근거와 금액이 맞지 않는 문제. 계산만 고쳐 풀리지 않으면 판정을 다시 묻는다.
+
+    판정(계정 근거·분개·인용)은 이미 확인됐다. split이면 계산만 따로 물은 답이라, 판정을 바꾸라는 안내 대신 계산만 고치게 한다."""
+    problems: list[str] = []
+    calcs: list[Calc] = []
+    final_premise = signal = None
+    value_rows, value_problems = _value_sources(s, item.get("value_sources") or [], ids)
+    problems += value_problems
+    if (item["assertion"] == "accuracy" and (item.get("calc") or {}).get("type") == "amount_diff"
+            and (found := _amounts_in_evidence(s, ids))):
+        problems.append(f"원장 금액이 그 거래에 이어진 증빙 원문에 있음 ({found})")
+    account = (item.get("recorded_account") or "").strip()
+    accounts = [b.account for b in bases] or [part.strip() for part in account.split("/") if part.strip()]
+    if split and item["assertion"] in UNRECORDED and (item.get("calc") or {}).get("type") == "full":
+        # 계산만 따로 물으면 이미 기장된 거래 전액을 누락액으로 고르는 일이 있다 (계약 단위 누락에 계약 거래 전체가 걸린다)
+        problems.append("계산: 완전성(원장에 없음) 오류의 금액은 원장에 없는 금액이다. full은 이미 기장된 거래의 금액이므로 쓸 수 없음. "
+                        "누락된 의무의 금액을 source_amount·rate_of·incentive·steps 등 원문 값으로 계산할 것")
+    elif (item.get("calc") or {}).get("type") == "none":  # 정해진 계산 종류가 없다고 답함: 회계사가 금액을 정함
+        if split:  # 정해진 계산으로 금액을 정할 수 없다: 금액 근거가 없는 판정일 수 있다 (판정 쪽 신호)
+            signal = (PREMISE, "정해진 계산 종류로 금액을 정할 수 없다고 답함. 금액을 정할 원문 값이 없으면 오류가 아니라 insufficient로 낼 것. "
+                      "기준상 금액과 회사 기장액 사이에 바로잡을 차이가 없으면 오류가 아니므로 철회할 것")
+        problems.append("정해진 계산 종류로 금액을 정할 수 없다고 답함" if last else CALC_NONE_SPLIT if split else
+                        "calc none. 원문 값으로 계산할 수 있으면 계산 종류 또는 steps를 선택하고, 값이 없으면 insufficient로 낼 것. "
+                        "결산일 기준으로 기준상 금액과 회사 기장액 사이에 바로잡을 차이가 없으면 오류가 아니므로 철회할 것")
+    else:
+        try:
+            s.scope = _scope(s, [*quotes, *value_rows], ids)
+            if ((item.get("calc") or {}).get("type") == "full" and accounts
+                    and not all(account == (s.seen[i].account_name or "").strip() for i in ids)):
+                total = sum(s.seen[i].amount for i in ids)
+                # 계산 단계에서 옮긴 값 출처 행도 계정·금액 근거로 본다 (판정의 인용은 그 단계에서 바꿀 수 없다)
+                proved = (all(b.basis in {"ledger", "ledger_role"} or any(_literal_token(b.account, q.text) and (has_value(q.text, total)
+                                                                     or _whole_to_account(b.account, q.text))
+                              for q in [*b.evidence, *value_rows]) for b in bases) if bases else
+                          any(all(_literal_token(a, q.text) for a in accounts) and has_value(q.text, total)
+                              for q in [*quotes, *value_rows]))
+                if not proved:
+                    raise EvidenceSignal("full은 선택 원장의 금액이다. 다른 계정의 원문 분개 금액을 바로잡는 경우 그 계정·금액을 인용하고 source_amount 또는 측정 계산을 사용할 것")
+            documented = [b for b in bases if b.basis != "ledger_role"]  # 원장 행 근거는 계산 뒤에 따로 본다
+            if documented and (item.get("calc") or {}).get("type") == "source_amount":
+                value = _num(item["calc"].get("source_amount"), [])
+                if not value.is_integer() or not any(has_value(q.text, int(value)) for b in documented for q in b.evidence):
+                    raise ValueError("source_amount는 해당 기장 계정의 근거 인용에 있는 금액이어야 함")
+            recipe = item.get("calc") or {}
+            if recipe.get("type") == "steps" and not recipe.get("txn_ids"):
+                # steps에서 #1을 거래 합계로 쓴 답을 바로잡을 때 쓸 판정 거래 (calc_steps의 _with_implicit_total)
+                recipe = {**recipe, "txn_ids": ids}
+            if entry and accounts and re.sub(r"\s+", "", entry.credit) in {re.sub(r"\s+", "", a) for a in accounts} \
+                    and re.sub(r"\s+", "", entry.debit) not in {re.sub(r"\s+", "", a) for a in accounts}:
+                recipe = {**recipe, "_reverses_booked": True}  # 기장 계정을 대변으로 되돌리는 분개 (과다 기장 수정)
+            calcs = run_calc(s, recipe)
+            if role_problem := _ledger_role_problem(s, bases, calcs):
+                raise EvidenceSignal(role_problem)
+            amount = amount_of(calcs)
+            if not amount:
+                raise JudgmentSignal(f"계산 결과가 0 — {NOT_AN_ERROR}. 원문 기간·조건과 결산일을 다시 대조할 것")
+            total = sum(s.seen[i].amount for i in ids)
+            if (item.get("entry_scope") == "entire_selected_ledger_amount"
+                    and item["calc"].get("type") == "steps" and abs(amount) != abs(total)):
+                raise ValueError("주 분개의 범위는 원장 전액인데 계산은 다른 금액임. 전액 재분류와 후속 상각·평가 분개는 별도 판정·계산으로 분리할 것")
+            # 원장에 없는 금액(완전성)·추정 측정이 아니면 수정 금액은 판정한 거래 금액 안이다
+            measured_steps = (item["calc"].get("type") == "steps"
+                              and item.get("entry_scope") == "measurement"
+                              and any(c.op in ESTIMATES for c in calcs))
+            if (item["assertion"] != "completeness" and item["calc"].get("type") not in ESTIMATES
+                    and not measured_steps and abs(amount) > abs(total)):
+                raise ValueError(f"수정 금액 {amount:,}이 판정한 거래 금액 합계 {total:,}보다 큼 (계산 종류·값을 확인할 것)")
+            if conflict := _stated_amount_conflict(item.get("expected"), calcs, ids, s):
+                raise ValueError(conflict)
+        except ValueError as exc:  # 전제 거짓(PremiseFailed) 포함
+            s.scope = None
+            calcs = []
+            final_premise = str(exc) if isinstance(exc, FinalPremiseFailed) else None
+            signal = ((EVIDENCE if isinstance(exc, EvidenceSignal) else PREMISE, str(exc))
+                      if isinstance(exc, (PremiseFailed, JudgmentSignal)) else None)
+            problems.append(f"계산: {exc}")
+    s.scope = None
+    return calcs, value_rows, problems, final_premise, signal
+
+
 def check_answer(s: Session, raw: dict[str, Any], last: bool,
                  show_rows: int = 20) -> tuple[list[Checked], list[str], list[str]]:
     """답 전체를 코드로 확인한다. → (통과한 판정, 다시 물을 이유, 버린 판정 기록).
@@ -1382,6 +1511,7 @@ def check_answer(s: Session, raw: dict[str, Any], last: bool,
             continue
         calcs: list[Calc] = []
         amount_error = None
+        pending = None
         entry, bases = None, []
         value_rows: list[Quote] = []
         if status == "issue":
@@ -1393,8 +1523,6 @@ def check_answer(s: Session, raw: dict[str, Any], last: bool,
                 item["recorded_account"], item["recorded_basis"] = primary.account, primary.basis
             # 서로 독립인 검사는 모두 모아 한 번에 돌려준다 (첫 문제만 알리면 재질문 한 번으로 다 고칠 수 없다).
             problems = [p for p in (entry_problem, basis_problem) if p]
-            value_rows, value_problems = _value_sources(s, item.get("value_sources") or [], ids)
-            problems += value_problems
             expected, recorded = (item.get("expected") or "").strip(), (item.get("recorded") or "").strip()
             account = (item.get("recorded_account") or "").strip()
             basis = item.get("recorded_basis")
@@ -1435,9 +1563,6 @@ def check_answer(s: Session, raw: dict[str, Any], last: bool,
             elif (item["assertion"] == "occurrence" and not grounded_shared
                     and item.get("occurrence_basis") != "contradictory_performance" and (found := _id_rows(s, ids))):
                 problems.append(f"판정한 거래마다 그 전표번호가 적힌 증빙 행이 있음 ({found})")
-            elif (item["assertion"] == "accuracy" and (item.get("calc") or {}).get("type") == "amount_diff"
-                    and (found := _amounts_in_evidence(s, ids))):
-                problems.append(f"원장 금액이 그 거래에 이어진 증빙 원문에 있음 ({found})")
             elif item["assertion"] in UNRECORDED and (query := item.get("ledger_check")) and (hits := search_ledger(query, s.ledger)):
                 shown = json.dumps(search_result(hits, show_rows), ensure_ascii=False)[:600]
                 own = {t.txn_id for t in s.unit.txns}
@@ -1450,64 +1575,21 @@ def check_answer(s: Session, raw: dict[str, Any], last: bool,
                                     "적요(memo_contains, 예: 장려금)·계정(account_contains)·금액 범위를 넣어 좁힐 것")
                 else:
                     problems.append(f"원장 확인 조건에 맞는 거래가 있음 → {shown}")
-            # 금액식도 같은 재질문에서 함께 검증한다 (다른 문제가 있어도 계산의 문제를 미리 알린다).
-            if (item.get("calc") or {}).get("type") == "none":  # 정해진 계산 종류가 없다고 답함: 회계사가 금액을 정함
-                problems.append("calc none. 원문 값으로 계산할 수 있으면 계산 종류 또는 steps를 선택하고, 값이 없으면 insufficient로 낼 것. "
-                                "결산일 기준으로 기준상 금액과 회사 기장액 사이에 바로잡을 차이가 없으면 오류가 아니므로 철회할 것"
-                                if not last else "정해진 계산 종류로 금액을 정할 수 없다고 답함")
-            else:
-                final_premise = None  # 최종 결론의 전제가 거짓이라고 코드가 확인한 이유
-                try:
-                    s.scope = _scope(s, [*quotes, *value_rows], ids)
-                    if ((item.get("calc") or {}).get("type") == "full" and accounts
-                            and not all(account == (s.seen[i].account_name or "").strip() for i in ids)):
-                        total = sum(s.seen[i].amount for i in ids)
-                        proved = (all(b.basis in {"ledger", "ledger_role"} or any(_literal_token(b.account, q.text) and (has_value(q.text, total)
-                                                                             or _whole_to_account(b.account, q.text))
-                                      for q in b.evidence) for b in bases) if bases else
-                                  any(all(_literal_token(a, q.text) for a in accounts) and has_value(q.text, total) for q in quotes))
-                        if not proved:
-                            raise ValueError("full은 선택 원장의 금액이다. 다른 계정의 원문 분개 금액을 바로잡는 경우 그 계정·금액을 인용하고 source_amount 또는 측정 계산을 사용할 것")
-                    documented = [b for b in bases if b.basis != "ledger_role"]  # 원장 행 근거는 계산 뒤에 따로 본다
-                    if documented and (item.get("calc") or {}).get("type") == "source_amount":
-                        value = _num(item["calc"].get("source_amount"), [])
-                        if not value.is_integer() or not any(has_value(q.text, int(value)) for b in documented for q in b.evidence):
-                            raise ValueError("source_amount는 해당 기장 계정의 근거 인용에 있는 금액이어야 함")
-                    recipe = item.get("calc") or {}
-                    if recipe.get("type") == "steps" and not recipe.get("txn_ids"):
-                        # steps에서 #1을 거래 합계로 쓴 답을 바로잡을 때 쓸 판정 거래 (calc_steps의 _with_implicit_total)
-                        recipe = {**recipe, "txn_ids": ids}
-                    if entry and accounts and re.sub(r"\s+", "", entry.credit) in {re.sub(r"\s+", "", a) for a in accounts} \
-                            and re.sub(r"\s+", "", entry.debit) not in {re.sub(r"\s+", "", a) for a in accounts}:
-                        recipe = {**recipe, "_reverses_booked": True}  # 기장 계정을 대변으로 되돌리는 분개 (과다 기장 수정)
-                    calcs = run_calc(s, recipe)
-                    if role_problem := _ledger_role_problem(s, bases, calcs):
-                        raise ValueError(role_problem)
-                    amount = amount_of(calcs)
-                    if not amount:
-                        raise ValueError(f"계산 결과가 0 — {NOT_AN_ERROR}. 원문 기간·조건과 결산일을 다시 대조할 것")
-                    total = sum(s.seen[i].amount for i in ids)
-                    if (item.get("entry_scope") == "entire_selected_ledger_amount"
-                            and item["calc"].get("type") == "steps" and abs(amount) != abs(total)):
-                        raise ValueError("주 분개의 범위는 원장 전액인데 계산은 다른 금액임. 전액 재분류와 후속 상각·평가 분개는 별도 판정·계산으로 분리할 것")
-                    # 원장에 없는 금액(완전성)·추정 측정이 아니면 수정 금액은 판정한 거래 금액 안이다
-                    measured_steps = (item["calc"].get("type") == "steps"
-                                      and item.get("entry_scope") == "measurement"
-                                      and any(c.op in ESTIMATES for c in calcs))
-                    if (item["assertion"] != "completeness" and item["calc"].get("type") not in ESTIMATES
-                            and not measured_steps and abs(amount) > abs(total)):
-                        raise ValueError(f"수정 금액 {amount:,}이 판정한 거래 금액 합계 {total:,}보다 큼 (계산 종류·값을 확인할 것)")
-                    if conflict := _stated_amount_conflict(item.get("expected"), calcs, ids, s):
-                        raise ValueError(conflict)
-                except ValueError as exc:  # 전제 거짓(PremiseFailed) 포함
-                    s.scope = None
-                    calcs = []
-                    final_premise = str(exc) if isinstance(exc, FinalPremiseFailed) else None
-                    problems.append(f"계산: {exc}")
+            combined = "calc" in item  # 판정과 계산을 함께 낸 답(ANSWER_SCHEMA)은 계산도 지금 함께 검증한다
+            final_premise = None  # 최종 결론의 전제가 거짓이라고 코드가 확인한 이유
+            if combined:
+                calcs, value_rows, calc_problems, final_premise, _ = _check_calc(s, item, ids, quotes, bases, entry, last)
+                problems += calc_problems
             if problems and not last:
                 errors.append(f"판정 {n}: " + " / ".join(problems))
                 continue
-            if (last and problems and item.get("treatment_relation") == "same"
+            if not combined and (not problems or problems == [SAME_TREATMENT]):
+                # 판정 검증 통과: 금액은 계산 단계에서 따로 묻는다. 같은 처리라고 끝까지 답한 판정은 코드 계산이
+                # 차이 없음을 확인할 때만 적정으로 닫고, 아니면 회계사 확인으로 둔다 (함께 낸 답과 같은 규칙).
+                pending = {"n": n, "item": item, "ids": ids, "quotes": quotes, "bases": bases, "entry": entry,
+                           "same_only": bool(problems)}
+                problems = []
+            elif (combined and last and problems and item.get("treatment_relation") == "same"
                     and (item.get("calc") or {}).get("type") != "none" and final_premise
                     and set(problems) == {SAME_TREATMENT, f"계산: {final_premise}"}):
                 # 모델의 사실 판단(같은 처리)과 출처를 확인한 코드의 최종 계산(차이 없음)이 일치하고 상태만 오류다.
@@ -1547,7 +1629,10 @@ def check_answer(s: Session, raw: dict[str, Any], last: bool,
             continue
         summary = _summary(item, status)
         if status == "issue":
-            summary += _amount_note(summary, calcs, amount_error)
+            if pending is not None:
+                pending["note_at"] = len(summary)  # 금액 메모는 계산 단계 뒤에 이 자리에 넣는다
+            else:
+                summary += _amount_note(summary, calcs, amount_error)
             if absent := _missing_entries(item, proposed):
                 # 주 분개는 그대로 진행한다. 빠진 분개는 다시 묻고, 끝까지 없으면 표시해 회계사가 금액을 정한다.
                 errors.append(f"판정 {n}: required_entries의 {', '.join(absent)}에 해당하는 판정이 없음. "
@@ -1569,7 +1654,7 @@ def check_answer(s: Session, raw: dict[str, Any], last: bool,
             condition_assessment=item.get("condition_assessment"), condition_evidence=item.get("condition_evidence"),
             entry_scope=item.get("entry_scope"),
             occurrence_basis=item.get("occurrence_basis"), shared_event_id=item.get("shared_event_id"),
-        ), calcs, amount_error))
+        ), calcs, amount_error, pending))
     s.scope = None
     s.source_ids = None
     if last:
@@ -1674,6 +1759,199 @@ def unit_view(pages: dict[int, str], own: set[str], markers: dict[str, str]) -> 
             for p, rows in split.items()}
 
 
+def _ask_retrying(ask: Ask, instructions: str, prompt: str, schema: dict[str, Any], name: str,
+                  acfg: dict[str, Any], log: list[ReviewAttempt], stage: str) -> tuple[dict[str, Any], float]:
+    """호출 한 번: OpenAI 프롬프트 거절은 잠시 기다려 다시, 그 밖의 실패는 call_retries만큼 다시 보낸다. 끝내 실패하면 올린다."""
+    refusals = failures = 0
+    while True:
+        try:
+            return ask(instructions, prompt, schema, name)
+        except Exception as exc:  # noqa: BLE001 — 호출한 쪽이 실패를 회계사 확인으로 넘긴다
+            log.append(ReviewAttempt(attempt=len(log) + 1, stage=stage, call_error=_call_failure(exc)))
+            if _refused(exc):
+                refusals += 1
+                if refusals <= acfg.get("refusal_retries", 0):
+                    time.sleep(acfg.get("refusal_wait_seconds", 0))
+                    continue
+                raise
+            failures += 1
+            if not isinstance(exc, BudgetExceeded) and failures <= acfg.get("call_retries", 0):
+                continue
+            raise
+
+
+def calc_prompt(base: str, todo: dict[int, Checked], feedback: dict[int, list[str]],
+                previous: dict[int, dict[str, Any]]) -> str:
+    """금액 계산 질문: 같은 원문·거래 목록 + 확정된 오류 판정 (+ 직전 계산과 검증 실패 이유)."""
+    items = []
+    for n, c in todo.items():
+        p = c.pending or {}
+        item = p["item"]
+        own = list(dict.fromkeys(item.get("txn_ids") or []))
+        # 계약 단위 누락(거래 없음)은 코드가 계약 거래 전체를 검토 범위로 잇는다. 그 거래들을 판정 거래로 보여 주지 않는다
+        items.append({"finding": n, "txn_ids": own, **({} if own else {"scope": "계약 전체의 미기장 의무 (대응 거래 없음)"}),
+                      "assertion": item["assertion"], "summary": item.get("summary"),
+                      "expected": item.get("expected"), "recorded": item.get("recorded"),
+                      "journal_entry": item.get("journal_entry"), "recorded_accounts": item.get("recorded_accounts") or [],
+                      "entry_scope": item.get("entry_scope"), "required_entries": item.get("required_entries") or [],
+                      "quotes": [{"file": q.file_name, "page": q.page, "text": q.text} for q in p["quotes"]]})
+    out = (base + "\n\n[금액을 계산할 오류 판정 — 판정은 확정됐다. 판정마다 calcs에 finding 번호로 하나씩 낸다]\n"
+           + json.dumps(items, ensure_ascii=False))
+    if feedback:
+        lines = [f"판정 {n}: 직전 계산 {json.dumps(previous.get(n), ensure_ascii=False)}\n  → 실패 이유: {' / '.join(v)}"
+                 for n, v in feedback.items()]
+        out += "\n\n[직전 계산이 검증에 실패한 이유 — 판정은 그대로 두고 이 판정들의 계산만 고쳐서 다시 내라]\n" + "\n".join(lines)
+    return out
+
+
+def _finish_calc(c: Checked, calcs: list[Calc], value_rows: list[Quote], amount_error: str | None) -> None:
+    """계산 단계의 결과를 판정에 붙인다: 금액식(또는 회계사 확인 이유), 값 출처 행, 설명의 금액 메모."""
+    p, f = c.pending or {}, c.finding
+    at = p.get("note_at", len(f.summary))
+    summary = f.summary[:at] + _amount_note(f.summary[:at], calcs, amount_error) + f.summary[at:]
+    evidence = list({(q.file_name, q.page, q.text): q for q in [*f.evidence, *value_rows]}.values())
+    c.finding = f.model_copy(update={"summary": summary, "evidence": evidence,
+                                     "documents": list(dict.fromkeys(q.file_name for q in evidence))})
+    c.calcs, c.amount_error, c.pending = ([] if amount_error else calcs), amount_error, None
+
+
+def _calc_key(c: Checked) -> str:
+    """같은 판정인지 (다시 물은 판정 답에서 앞서 통과한 계산을 다시 쓸 때): 주장·거래·분개."""
+    p = c.pending or {}
+    item = p.get("item") or {}
+    return json.dumps([item.get("assertion"), sorted(p.get("ids") or []), _entry_key(item.get("journal_entry"))],
+                      ensure_ascii=False)
+
+
+def calc_stage(s: Session, checked: list[Checked], cfg: dict[str, Any], ask: Ask, base: str,
+               log: list[ReviewAttempt], cache: dict[str, dict[str, Any]] | None = None,
+               bounce: bool = False) -> tuple[list[str], dict[int, tuple[str, str]], float, int]:
+    """판정 검증을 통과한 오류 판정마다 금액 계산만 묻는다 → (기록, 판정을 다시 물을 이유, 비용, 호출 수).
+
+    판정은 바꾸지 않는다. 계산 검증이 실패한 판정만 이유와 직전 계산을 붙여 calc_retries만큼 다시 묻고,
+    끝까지 실패하면 회계사 확인(금액 미확정)으로 둔다. bounce이면, 판정 쪽 신호(전제 불성립·결과 0·계산 불가·
+    계정 근거와 금액 불일치)가 나온 판정은 계산을 다시 묻지 않고 판정을 다시 물을 이유로 돌려준다 (판정 재질문은 한 번).
+    cache: 앞서 통과한 계산 (같은 판정이 다시 나오면 묻지 않고 그 계산을 먼저 검증한다)."""
+    acfg = cfg["agent"]
+    cache = cache if cache is not None else {}
+    todo = {c.pending["n"]: c for c in checked if c.pending is not None}
+    notes: list[str] = []
+    back: dict[int, tuple[str, str]] = {}
+    usd, calls = 0.0, 0
+    retries = acfg.get("calc_retries", 1)
+    feedback: dict[int, list[str]] = {}
+    previous: dict[int, dict[str, Any]] = {}
+
+    def judge(n: int, c: Checked, r: dict[str, Any] | None, last: bool) -> tuple[list[str], str | None, str | None]:
+        """한 판정의 계산 답을 검증하고 결과를 붙인다 → (남은 문제, 최종 전제가 거짓인 이유, 판정 쪽 신호)."""
+        p = c.pending
+        if r is None:
+            return ["이 판정의 calc가 답에 없음 (finding 번호로 하나씩 낼 것)"], None, None
+        item = {**p["item"], "calc": r.get("calc"), "value_sources": r.get("value_sources") or []}
+        s.source_ids = set(p["ids"])
+        try:
+            calcs, rows, problems, final_premise, signal = _check_calc(s, item, p["ids"], p["quotes"], p["bases"],
+                                                                       p["entry"], last, split=True)
+        finally:
+            s.source_ids = None
+        if not problems and not p["same_only"]:
+            cache[_calc_key(c)] = r
+            _finish_calc(c, calcs, rows, None)
+        return problems, final_premise, signal
+
+    # 앞서 통과한 계산이 있는 판정은 묻기 전에 그 계산으로 먼저 확인한다
+    for n, c in list(todo.items()):
+        if (r := cache.get(_calc_key(c))) is not None and not c.pending["same_only"]:
+            if not judge(n, c, {**r, "finding": n}, False)[0]:
+                del todo[n]
+    for attempt in range(retries + 1):
+        if not todo:
+            break
+        last = attempt == retries
+        try:
+            raw, cost = _ask_retrying(ask, cfg["prompts"]["calc"], calc_prompt(base, todo, feedback, previous),
+                                      CALC_SCHEMA, "bundle_calc", acfg, log, "calc")
+        except Exception as exc:  # noqa: BLE001 — 계산 호출만 실패: 판정은 두고 금액은 회계사가 정한다
+            reason = _call_failure(exc)
+            for n, c in todo.items():
+                _finish_calc(c, [], [], f"금액 계산 호출 실패 ({reason})")
+                notes.append(f"판정 {n}: 금액 계산 호출 실패로 회계사 확인으로 넘김 ({reason})")
+            return notes, back, usd, calls
+        usd, calls = usd + cost, calls + 1
+        got: dict[int, dict[str, Any]] = {}
+        for r in raw.get("calcs") or []:
+            got.setdefault(r.get("finding"), r)
+        feedback, previous, said = {}, {}, []
+        for n, c in list(todo.items()):
+            p, r = c.pending, got.get(n)
+            problems, final_premise, signal = judge(n, c, r, last)
+            if p["same_only"] and final_premise and problems == [f"계산: {final_premise}"]:
+                # 모델의 사실 판단(같은 처리)과 출처를 확인한 코드의 최종 계산(차이 없음)이 일치: 적정으로 닫는다
+                c.finding = c.finding.model_copy(update={
+                    "status": "ok", "journal_entry": None, "main_entry": None,
+                    "summary": f"[적정·코드 확인] {p['item'].get('summary') or ''} (코드 계산: {final_premise})"})
+                c.calcs, c.pending = [], None
+                said.append(f"판정 {n}: 모델 판단(같은 처리)과 코드 계산(차이 없음)이 일치해 적정으로 종결 — {final_premise}")
+            elif p["same_only"] and (not problems or last):
+                error = " / ".join([SAME_TREATMENT, *problems])
+                _finish_calc(c, [], [], error)
+                said.append(f"판정 {n}: 코드 검증과 엇갈려 회계사 확인으로 넘김 — {error}")
+            elif not problems:
+                pass  # judge가 이미 붙였다
+            elif bounce and signal:
+                # 판정 쪽 문제: 계산을 고치라고 다시 물으면 억지 금액을 만든다. 판정을 다시 묻는다 (이 판정은 확정하지 않는다)
+                kind, why = signal
+                item, entry = p["item"], p["item"].get("journal_entry") or {}
+                head = (f"판정 {n}({item.get('assertion')}, 거래 {', '.join(p['ids'][:6])}, 분개 "
+                        f"{entry.get('debit')} / {entry.get('credit')}): ")
+                back[n] = (kind, head + (
+                    f"코드가 이 판정의 금액을 원문 값으로 계산·대조한 결과 — {why}. 원문(기준 금액·실적·기장액)을 다시 대조해 "
+                    "오류가 아니면 철회하고(ok 또는 생략), 오류가 맞으면 그 금액이 적힌 원문 구절을 quotes에 인용해 유지할 것"
+                    if kind == PREMISE else
+                    f"오류 판단이 아니라 근거의 문제임 — {why}. 판단을 철회하지 말고, 회사가 기장한 계정과 그 금액이 함께 적힌 "
+                    "원문 구절(전표·기장 상태 행)을 quotes에 추가하거나 recorded_accounts를 실제 기장 계정과 맞춰 다시 낼 것"))
+                said.append(f"판정 {n}: 계산 단계에서 판정 쪽 문제가 나와 판정을 다시 물음 — {why}")
+            elif last:
+                error = " / ".join(problems)
+                _finish_calc(c, [], [], error)
+                said.append(f"판정 {n}: 코드 검증과 엇갈려 회계사 확인으로 넘김 — {error}")
+            else:
+                feedback[n], previous[n] = problems, r
+                continue
+            del todo[n]
+        notes += said
+        log.append(ReviewAttempt(attempt=len(log) + 1, stage="calc",
+                                 findings=[{"finding": n, "calc": (r.get("calc") or {}).get("type")} for n, r in got.items()],
+                                 feedback=[*(f"판정 {n}: {' / '.join(v)}" for n, v in feedback.items()), *said]))
+    return notes, back, usd, calls
+
+
+REOPEN_NOTE = ("다른 판정은 이미 확정됐다. 이 답에서는 위 판정의 거래만 다시 판단해 낸다 "
+               "(오류가 아니면 빼고, 그 밖의 판정은 다시 내도 반영하지 않는다).")
+
+
+def _finding_key(f: Finding) -> tuple[str, tuple[str, ...], tuple[str, str] | None]:
+    entry = f.journal_entry
+    return f.assertion, tuple(sorted(f.txn_ids)), _entry_key(entry.model_dump() if entry else None)
+
+
+def _merge_reopened(kept: list[Checked], new: list[Checked], txns: set[str], review_id: str) -> list[Checked]:
+    """판정 재질문의 답에서 되돌린 판정의 거래에 대한 판정만 받아, 첫 답에서 유지한 판정에 더한다.
+
+    유지한 판정과 같은 판정(주장·거래·분개)은 다시 받지 않는다. 받은 판정은 번호를 R로 구분한다 (첫 답의 F와 겹치지 않게)."""
+    same = {_finding_key(c.finding) for c in kept}
+    out = list(kept)
+    for c in new:
+        if not set(c.finding.txn_ids) & txns or _finding_key(c.finding) in same:
+            continue
+        k = c.finding.finding_id.rsplit(":F", 1)[-1]
+        c.finding = c.finding.model_copy(update={"finding_id": f"{review_id}:R{k}"})
+        if c.pending is not None:
+            c.pending["n"] = 100 + int(k)
+        out.append(c)
+    return out
+
+
 def review_bundle(unit: ReviewUnit, txns: list[Transaction], matching: MatchingResult, closing: date,
                   cfg: dict[str, Any], ask: Ask, pdf_pages: dict[str, dict[int, str]],
                   docs: list[dict[str, Any]] | None = None,
@@ -1710,55 +1988,86 @@ def review_bundle(unit: ReviewUnit, txns: list[Transaction], matching: MatchingR
     dropped: list[str] = []
     attempts, failures, refusals = 0, 0, 0
     answered: dict[str, Any] | None = None  # 코드 검증까지 받은 직전 답
+    bounced = False  # 계산 단계가 판정을 다시 물었는지 (한 번만)
+    kept: list[Checked] = []
+    held: list[Checked] = []
+    reopened_txns: set[str] = set()
+    calc_cache: dict[str, dict[str, Any]] = {}
+    notes: list[str] = []
     while True:
-        prompt = head
-        if extra:
-            prompt += "\n\n[요청한 문서 원문]\n" + "\n\n".join(
-                f"### {f}\n{_doc_text(pdf_pages[f], cfg['max_document_chars'])}" for f in extra)
-        if errors:
-            prompt += "\n\n[이전 답이 검증에 실패한 이유 — 고쳐서 답 전체를 다시 내라]\n" + "\n".join(errors)
-        try:
-            raw, cost = ask(cfg["prompts"]["bundle"], prompt, ANSWER_SCHEMA, "bundle_review")
-        except Exception as exc:  # noqa: BLE001 — 한 묶음이 실패해도 나머지는 계속, 실패한 묶음은 사람에게
-            reason = _call_failure(exc)
-            log.append(ReviewAttempt(attempt=len(log) + 1, call_error=reason))
-            if _refused(exc):
-                # OpenAI 프롬프트 검사가 거절(invalid_prompt). 같은 요청도 다시 보내면 대개 통과한다
-                refusals += 1
-                if refusals <= acfg.get("refusal_retries", 0):
-                    # 거절은 짧은 시간에 몰려 온다 (같은 프롬프트가 연달아 거절됐다가 잠시 뒤 통과). 곧바로 다시 보내면
-                    # 같은 구간에 또 걸리므로 잠시 기다렸다 보낸다
-                    time.sleep(acfg.get("refusal_wait_seconds", 0))
-                    continue
-                reason = f"OpenAI 프롬프트 검사 거절, 판단 아님 ({refusals}회 연속) — {reason}"
-            if answered is not None:
-                # 재질문 호출만 실패했다: 이미 받은 답을 버리지 않고 마지막 시도로 검증한다
-                # (검증을 통과하지 못한 오류 의심은 기존 규칙대로 회계사 확인).
-                checked, _, last_notes = check_answer(s, answered, True, acfg["search_show_rows"])
-                dropped = [*last_notes, f"재질문 호출 실패로 직전 답을 최종 검증함 ({reason})"]
+        while True:
+            prompt = head
+            if extra:
+                prompt += "\n\n[요청한 문서 원문]\n" + "\n\n".join(
+                    f"### {f}\n{_doc_text(pdf_pages[f], cfg['max_document_chars'])}" for f in extra)
+            if errors:
+                prompt += "\n\n[이전 답이 검증에 실패한 이유 — 고쳐서 답 전체를 다시 내라]\n" + "\n".join(errors)
+            try:
+                raw, cost = ask(cfg["prompts"]["bundle"], prompt, JUDGE_SCHEMA, "bundle_review")
+            except Exception as exc:  # noqa: BLE001 — 한 묶음이 실패해도 나머지는 계속, 실패한 묶음은 사람에게
+                reason = _call_failure(exc)
+                log.append(ReviewAttempt(attempt=len(log) + 1, call_error=reason))
+                if _refused(exc):
+                    # OpenAI 프롬프트 검사가 거절(invalid_prompt). 같은 요청도 다시 보내면 대개 통과한다
+                    refusals += 1
+                    if refusals <= acfg.get("refusal_retries", 0):
+                        # 거절은 짧은 시간에 몰려 온다 (같은 프롬프트가 연달아 거절됐다가 잠시 뒤 통과). 곧바로 다시 보내면
+                        # 같은 구간에 또 걸리므로 잠시 기다렸다 보낸다
+                        time.sleep(acfg.get("refusal_wait_seconds", 0))
+                        continue
+                    reason = f"OpenAI 프롬프트 검사 거절, 판단 아님 ({refusals}회 연속) — {reason}"
+                if answered is not None:
+                    # 재질문 호출만 실패했다: 이미 받은 답을 버리지 않고 마지막 시도로 검증한다
+                    # (검증을 통과하지 못한 오류 의심은 기존 규칙대로 회계사 확인).
+                    checked, _, last_notes = check_answer(s, answered, True, acfg["search_show_rows"])
+                    dropped = [*last_notes, f"재질문 호출 실패로 직전 답을 최종 검증함 ({reason})"]
+                    break
+                failures += 1
+                if not isinstance(exc, BudgetExceeded) and not _refused(exc) and failures <= acfg.get("call_retries", 0):
+                    continue  # 같은 요청을 한 번 더 보낸다 (일시 오류 재시도는 llm_runtime이 이미 함)
+                return [], [], f"묶음 판단 호출 실패 ({reason})", dropped, usd, calls
+            usd, calls = usd + cost, calls + 1
+            wanted = [f for f in raw.get("need_documents") or [] if f in pdf_pages and f not in s.pages]
+            if wanted and not opened:  # 요청한 문서는 한 번만 붙여 다시 묻는다
+                log.append(ReviewAttempt(attempt=len(log) + 1, findings=_attempt_findings(s, raw),
+                                         need_documents=wanted[:acfg["max_extra_documents"]]))
+                opened = True
+                extra += wanted[:acfg["max_extra_documents"]]
+                s.pages |= {f: pdf_pages[f] for f in extra}
+                s.block_cache.clear()
+                continue
+            last = attempts >= acfg["answer_retries"]
+            summary = _attempt_findings(s, raw)  # 검증 전에 요약한다 (검증이 증빙 행을 보여 준 상태를 바꾸기 전)
+            checked, errors, dropped = check_answer(s, raw, last, acfg["search_show_rows"])
+            log.append(ReviewAttempt(attempt=len(log) + 1, findings=summary, feedback=[*errors, *dropped]))
+            answered = raw
+            attempts += 1
+            if not errors:
                 break
-            failures += 1
-            if not isinstance(exc, BudgetExceeded) and not _refused(exc) and failures <= acfg.get("call_retries", 0):
-                continue  # 같은 요청을 한 번 더 보낸다 (일시 오류 재시도는 llm_runtime이 이미 함)
-            return [], [], f"묶음 판단 호출 실패 ({reason})", dropped, usd, calls
-        usd, calls = usd + cost, calls + 1
-        wanted = [f for f in raw.get("need_documents") or [] if f in pdf_pages and f not in s.pages]
-        if wanted and not opened:  # 요청한 문서는 한 번만 붙여 다시 묻는다
-            log.append(ReviewAttempt(attempt=len(log) + 1, findings=_attempt_findings(s, raw),
-                                     need_documents=wanted[:acfg["max_extra_documents"]]))
-            opened = True
-            extra += wanted[:acfg["max_extra_documents"]]
-            s.pages |= {f: pdf_pages[f] for f in extra}
-            s.block_cache.clear()
-            continue
-        last = attempts >= acfg["answer_retries"]
-        summary = _attempt_findings(s, raw)  # 검증 전에 요약한다 (검증이 증빙 행을 보여 준 상태를 바꾸기 전)
-        checked, errors, dropped = check_answer(s, raw, last, acfg["search_show_rows"])
-        log.append(ReviewAttempt(attempt=len(log) + 1, findings=summary, feedback=[*errors, *dropped]))
-        answered = raw
-        attempts += 1
-        if not errors:
+        if bounced:
+            checked = _merge_reopened(kept, checked, reopened_txns, unit.review_id)
+            for c in held:
+                # 같은 거래에 대한 판정(주장이 바뀌었거나 자료 부족으로 바뀐 것 포함)이 다시 나왔으면 그 판정을 따른다
+                if not any(x.finding.status != "ok" and set(x.finding.txn_ids) & set(c.finding.txn_ids) for x in checked):
+                    _finish_calc(c, [], [], "계산 단계가 계정 근거 보강을 물었는데 판정 재질문에서 빠짐 (철회 사유가 아님) — 회계사 확인")
+                    notes.append(f"{c.finding.finding_id}: 근거 보강을 물은 판정이 재질문에서 빠져 회계사 확인으로 남김")
+                    checked.append(c)
+        base = head + ("\n\n[요청한 문서 원문]\n" + "\n\n".join(
+            f"### {f}\n{_doc_text(pdf_pages[f], cfg['max_document_chars'])}" for f in extra) if extra else "")
+        calc_notes, back, calc_usd, calc_calls = calc_stage(s, checked, cfg, ask, base, log, calc_cache,
+                                                            bounce=not bounced)
+        notes, usd, calls = [*notes, *dropped, *calc_notes], usd + calc_usd, calls + calc_calls
+        if not back:
             break
+        # 계산 단계가 판정 쪽 문제(전제 불성립·계정 근거 불일치)를 확인했다: 그 판정만 한 번 더 묻는다 (마지막 시도로).
+        # 다른 판정은 첫 답 그대로 둔다 (재질문에서 다른 판정까지 빠지거나 바뀌지 않게). 앞서 통과한 계산은 calc_cache로 다시 쓴다.
+        reopened = {f"{unit.review_id}:F{n}": kind for n, (kind, _) in back.items()}
+        kept = [c for c in checked if c.finding.finding_id not in reopened]
+        # 근거 보강을 물은 판정은 재질문에서 빠져도 버리지 않는다 (오류 여부가 아니라 근거 문제였다)
+        held = [c for c in checked if reopened.get(c.finding.finding_id) == EVIDENCE]
+        reopened_txns = {i for c in checked if c.finding.finding_id in reopened for i in c.finding.txn_ids}
+        bounced, errors, attempts = True, [*(m for _, m in back.values()), REOPEN_NOTE], acfg["answer_retries"]
+    dropped = notes
     adjustments = [_adjustment(unit, c, n) for n, c in enumerate(checked, start=1) if c.finding.status == "issue"]
     kept = {i for c in checked if c.finding.assertion == "occurrence" and c.finding.status == "issue"
             for i in c.finding.txn_ids}

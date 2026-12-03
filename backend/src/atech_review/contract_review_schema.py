@@ -100,6 +100,7 @@ class ReviewAttempt(BaseModel):
     need_documents: list[str] = Field(default_factory=list)
     feedback: list[str] = Field(default_factory=list)  # 다시 물은 이유, 마지막 시도면 버리거나 넘긴 기록
     call_error: str | None = None
+    stage: str | None = None  # "calc"면 금액 계산만 물은 호출 (없으면 판정 호출)
 
 
 class BundleReview(BaseModel):

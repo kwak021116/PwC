@@ -377,3 +377,65 @@ def test_disclosure_is_never_confirmed_as_an_error():
                    calc=None, decisive_fact="보증 정본이 서명됐는지", missing_item="서명된 보증약정")
     out, errors, _ = check_answer(s, _answer(gap), last=False)
     assert not errors and out[0].finding.status == "insufficient"
+
+
+def _judgment_only(finding):
+    return {k: v for k, v in finding.items() if k not in ("calc", "value_sources")}
+
+
+def test_split_calls_ask_for_the_amount_without_reopening_the_judgment():
+    """1차는 판정만, 2차는 금액 계산만 묻는다. 계산 검증이 실패하면 판정은 두고 계산만 다시 묻는다."""
+    calls = []
+    calc_answers = iter([{"calcs": [{"finding": 1, "calc": INCENTIVE_CALC | {"rate": "0.05"}, "value_sources": []}]},
+                         {"calcs": [{"finding": 1, "calc": INCENTIVE_CALC, "value_sources": []}]}])
+
+    def ask(instructions, prompt, schema, name):
+        calls.append((name, prompt))
+        if name == "bundle_review":
+            assert "calc" not in str(schema["properties"]["findings"]["items"]["anyOf"][0]["properties"])
+            return _answer(_judgment_only(_finding())), 0.0
+        assert "바꾸거나 철회하지 않" in instructions
+        return next(calc_answers), 0.0
+
+    cfg = load_yaml("contract_review.yaml")
+    matching = MatchingResult(bundles=[], total_transactions=0)
+    findings, adjs, human, notes, _, n = review_bundle(unit(), TXNS, matching, CLOSING, cfg, ask, PAGES)
+    assert [c[0] for c in calls] == ["bundle_review", "bundle_calc", "bundle_calc"] and n == 3
+    assert "직전 계산" in calls[2][1] and "출처" in calls[2][1]  # 직전 계산과 실패 이유를 붙여 계산만 다시
+    assert human is None and [a.amount for a in adjs] == [39_000] and findings[0].status == "issue"
+
+
+def test_split_calc_that_never_passes_goes_to_review_and_keeps_the_judgment():
+    def ask(instructions, prompt, schema, name):
+        if name == "bundle_review":
+            return _answer(_judgment_only(_finding())), 0.0
+        return {"calcs": [{"finding": 1, "calc": INCENTIVE_CALC | {"rate": "0.05"}, "value_sources": []}]}, 0.0
+
+    cfg = load_yaml("contract_review.yaml")
+    matching = MatchingResult(bundles=[], total_transactions=0)
+    findings, adjs, _, notes, _, n = review_bundle(unit(), TXNS, matching, CLOSING, cfg, ask, PAGES)
+    assert n == 1 + 1 + cfg["agent"]["calc_retries"]
+    assert findings[0].status == "issue" and [a.status for a in adjs] == ["review"]
+    assert any("회계사 확인" in x for x in notes)
+
+
+def test_split_premise_that_stays_false_reopens_the_judgment_once():
+    """코드 계산이 전제가 거짓(기준 미달)임을 확인하면 판정을 한 번 다시 묻는다. 철회하면 오류가 남지 않는다."""
+    names, prompts = [], []
+    waiting = _judgment_only(_finding(status="insufficient", txn_ids=["T3"], ledger_check=None, expected=None,
+                                      recorded=None, missing_item="검수확인서", decisive_fact="검수일이 결산일 뒤면 오류"))
+    judgments = iter([_answer(_judgment_only(_finding()), waiting), _answer()])  # 재질문 답은 다른 판정까지 뺀다
+
+    def ask(instructions, prompt, schema, name):
+        names.append(name)
+        prompts.append(prompt)
+        if name == "bundle_review":
+            return next(judgments), 0.0
+        return {"calcs": [{"finding": 1, "calc": INCENTIVE_CALC | {"txn_ids": ["T1"]}, "value_sources": []}]}, 0.0
+
+    cfg = load_yaml("contract_review.yaml")
+    matching = MatchingResult(bundles=[], total_transactions=0)
+    findings, adjs, _, notes, _, n = review_bundle(unit(), TXNS, matching, CLOSING, cfg, ask, PAGES)
+    assert names == ["bundle_review", "bundle_calc", "bundle_review"] and n == 3  # 계산을 다시 묻지 않고 판정을 다시
+    assert "전제" in prompts[2] and not adjs
+    assert [(f.status, f.txn_ids) for f in findings] == [("insufficient", ["T3"])]  # 되돌리지 않은 판정은 첫 답대로
