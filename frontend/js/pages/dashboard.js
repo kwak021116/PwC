@@ -186,7 +186,8 @@
             </p>
             ${c.normal_contracts
               ? /* HTML */ `<p>
-                  계약서·증빙과 대조해 이상 없음으로 본 계약 ${App.money(c.normal_contracts)}건
+                  계약서·증빙과 대조해 이상 없음으로 본
+                  <strong class="normal-text">정상 종결 계약 ${App.money(c.normal_contracts)}건</strong>
                   (거래 ${App.money(c.normal_transactions)}건 · ${eok(c.normal_amount_krw)}억 원).
                   <a class="original-link" href="${App.link("cases")}" data-filter-go="Normal"
                     >정상 계약 보기 →</a

@@ -159,7 +159,9 @@
                       ><small>${App.esc(c.case_id)}</small>
                     </td>
                     <td>
-                      ${App.esc(c.issue)}
+                      ${c.reason === "Normal"
+                        ? `<span class="normal-text">${App.esc(c.issue)}</span>`
+                        : App.esc(c.issue)}
                       <div class="amount">거래 합계 ${App.money(c.transaction_amount_krw)}</div>
                       <small
                         >조정 후보
