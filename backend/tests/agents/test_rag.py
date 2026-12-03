@@ -56,7 +56,7 @@ def test_search_ranks_body_clauses_and_skips_excluded(fake_index):
 def test_retrieve_applies_one_judgment(fake_index, package, monkeypatch):
     seen = {}
 
-    def judge(query, issue, clauses, cases):
+    def judge(query, issue, clauses, cases, role=None):
         seen.update(query=query, issue=issue, n=(len(clauses), len(cases)))
         return {"K1115:B83~B86": ("direct", "인수 조건"), "K1016:7": ("irrelevant", "무관"),
                 "FSS-1": ("reference", "같은 주제"), "FSS-2": ("direct", "같은 구조")}
@@ -112,3 +112,11 @@ def test_retrieve_node_searches_from_the_package_before_the_draft(monkeypatch):
     monkeypatch.setattr(rag, "retrieve", lambda package, draft=None: calls.append(draft) or [{"type": "summary"}])
     assert opinion.retrieve_node({"package": {}}) == {"references": [{"type": "summary"}]}
     assert calls == [None]
+
+
+def test_company_role_comes_from_the_ledger_of_the_case_transactions():
+    from atech_review.graph.rag import company_role
+    sale = {"case": {"transactions": [{"ledger": "AR"}, {"ledger": "AR"}]}}
+    buy = {"case": {"transactions": [{"ledger": "AP"}]}}
+    mixed = {"case": {"transactions": [{"ledger": "AR"}, {"ledger": "AP"}]}}
+    assert "파는 쪽" in company_role(sale) and "사는 쪽" in company_role(buy) and company_role(mixed) is None
