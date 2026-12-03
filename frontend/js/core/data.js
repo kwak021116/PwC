@@ -138,7 +138,9 @@
         all.push(...cs.items);
         if (!cs.items.length || all.length >= cs.total) break;
       }
-      App.state.summaryCases = all;
+      // 정상 종결 계약(2번이 이상 없다고 본 계약)은 요약 집계(AI 선별·검토 진행)에 넣지 않고 따로 둔다
+      App.state.summaryCases = all.filter((x) => x.reason !== "Normal");
+      App.state.normalCases = all.filter((x) => x.reason === "Normal");
       const requests = [];
       for (let page = 1; ; page++) {
         const req = await App.api.listRequests(App.state.datasetId, page);

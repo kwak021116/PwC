@@ -326,3 +326,51 @@ def test_opinion_step_stays_running_until_the_graph_stops_for_review(client):
         runs._step("run-x", node)
     status = {s["key"]: s["status"] for s in store.get("run", "run-x")["steps"]}
     assert status["handoff"] == "Completed" and status["opinion"] == "Running" and status["hitl"] == "Queued"
+
+
+def test_contracts_with_no_finding_become_read_only_normal_cases():
+    """2번이 이상 없다고 본 계약은 정상 종결 Case로 보인다 (결정 불필요). 다른 Case에 든 거래가 있거나,
+    적정이 아닌 판정·사람 검토 사유가 있으면 넣지 않는다. AI 선별 거래 수에는 세지 않는다."""
+    from atech_review.contract_review_schema import Finding
+    from atech_review.matching_schema import ContractBundle
+    from atech_review.web import adapter
+
+    def bundle(no, txns):
+        c, e = DocumentRef(file_name=f"{no}.pdf", role="contract"), DocumentRef(file_name=f"{no}-e.pdf", role="evidence")
+        return ContractBundle(contract_no=no, contract_documents=[c], evidence_documents=[e], transactions=txns,
+                              matches=[TxnMatch(txn_id=t.txn_id, ledger=t.ledger, documents=[c, e], status="linked",
+                                                basis=[MatchBasis(method="contract_no", detail=f"{no}.pdf: 문서 계약번호 {no}")])
+                                       for t in txns])
+
+    t = [txn("T1", 100), txn("T2", 200), txn("T3", 300), txn("T4", 400), txn("T5", 500)]
+    ok = Finding(txn_ids=["T2"], assertion="occurrence", status="ok", summary="계약과 증빙이 원장과 맞는다")
+    gap = Finding(txn_ids=["T3"], assertion="cutoff", status="insufficient", summary="검수일 없음", missing_item="검수확인서")
+
+    def review(no, txns, findings=(), needs_human=None):
+        return BundleReview(review_id=f"계약 {no}", contract_no=no, counterparty_names=["거래처A"],
+                            txn_ids=[x.txn_id for x in txns], findings=list(findings), needs_human=needs_human)
+
+    state = {"txns": t,
+             "matching": MatchingResult(bundles=[bundle("K-1", t[:1]), bundle("K-2", t[1:2]), bundle("K-3", t[2:3]),
+                                                 bundle("K-4", t[3:4]), bundle("K-5", t[4:])], total_transactions=5),
+             "review": ContractReviewResult(reviews=[review("K-1", t[:1]), review("K-2", t[1:2], [ok]),
+                                                     review("K-3", t[2:3], [gap]),
+                                                     review("K-4", t[3:4], needs_human="판단 필요"),
+                                                     review("K-5", t[4:])]),
+             "packages": [], "agent_results": []}
+    queue = [{"id": "1번-미해결-1", "node": "1번", "file": "x.pdf", "reason": "연결 미확정", "suggested_txn_ids": ["T1"]}]
+    run = {"run_id": "run-1", "finished_at": None}
+    files = [{"file_id": f"f{i}", "name": n} for i, n in enumerate(["K-2.pdf", "K-2-e.pdf"])]
+    cases = [adapter.case_dto(i, state, run, files, {}, True) for i in adapter.items(state, queue)]
+    by_id = {c["case_id"]: c for c in cases}
+    assert set(by_id) == {"1번-미해결-1", "정상-K-2", "정상-K-5"}  # K-1은 다른 Case에 든 거래, K-3·K-4는 적정이 아님
+    normal = by_id["정상-K-2"]
+    assert normal["status"] == "Closed" and normal["human_decision"] == "NotRequired" and normal["allowed_actions"] == []
+    assert adapter.review_reason(normal) == "Normal" and normal["issue"] == "정상 종결"
+    assert normal["adjustment_amount_krw"] is None and [r["transaction_id"] for r in normal["transactions"]] == ["T2"]
+    assert normal["evidence_summary"] == ["K-2.pdf: 문서 계약번호 K-2"]  # 1번 연결 근거
+    assert "계약과 증빙이 원장과 맞는다" in normal["review_opinion"]  # 2번 적정 판정
+    assert {link["name"] for link in normal["evidence_links"]} == {"K-2.pdf", "K-2-e.pdf"}
+    counts = adapter.counts(state, cases)
+    assert counts["selected_transactions"] == 1 and counts["case_count"] == 1  # 정상은 AI 선별에 넣지 않음
+    assert (counts["normal_contracts"], counts["normal_transactions"], counts["normal_amount_krw"]) == (2, 2, 700)

@@ -27,6 +27,7 @@
   App.adjustmentText = (c) => {
     if (c.processing_state === "Rework") return "통제 보완 필요";
     if (c.processing_state === "Failed") return "검토 실패";
+    if (c.normal) return "없음"; // 2번이 이상 없다고 본 계약 (조정 후보 없음)
     if (c.status === "Closed" && c.human_decision === "NotRequired") return "정상 종결";
     return App.money(c.adjustment_amount_krw);
   };
@@ -51,7 +52,8 @@
     runs: [],
     cases: [],
     caseTotal: 0,
-    summaryCases: [], // 요약 집계용: 그 실행의 Case 전체
+    summaryCases: [], // 요약 집계용: 그 실행의 Case 전체 (정상 종결 제외)
+    normalCases: [], // 정상 종결 계약 (2번이 이상 없다고 본 계약)
     summaryRequests: [], // 요약 집계용: 그 실행의 추가자료 요청 전체
     summaryMonthly: [], // 요약 월별 거래: 원장 달별 매출·비용
     summaryCustomers: [], // 요약 거래처 집중도: 원장 거래처별 합계

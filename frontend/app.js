@@ -18,7 +18,7 @@
     // 결산검토 목록의 플래그 칸은 행을 열지 않는다 (플래그 단추만)
     if (e.target.closest(".flag-cell") && !e.target.closest("button")) return;
     const t = e.target.closest(
-      "button,[data-case],[data-project],[data-row-project],#initial-upload-zone",
+      "button,[data-case],[data-project],[data-row-project],[data-filter-go],#initial-upload-zone",
     );
     if (!t || t.disabled || App.state.busy) return;
     try {
@@ -112,6 +112,14 @@
       if (t.dataset.detailTab) {
         App.ui.detailTab = t.dataset.detailTab;
         App.render();
+        return;
+      }
+      if (t.dataset.filterGo !== undefined) {
+        // 요약에서 목록의 한 필터로 바로 간다 (예: 정상 계약 보기)
+        e.preventDefault();
+        App.state.filter = t.dataset.filterGo;
+        App.state.casePage = 1;
+        location.hash = App.link("cases");
         return;
       }
       if (t.dataset.filter !== undefined) {

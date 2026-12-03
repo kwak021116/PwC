@@ -414,8 +414,10 @@ SORT_KEYS = {"customer": lambda c: c["customer_name"] or "", "amount": lambda c:
 def list_cases(run_id: str, status: str | None = None, stage: str | None = None, q: str = "",
                sort: str | None = None, desc: bool = False,
                page_number: int = Query(1, alias="page", ge=1), page_size: int = Query(20, ge=1, le=100)):
+    # 단계 "Normal" = 정상 종결만. 완료(Done)에는 정상 종결을 넣지 않는다 (회계사가 결정한 것만)
+    normal = lambda c: c["reason"] == "Normal"  # noqa: E731
     items = [c for c in _cases(run_id) if (not status or c["status"] == status)
-             and (not stage or c["stage"] == stage)
+             and (not stage or (normal(c) if stage == "Normal" else c["stage"] == stage and not normal(c)))
              and q.lower() in f"{c['customer_name']} {c['case_id']} {c['issue']}".lower()]
     if sort in SORT_KEYS:  # 쪽을 나누기 전에 정렬한다 (같은 값은 원래 순서)
         items.sort(key=SORT_KEYS[sort], reverse=desc)

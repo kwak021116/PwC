@@ -140,7 +140,9 @@ ${App.esc(memo)}</textarea
             <div class="adjustment-row">
               <span class="adjustment-label"
                 >${c.stage === "Done" ? "확정 조정 금액" : "조정 금액"}</span
-              ><strong>${amount === null ? "미산정" : `${App.money(amount)}원`}</strong>
+              ><strong
+                >${c.normal ? "조정 없음" : amount === null ? "미산정" : `${App.money(amount)}원`}</strong
+              >
             </div>`}
     </div>`;
   };
@@ -281,7 +283,15 @@ ${App.esc(memo)}</textarea
           </section>`
         : ""}
       ${App.standardsBlock(c)}
-      <section class="detail-section">
+      ${c.normal
+        ? /* HTML */ `<section class="detail-section">
+            <div class="detail-section-title"><h2>연결 근거</h2><span class="detail-muted">1번 매칭</span></div>
+            ${(c.evidence_summary || [])
+              .map((x) => App.paragraph("detail-opinion", x))
+              .join("") || '<p class="detail-muted">기록된 연결 근거가 없습니다.</p>'}
+          </section>`
+        : ""}
+      <section class="detail-section" ${c.normal ? "hidden" : ""}>
         <div class="detail-section-title"><h2>검증 결과</h2></div>
         ${App.controlSummary(c.control_checks)
           .map(
