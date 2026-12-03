@@ -241,6 +241,12 @@ def test_estimate_types_follow_the_measurement_basis():
     assert amount_of(run_calc(s, ev)) == 2_400_000  # 40 × (0.3 × 100,000 + 0.1 × 300,000)
     with pytest.raises(ValueError, match="고칠 것이 없음"):  # 필요한 금액이 이미 기장됨
         run_calc(s, ev | {"booked": "2400000"})
+    with pytest.raises(ValueError, match="고칠 것이 없음"):  # 기장액이 더 커도 되돌리는 분개가 아니면 오류로 만들지 않는다
+        run_calc(s, pv | {"booked": "53000000"})
+    # 과다 기장을 기장 계정 대변으로 되돌리는 분개면 차이(기장 − 필요)가 수정 금액이다
+    assert amount_of(run_calc(s, pv | {"booked": "53000000", "_reverses_booked": True})) == 25_249_090
+    with pytest.raises(ValueError, match="고칠 것이 없음"):  # 같으면 되돌릴 것도 없다
+        run_calc(s, ev | {"booked": "2400000", "_reverses_booked": True})
     with pytest.raises(ValueError, match="확률 합"):
         run_calc(s, ev | {"outcomes": ev["outcomes"][1:]})
     short = calc("recoverable_shortfall", balance="9000000", recoverable="3000000", booked="1000000")
