@@ -151,6 +151,32 @@ def closing_year(contexts: list[str]) -> tuple[int | None, list[str]]:
     return (int(next(iter(years))) if len(years) == 1 else None), scope
 
 
+_GENERIC = {"당기", "전기", "추가기록", "추가", "기록", "반영", "기장", "관련", "내용", "합계", "잔액", "금액", "확인"}
+
+
+def _preceding_party(text: str, quote: str, parties: list[str]) -> tuple[str, str] | None:
+    """거래처·계약번호 없는 기장 상태 행이 바로 위 행(최대 4줄 위)의 거래처 행에 이어지는가.
+
+    표에서 "새롬전력시스템 / 본사 UPS"(거래처 행) 다음 줄의 "본사 UPS 증설 / 당기 추가기록"처럼, 위 행과 같은 대상
+    단어(UPS 등)를 함께 쓸 때만 그 거래처를 이어받는다 → (거래처, 그 행 원문). 거래처가 둘 이상 보이면 이어받지 않는다."""
+    first = next((ln.strip() for ln in quote.splitlines() if ln.strip()), "")
+    if not first or not parties:
+        return None
+    lines = text.splitlines()
+    at = next((k for k, ln in enumerate(lines) if ln.strip() == first), None)
+    if at is None:
+        return None
+    words = lambda t: {w for w in re.findall(r"[0-9A-Za-z가-힣]{2,}", t) if w not in _GENERIC}  # noqa: E731
+    for back in lines[max(0, at - 4):at][::-1]:
+        named = [p for p in parties if has_name(back, p)]
+        if not named:
+            continue
+        if len(named) == 1 and "/" in back and words(back) & words(first) - {named[0]}:
+            return named[0], back.strip()
+        return None
+    return None
+
+
 def verify_facts(raw: dict[str, Any], text: str, file_name: str, txn_ids: list[str],
                  party_names: Iterable[str] = ()) -> DocumentFacts:
     """에이전트 출력에서 원문(본문 + 파일명)에 없는 값을 버리고 DocumentFacts로 만든다."""
@@ -210,6 +236,10 @@ def verify_facts(raw: dict[str, Any], text: str, file_name: str, txn_ids: list[s
             warnings.append(f"{i}행 수량 {quantity} 원문에 없음")
             quantity = None
         party = item.get("counterparty")
+        inherited = None  # 바로 위 행에서 이어받은 거래처의 그 행 원문
+        if not party and not item.get("contract_no") and kind == "accounting_state":
+            if found := _preceding_party(text, item.get("scope_quote") or "", known_parties):
+                party, inherited = found
         if party and not has_name(source, party):
             warnings.append(f"{i}행 거래처 '{party}' 원문에 없음")
             if kind in {"accounting_state", "contract_term"}:
@@ -249,10 +279,10 @@ def verify_facts(raw: dict[str, Any], text: str, file_name: str, txn_ids: list[s
                 scope_errors.append("명시한 적용 기간을 원문에서 확인할 수 없음")
             if not quote or not has_identifier(text, quote):
                 scope_errors.append("적용 범위·상태의 원문 인용을 확인할 수 없음")
-            header = "\n".join(contexts)
+            header = "\n".join([*contexts, *([inherited] if inherited else [])])
             scope_source = f"{quote or ''}\n{header}"
             if party and (not quote or not has_name(quote, party)):
-                if len(source_parties) != 1 or not has_name(header, party):
+                if not inherited and (len(source_parties) != 1 or not has_name(header, party)):
                     scope_errors.append("행 또는 단일 거래처 공통 머리글에 대상 거래처가 없음")
             if contract and (not quote or not has_identifier(quote, contract)):
                 if len(contract_nos) > 1 or not has_identifier(header, contract):

@@ -192,3 +192,18 @@ def test_document_cache_is_written_once_and_not_rewritten_on_read(monkeypatch, t
     _, _, usd = interpret_document(tmp_path / "s.pdf", [], cfg, ask, cache_dir=cache)
     assert len(calls) == 1 and usd == 0 and written.stat().st_mtime_ns == stamp
     assert [p.name for p in cache.iterdir()] == [written.name]  # 임시 파일이 남지 않는다
+
+
+def test_state_row_without_party_inherits_the_row_just_above_when_they_share_a_subject():
+    """마감확인 표에서 거래처 없는 기장 상태 행("본사 UPS 증설 …")은 바로 위 거래처 행("새롬전력 / 본사 UPS")과 같은 대상을
+    가리킬 때만 그 거래처를 이어받는다. 대상 단어가 겹치지 않으면 이어받지 않는다."""
+    text = ("2026-12-31 마감 시점 전표 검색 결과\n상대방 / 관련 내용\n새롬전력 / 본사 UPS\n수선비 / 미지급금\n96,000,000\n"
+            "본사 UPS 증설 / 당기 추가기록\n유형자산·감가상각비 반영\n0\n다른건 / 기타 정리\n잡비 반영\n0")
+    def raw(quote):
+        return {"kind": "summary", "lines": [dict(kind="accounting_state", counterparty=None, amount=0, scope_year=2026,
+                                                   scope_quote=quote, scope_context=["2026-12-31 마감 시점 전표 검색 결과"])]}
+    facts = verify_facts(raw("본사 UPS 증설 / 당기 추가기록\n유형자산·감가상각비 반영\n0"), text, "gl.pdf", [],
+                         party_names=["새롬전력", "다온"])
+    assert facts.lines[0].counterparty == "새롬전력" and not facts.lines[0].scope_error
+    other = verify_facts(raw("다른건 / 기타 정리\n잡비 반영\n0"), text, "gl.pdf", [], party_names=["새롬전력", "다온"])
+    assert other.lines[0].counterparty is None and "대상 계약·거래처 근거 필요" in other.lines[0].scope_error
