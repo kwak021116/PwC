@@ -295,3 +295,34 @@ def test_legacy_normal_case_is_presented_by_final_result_without_rewriting_saved
     item = response.json()["items"][0]
     assert item["issue"] == "정상 종결" and item["reason"] == "Normal" and item["stage"] == "Done"
     assert store.get("cases", "normal-run")[0]["issue"] == "초기 오류 의심"
+
+
+def test_restart_recovers_a_run_that_reached_review_but_was_not_settled(client):
+    """그래프는 사람 검토 대기까지 갔는데 결과 정리 전에 서버가 멈춘 실행은, 재시작 때 실패가 아니라 검토 대기로 살린다."""
+    from atech_review.web import runs, store
+
+    _, run = start(client)
+    rid = run["run_id"]
+    wait(client, rid, lambda r: r["graph_state"] == "WaitingHuman")
+    with store.LOCK:  # 결과 정리 전에 멈춘 상태로 되돌린다
+        stuck = store.get("run", rid)
+        stuck.update(status="Running", graph_state="Running", finished_at=None)
+        store.put("run", rid, stuck)
+        store.put("cases", rid, None)
+    runs.recover()
+    after = client.get(f"/api/v1/runs/{rid}").json()
+    assert after["status"] == "Completed" and after["graph_state"] == "WaitingHuman"
+    assert store.get("cases", rid)
+
+
+def test_opinion_step_stays_running_until_the_graph_stops_for_review(client):
+    """의견 생성 Case 하나가 끝났다고 회계사 검토 대기로 넘어간 것처럼 보이지 않게 한다."""
+    from atech_review.web import runs, store
+
+    steps = [{"key": k, "label": label, "role": role, "status": "Queued", "message": "", "attempt": 1}
+             for k, label, role in runs.STEPS]
+    store.put("run", "run-x", {"run_id": "run-x", "steps": steps})
+    for node in ("normalize", "match", "review", "handoff", "opinion", "opinion"):
+        runs._step("run-x", node)
+    status = {s["key"]: s["status"] for s in store.get("run", "run-x")["steps"]}
+    assert status["handoff"] == "Completed" and status["opinion"] == "Running" and status["hitl"] == "Queued"

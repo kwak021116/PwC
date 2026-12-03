@@ -94,6 +94,16 @@ def _step(run_id: str, node: str) -> None:
         if node not in keys:
             return
         k = keys.index(node)
+        if node == "opinion":
+            # 의견 생성은 Case마다 따로 끝난다 (Case 하나가 끝날 때마다 이 갱신이 온다). 전부 끝난 시점은
+            # 그래프가 사람 검토에서 멈출 때(settle)라, 여기서는 의견 생성을 진행 중으로만 둔다
+            for i, s in enumerate(run["steps"]):
+                if i < k and s["status"] in ("Queued", "Running"):
+                    s["status"] = "Completed"
+                elif i == k:
+                    s["status"] = "Running"
+            store.put("run", run_id, run)
+            return
         for i, s in enumerate(run["steps"]):
             if i <= k and s["status"] in ("Queued", "Running"):
                 s["status"] = "Skipped" if s["key"] == "opinion" and i < k and node != "opinion" else "Completed"
@@ -157,7 +167,9 @@ def settle(run_id: str) -> dict:
             elif s["key"] == "save":
                 s["status"] = "Queued" if waiting else "Completed"
             elif s["status"] in ("Queued", "Running"):
-                s["status"] = "Skipped" if s["key"] == "opinion" else "Completed"
+                # 의견 생성은 Case 결과가 있으면 끝난 것이고, 없으면(Case 없음·끔) 건너뛴 것이다
+                s["status"] = ("Completed" if state.get("agent_results") else "Skipped") if s["key"] == "opinion" \
+                    else "Completed"
         run.update(status="Completed", graph_state="WaitingHuman" if waiting else "Saved",
                    finished_at=run["finished_at"] or now(), completed_stage="hitl" if waiting else "save",
                    counts=adapter.counts(state, cases), file_roles=adapter.file_roles(state))
@@ -204,6 +216,22 @@ def recover() -> None:
         if run.get("graph_state") == "Saving":  # 재개 도중 꺼짐: 결정은 저장돼 있으므로 다시 재개
             _resume(run["run_id"])
         elif run["status"] == "Running":
+            # 그래프는 회계사 검토 대기까지 갔는데 결과 정리(settle) 전에 멈춘 실행은 결과를 살린다
+            if _reached_review(run["run_id"]):
+                try:
+                    settle(run["run_id"])
+                    log(run["run_id"], "서버 재시작 · 회계사 검토 대기 결과를 복구함")
+                    continue
+                except Exception:  # noqa: BLE001 — 복구하지 못하면 기존처럼 중단으로 표시
+                    pass
             _update(run["run_id"], status="Failed", graph_state="Failed", finished_at=now(),
                     error={"code": "INTERRUPTED", "message": "서버가 다시 시작되어 실행이 중단되었습니다.",
                            "details": {}, "retryable": False})
+
+
+def _reached_review(run_id: str) -> bool:
+    """체크포인트상 사람 검토 대기(interrupt)에 도달했는가."""
+    try:
+        return _waiting_queue(graph().get_state(_config(run_id))) is not None
+    except Exception:  # noqa: BLE001 — 체크포인트를 못 읽으면 기존처럼 실패로 둔다
+        return False

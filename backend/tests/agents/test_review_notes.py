@@ -37,7 +37,7 @@ def test_polish_keeps_the_llm_text_only_when_it_adds_no_new_amount_or_date(monke
         "opinion": "마감확인 문서의 본사 UPS 증설 행은 대상 계약이 적혀 있지 않아 연결하지 못했다.",
         "action": "원문에서 해당 행의 계약을 확인해 연결한다."}, 0.0))
     opinion, action, why = notes.polish(ITEM, [], [], draft)
-    assert why is None and opinion.startswith("마감확인 문서")
+    assert why is None and opinion.startswith("[마감확인.pdf] 마감확인 문서")  # 파일명이 빠지면 앞에 붙인다
     monkeypatch.setattr(llm_runtime, "ask_json", lambda *a, **k: ({
         "opinion": "감가상각비 1,600,000원이 누락됐다.", "action": "2026-12-31까지 반영한다."}, 0.0))
     opinion, action, why = notes.polish(ITEM, [], [], draft)  # 입력에 없는 금액·날짜 → 초안 유지
@@ -55,3 +55,13 @@ def test_polish_keeps_the_llm_text_only_when_it_adds_no_new_amount_or_date(monke
 
     monkeypatch.setattr(llm_runtime, "ask_json", boom)
     assert notes.polish(ITEM, [], [], draft)[:2] == draft
+
+
+def test_polish_keeps_the_file_name_when_the_llm_drops_it(monkeypatch):
+    import llm_runtime
+
+    draft = notes.human_note(ITEM, [], [])
+    monkeypatch.setattr(llm_runtime, "ask_json", lambda *a, **k: ({
+        "opinion": "자료에는 본사 UPS 증설 행이 있으나 대상 계약을 확인할 수 없다.", "action": "원문을 확인한다."}, 0.0))
+    opinion, _, why = notes.polish(ITEM, [], [], draft)
+    assert why is None and opinion.startswith("[마감확인.pdf] ")

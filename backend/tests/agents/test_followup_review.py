@@ -327,3 +327,25 @@ def test_ledger_check_that_only_finds_the_units_own_base_sales_asks_to_narrow():
                      quotes=[{"file": "c.pdf", "page": 1, "text": "연간 실적 1,000,000원 초과 시 전체 실적의 3% 장려금 지급"}])
     errors = check_answer(s, _answer(claim, reviewed=["S-1", "S-2"]), last=False)[1]
     assert errors and "이 묶음의 거래 2건" in errors[0] and "memo_contains" in errors[0]
+
+
+def test_steps_that_use_hash1_as_the_transaction_total_get_the_total_step_prepended():
+    """모델이 steps의 1단계에서 #1을 "거래 합계"로 쓰고 다음 단계가 #2를 참조하면, 거래 합계 단계를 앞에 넣어 계산한다."""
+    from atech_review.contract_review.agent import amount_of, run_calc
+    from test_bundle_agent import calc, step
+
+    sale = txn("B-1", 240_000_000, date(2026, 12, 1))
+    text = "구축 독립판매가격 180,000,000원, 연간 지원 독립판매가격 120,000,000원. 지원 기간 2026-12-01~2027-11-30."
+    s = Session(unit([sale]), [sale], date(2026, 12, 31), {"c.pdf": {1: text}}, seen={"B-1": sale})
+    shifted = calc("steps", txn_ids=["B-1"], steps=[
+        step("allocate_parts", factors=["#1", "120000000", "180000000"]),
+        step("prorate", amount="#2", period_from="2026-12-01", period_to="2027-11-30")])
+    assert amount_of(run_calc(s, shifted)) == 88_000_000
+    mixed = calc("steps", txn_ids=["B-1"], steps=[  # 합계 단계를 직접 두고 번호를 섞어 쓴 답은 밀지 않는다
+        step("allocate_parts", factors=["#1", "120000000", "180000000"]), step("sum_transactions", txn_ids=["B-1"]),
+        step("prorate", amount="#3", period_from="2026-12-01", period_to="2027-11-30")])
+    with pytest.raises(ValueError):
+        run_calc(s, mixed)
+    cyclic = calc("steps", txn_ids=["B-1"], steps=[step("add", factors=["#2", "1000"]), step("add", factors=["#3", "1000"])])
+    with pytest.raises(ValueError):  # 앞에 넣어도 맞지 않는 참조는 그대로 오류
+        run_calc(s, cyclic)
