@@ -1189,7 +1189,7 @@ td .stage-note {
 .review-value.reason-link {
   color: var(--muted);
 }
-/* 정상 종결 (2번이 이상 없다고 본 계약): 목록 검토 사유·유형, 요약 한 줄, 상세 제목 위 */
+/* 정상 종결 (2번이 이상 없다고 본 계약): 목록 검토 사유·유형, 상세 제목 위 */
 .review-value.reason-normal,
 .normal-text,
 .case-title p.normal-text {
