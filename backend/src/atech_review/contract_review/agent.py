@@ -209,6 +209,8 @@ class Session:
     shared_files: set[str] = field(default_factory=set)
     # 회계정책 등 모든 거래에 적용되는 공통 문서 (대상이 적히지 않은 행은 전사 정책이다)
     policy_files: set[str] = field(default_factory=set)
+    # 이 묶음의 행만 남겨 보여 준 공유 문서(마감확인 등). 남은 행은 모두 이 묶음의 것이다
+    unit_view_files: set[str] = field(default_factory=set)
     # 금액식 검증 문제를 모으는 중이면 목록 (출처 누락처럼 계산은 계속할 수 있는 문제를 한 번에 돌려준다)
     collect: list[str] | None = None
 
@@ -1204,10 +1206,15 @@ def _account_bases(s: Session, item: dict[str, Any], ids: list[str]) -> tuple[li
                     if compact_own in compact_span or compact_span in compact_own:
                         page = find_quote(span, s.pages[q.file_name], q.page)
                         scoped.append(Quote(file_name=q.file_name, page=page, text=span))
+            # 이 묶음의 행만 남긴 공유 문서(마감확인 등)의 행: 인용했거나, 인용하지 않았어도 같은 전표번호와 계정이 함께
+            # 적힌 행이면 이 묶음의 기장 근거다 (원장에 계정 열이 없을 때 부수 분개의 계정을 확인하는 길)
+            own_rows = [q for q in refs if q.file_name in s.unit_view_files] or _unit_view_rows(s, account, ids)
             if direct_ids:
                 out.append(AccountBasis(account=account, basis="document", txn_ids=direct_ids, evidence=refs))
             elif scoped:
                 out.append(AccountBasis(account=account, basis="document", evidence=scoped))
+            elif own_rows:
+                out.append(AccountBasis(account=account, basis="document", evidence=own_rows))
             elif ids and not any((s.seen[i].account_name or "").strip() for i in ids):
                 # 계정 열이 없는 원장: 행 자체가 그 금액의 기장 사실을 입증한다. 계정명은 확인할 수 없다(미확인 표시).
                 # 수정 금액이 이 원장 금액에서 나왔는지는 계산 뒤에 확인한다 (_ledger_role_problem).
@@ -1219,6 +1226,22 @@ def _account_bases(s: Session, item: dict[str, Any], ids: list[str]) -> tuple[li
             return [], "판정 거래의 실제 기장 계정 근거가 없음. 미기장 의무에는 completeness와 ledger_check를 사용할 것"
         return out, None
     return [], None  # 이전 응답은 기존 recorded_account/recorded_basis 경로로 검증한다.
+
+
+def _unit_view_rows(s: Session, account: str, ids: list[str]) -> list[Quote]:
+    """이 묶음의 행만 남긴 공유 문서에서, 판정 거래의 전표번호부터 다음 전표번호 전까지의 구간에 그 계정이 적힌 것."""
+    any_id = re.compile(r"(?<![\w-])(?:" + "|".join(re.escape(t.txn_id) for t in s.ledger) + r")(?![\w-])")
+    found = []
+    for name in sorted(s.unit_view_files):
+        for page, text in s.pages.get(name, {}).items():
+            marks = list(any_id.finditer(text))
+            for k, m in enumerate(marks):
+                if m.group() not in ids:
+                    continue
+                block = text[m.start():marks[k + 1].start() if k + 1 < len(marks) else len(text)].strip()
+                if _literal_token(account, block):
+                    found.append(Quote(file_name=name, page=page, text=block[:400]))
+    return found
 
 
 def _ledger_role_problem(s: Session, bases: list[AccountBasis], calcs: list[Calc]) -> str | None:
@@ -1655,7 +1678,7 @@ def review_bundle(unit: ReviewUnit, txns: list[Transaction], matching: MatchingR
             trimmed.add(f)
     s = Session(unit, txns, closing, pages, seen={t.txn_id: t for t in unit.txns},
                 row_check=bool(acfg["occurrence_row_check"]), shared_files=shared - trimmed,
-                policy_files=set(policy))
+                policy_files=set(policy), unit_view_files=trimmed)
     inline = sum(len(t) for f in policy for t in pdf_pages[f].values()) <= acfg["policy_max_chars"]
     if not inline:
         for f in policy:

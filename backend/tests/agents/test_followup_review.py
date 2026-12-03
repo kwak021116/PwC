@@ -349,3 +349,19 @@ def test_steps_that_use_hash1_as_the_transaction_total_get_the_total_step_prepen
     cyclic = calc("steps", txn_ids=["B-1"], steps=[step("add", factors=["#2", "1000"]), step("add", factors=["#3", "1000"])])
     with pytest.raises(ValueError):  # 앞에 넣어도 맞지 않는 참조는 그대로 오류
         run_calc(s, cyclic)
+
+
+def test_secondary_entry_account_is_found_in_the_units_closing_rows():
+    """원장에 계정 열이 없을 때, 이 묶음의 행만 남긴 마감확인 문서에서 같은 전표번호와 계정이 함께 적힌 행을 기장 근거로 쓴다."""
+    from atech_review.contract_review.agent import _account_bases
+
+    sale = txn("S-8", 210_000_000, date(2026, 12, 29))
+    closing = ("관련 계정 전표 및 마감확인\nS-8 / 거래처A\n매출채권 / 매출\n210,000,000\n"
+               "S-8 / 재고 출고\n매출원가 / 재고자산\n126,000,000")
+    s = Session(unit([sale]), [sale], date(2026, 12, 31), {"gl.pdf": {1: closing}}, seen={"S-8": sale},
+                unit_view_files={"gl.pdf"})
+    bases, problem = _account_bases(s, {"recorded_accounts": ["매출원가"], "quotes": []}, ["S-8"])
+    assert problem is None and bases[0].basis == "document" and "126,000,000" in bases[0].evidence[0].text
+    s.unit_view_files = set()  # 공유 문서를 이 묶음의 행으로 자르지 않았으면 기존처럼 원장 행으로만 본다
+    bases, _ = _account_bases(s, {"recorded_accounts": ["매출원가"], "quotes": []}, ["S-8"])
+    assert bases[0].basis == "ledger_role"
