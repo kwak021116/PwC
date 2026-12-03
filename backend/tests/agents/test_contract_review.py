@@ -62,3 +62,10 @@ def test_review_runs_on_raw_inputs_without_llm():
     reviewed = {t for r in result.reviews for t in r.txn_ids}
     requested = {t for d in result.data_requests for t in d.txn_ids}
     assert reviewed | requested == {t.txn_id for t in txns} and report.llm_usd == 0
+
+
+def test_whole_amount_wording_names_the_booked_account():
+    from atech_review.contract_review.agent import _whole_to_account
+    assert _whole_to_account("매출", "기장\n수취액 전액 매출, 매출원가108,000,000원")
+    assert not _whole_to_account("매출", "수취액 전액 매출원가")  # 다른 계정의 일부 글자
+    assert not _whole_to_account("매출", "매출 180,000,000원")

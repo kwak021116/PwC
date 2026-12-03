@@ -177,6 +177,13 @@ def _preceding_party(text: str, quote: str, parties: list[str]) -> tuple[str, st
     return None
 
 
+def contract_bases(contract_nos: Iterable[str]) -> list[str]:
+    """변경·부속 약정 번호(원계약 번호 + "-R", "-AM1" 같은 짧은 꼬리)를 원계약 하나로 센다 → 원계약 번호 목록."""
+    nos = list(dict.fromkeys(contract_nos))
+    return [no for no in nos
+            if not any(no != base and re.fullmatch(re.escape(base) + r"[-_ ][A-Za-z0-9]{1,6}", no) for base in nos)]
+
+
 def verify_facts(raw: dict[str, Any], text: str, file_name: str, txn_ids: list[str],
                  party_names: Iterable[str] = ()) -> DocumentFacts:
     """에이전트 출력에서 원문(본문 + 파일명)에 없는 값을 버리고 DocumentFacts로 만든다."""
@@ -204,6 +211,7 @@ def verify_facts(raw: dict[str, Any], text: str, file_name: str, txn_ids: list[s
         return keep_date(start, f"{i}행 기간 시작"), keep_date(end, f"{i}행 기간 끝")
 
     contract_nos = [c for c in dict.fromkeys(raw.get("contract_nos") or []) if keep_id(c, "계약번호")]
+    bases = contract_bases(contract_nos)  # 원계약과 그 변경·부속 약정은 한 계약
     parties = []
     for name in dict.fromkeys(raw.get("counterparties") or []):
         if has_name(source, name):
@@ -218,7 +226,7 @@ def verify_facts(raw: dict[str, Any], text: str, file_name: str, txn_ids: list[s
     first_row = min(row_positions, default=0)
     known_parties = sorted(set(party_names)) or parties
     source_parties = {normalize_match_text(p) for p in known_parties if has_name(text, p)}
-    single_subject = len(row_positions) == 1 and len(source_parties) == 1 and len(contract_nos) <= 1
+    single_subject = len(row_positions) == 1 and len(source_parties) == 1 and len(bases) <= 1
     lines: list[DocumentLine] = []
     for i, item in enumerate(raw.get("lines") or [], start=1):
         kind = item.get("kind") or "transaction"
@@ -231,6 +239,12 @@ def verify_facts(raw: dict[str, Any], text: str, file_name: str, txn_ids: list[s
                 warnings.append(f"{i}행 금액 {amount} 원문에 없음 → 행 제외")
                 continue
             scope_errors.append("기장 금액을 원문에서 확인할 수 없음")
+            amount = None
+        quote = item.get("scope_quote")
+        if (kind in {"accounting_state", "contract_term"} and amount is not None
+                and quote and has_identifier(text, quote) and not has_number(quote, amount)):
+            # 원문 다른 행의 금액("수취액 전액"이 가리키는 금액 등)을 붙인 경우. 금액만 버리고 행의 적용 범위는 계속 검증한다.
+            warnings.append(f"{i}행 금액 {amount}이 행의 인용에 없음 → 금액 제외")
             amount = None
         if quantity is not None and not has_number(text, quantity):
             warnings.append(f"{i}행 수량 {quantity} 원문에 없음")
@@ -246,7 +260,6 @@ def verify_facts(raw: dict[str, Any], text: str, file_name: str, txn_ids: list[s
                 scope_errors.append("대상 거래처를 원문에서 확인할 수 없음")
             party = None
         period_from, period_to = keep_period(item, i)
-        quote = item.get("scope_quote")
         contexts = []
         for context in dict.fromkeys(item.get("scope_context") or []):
             pos = body.find(_compact(context)) if context.strip() else -1
@@ -255,6 +268,9 @@ def verify_facts(raw: dict[str, Any], text: str, file_name: str, txn_ids: list[s
             else:
                 contexts.append(context)
         contract = item.get("contract_no")
+        if (not contract and kind in {"accounting_state", "contract_term"} and len(bases) == 1
+                and any(has_identifier(c, bases[0]) for c in contexts)):
+            contract = bases[0]  # 계약 하나(변경·부속 약정 포함)만 적힌 공통 머리글의 계약번호를 이어받는다
         year = item.get("scope_year")
         if year is not None and (not isinstance(year, int) or not 1 <= year <= 9999):
             scope_errors.append("적용 연도의 형식·범위가 잘못됨")
@@ -285,7 +301,7 @@ def verify_facts(raw: dict[str, Any], text: str, file_name: str, txn_ids: list[s
                 if not inherited and (len(source_parties) != 1 or not has_name(header, party)):
                     scope_errors.append("행 또는 단일 거래처 공통 머리글에 대상 거래처가 없음")
             if contract and (not quote or not has_identifier(quote, contract)):
-                if len(contract_nos) > 1 or not has_identifier(header, contract):
+                if len(bases) > 1 or not has_identifier(header, contract):
                     scope_errors.append("행 또는 단일 계약 공통 머리글에 적용 계약번호가 없음")
             if year is not None and not re.search(rf"(?<!\d){year}(?!\d)", scope_source):
                 scope_errors.append("행 또는 공통 머리글에 적용 연도가 없음")
