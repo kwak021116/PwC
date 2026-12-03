@@ -139,7 +139,11 @@ class _Refused(Exception):
     code = "invalid_prompt"
 
 
-def test_prompt_refusal_is_resent_up_to_three_times_and_reported_as_not_a_judgment():
+def test_prompt_refusal_is_resent_up_to_three_times_and_reported_as_not_a_judgment(monkeypatch):
+    from atech_review.contract_review import agent
+
+    waits = []
+    monkeypatch.setattr(agent.time, "sleep", waits.append)  # 거절 뒤 기다림 (실제로 기다리지 않게)
     seen = []
 
     def refuse(*args):
@@ -149,6 +153,7 @@ def test_prompt_refusal_is_resent_up_to_three_times_and_reported_as_not_a_judgme
     findings, _, human, _, _, _ = _run(session(), refuse)
     assert not findings and len(seen) == 4  # 처음 1회 + 거절 재시도 3회 (일반 재시도는 더하지 않음)
     assert "프롬프트 검사 거절, 판단 아님" in human
+    assert waits == [5, 5, 5]  # 다시 보낼 때마다 5초 기다림 (마지막 거절 뒤에는 기다리지 않음)
 
     calls = []
 

@@ -5,6 +5,7 @@ agent:
   answer_retries: 1        # 답이 코드 검증에 실패하면 이유를 붙여 다시 묻는 횟수
   call_retries: 1          # 일시 오류가 아닌 호출 실패(잘못된 요청 등)에 같은 요청을 다시 보내는 횟수. 재질문 실패 때는 직전 답을 최종 검증한다
   refusal_retries: 3       # OpenAI가 프롬프트를 정책 위반 의심으로 거절(invalid_prompt)했을 때만 같은 요청을 다시 보내는 횟수 (call_retries와 따로)
+  refusal_wait_seconds: 5  # 거절된 뒤 다시 보내기 전에 기다리는 시간 (거절은 짧은 구간에 몰려 온다)
   max_extra_documents: 5   # 에이전트가 더 보겠다고 요청한 문서를 붙이는 최대 수 (한 번만)
   search_show_rows: 20     # 원장 확인 조건에 맞는 거래를 돌려줄 때 목록으로 보여 줄 최대 건수
   policy_max_chars: 20000  # 회사 회계정책 원문을 그대로 넣을 최대 글자 수 (넘으면 목록만)
