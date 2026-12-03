@@ -1656,6 +1656,9 @@ def review_bundle(unit: ReviewUnit, txns: list[Transaction], matching: MatchingR
                 # OpenAI 프롬프트 검사가 거절(invalid_prompt). 같은 요청도 다시 보내면 대개 통과한다
                 refusals += 1
                 if refusals <= acfg.get("refusal_retries", 0):
+                    # 거절은 짧은 시간에 몰려 온다 (같은 프롬프트가 연달아 거절됐다가 잠시 뒤 통과). 곧바로 다시 보내면
+                    # 같은 구간에 또 걸리므로 잠시 기다렸다 보낸다
+                    time.sleep(acfg.get("refusal_wait_seconds", 0))
                     continue
                 reason = f"OpenAI 프롬프트 검사 거절, 판단 아님 ({refusals}회 연속) — {reason}"
             if answered is not None:
