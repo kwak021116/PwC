@@ -1229,13 +1229,16 @@ def _entry(item: dict[str, Any], ledger_accounts: list[str] | None = None) -> tu
     return entry, None
 
 
-def _account_bases(s: Session, item: dict[str, Any], ids: list[str]) -> tuple[list[AccountBasis], str | None]:
-    """계정별 출처를 검증한다. 다른 계정들을 하나의 문자열·인용으로 강제하지 않는다."""
+def _account_bases(s: Session, item: dict[str, Any], ids: list[str],
+                   shared: list[Quote] | None = None) -> tuple[list[AccountBasis], str | None]:
+    """계정별 출처를 검증한다. 다른 계정들을 하나의 문자열·인용으로 강제하지 않는다.
+
+    shared: 같은 답에서 같은 거래를 다룬 다른 판정의 검증된 인용 (주 판정이 인용한 전표 행을 부수 판정의 계정 근거로 쓴다)."""
     if "recorded_accounts" in item:
         names = list(dict.fromkeys((a or "").strip() for a in item["recorded_accounts"]))
         if not names and item.get("assertion") == "completeness" and item.get("ledger_check"):
             return [], None
-        quotes = _quotes(s, item.get("quotes") or [])
+        quotes = [*_quotes(s, item.get("quotes") or []), *(shared or [])]
         out = []
         for account in names:
             if not account or "/" in account:
@@ -1369,8 +1372,8 @@ def _check_calc(s: Session, item: dict[str, Any], ids: list[str], quotes: list[Q
     problems: list[str] = []
     calcs: list[Calc] = []
     final_premise = signal = None
+    # 값 출처 행은 계산 입력의 출처 범위를 넓히는 보조다. 금액식이 출처를 모두 확인하고 통과하면 쓰지 않은 행의 문제는 따지지 않는다
     value_rows, value_problems = _value_sources(s, item.get("value_sources") or [], ids)
-    problems += value_problems
     if (item["assertion"] == "accuracy" and (item.get("calc") or {}).get("type") == "amount_diff"
             and (found := _amounts_in_evidence(s, ids))):
         problems.append(f"원장 금액이 그 거래에 이어진 증빙 원문에 있음 ({found})")
@@ -1432,6 +1435,7 @@ def _check_calc(s: Session, item: dict[str, Any], ids: list[str], quotes: list[Q
                 raise ValueError(f"수정 금액 {amount:,}이 판정한 거래 금액 합계 {total:,}보다 큼 (계산 종류·값을 확인할 것)")
             if conflict := _stated_amount_conflict(item.get("expected"), calcs, ids, s):
                 raise ValueError(conflict)
+            value_problems = []
         except ValueError as exc:  # 전제 거짓(PremiseFailed) 포함
             s.scope = None
             calcs = []
@@ -1440,7 +1444,7 @@ def _check_calc(s: Session, item: dict[str, Any], ids: list[str], quotes: list[Q
                       if isinstance(exc, (PremiseFailed, JudgmentSignal)) else None)
             problems.append(f"계산: {exc}")
     s.scope = None
-    return calcs, value_rows, problems, final_premise, signal
+    return calcs, value_rows, [*value_problems, *problems], final_premise, signal
 
 
 def check_answer(s: Session, raw: dict[str, Any], last: bool,
@@ -1455,6 +1459,8 @@ def check_answer(s: Session, raw: dict[str, Any], last: bool,
     errors: list[str] = []
     proposed = {key for f in raw.get("findings") or [] if f.get("status") == "issue"
                 and (key := _entry_key(f.get("journal_entry")))}
+    # 판정마다 원문에서 찾은 인용 (같은 거래를 다룬 다른 판정의 계정 근거로도 쓴다)
+    verified = [(set(f.get("txn_ids") or []), _quotes(s, f.get("quotes") or [])) for f in raw.get("findings") or []]
     missing = sorted(unit_ids - set(raw.get("reviewed_txn_ids") or []))
     if missing:
         errors.append(f"reviewed_txn_ids에 빠진 거래: {missing[:10]} (묶음의 모든 거래를 검토해야 함)")
@@ -1516,7 +1522,8 @@ def check_answer(s: Session, raw: dict[str, Any], last: bool,
         value_rows: list[Quote] = []
         if status == "issue":
             entry, entry_problem = _entry(item, [(s.seen[i].account_name or "").strip() for i in ids])
-            bases, basis_problem = _account_bases(s, item, ids)
+            siblings = [q for k, (other, found) in enumerate(verified, start=1) if k != n and other & set(ids) for q in found]
+            bases, basis_problem = _account_bases(s, item, ids, siblings)
             if bases and not item.get("recorded_account"):
                 primary = next((b for b in bases if all(b.account == (s.seen[i].account_name or "").strip()
                                                        for i in ids)), bases[0])

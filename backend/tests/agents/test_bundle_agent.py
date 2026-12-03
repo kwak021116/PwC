@@ -439,3 +439,13 @@ def test_split_premise_that_stays_false_reopens_the_judgment_once():
     assert names == ["bundle_review", "bundle_calc", "bundle_review"] and n == 3  # 계산을 다시 묻지 않고 판정을 다시
     assert "전제" in prompts[2] and not adjs
     assert [(f.status, f.txn_ids) for f in findings] == [("insufficient", ["T3"])]  # 되돌리지 않은 판정은 첫 답대로
+
+
+def test_unused_value_source_row_does_not_block_a_sourced_calculation():
+    """금액식이 출처를 모두 확인하고 통과하면, 값 출처 목록의 쓸모없는 행 문제는 따지지 않는다."""
+    s = session()
+    stray = [{"value": "1", "file": "c.pdf", "page": 1, "text": "원문에 없는 행"}]
+    out, errors, _ = check_answer(s, _answer(_finding(value_sources=stray)), last=False)
+    assert not errors and amount_of(out[0].calcs) == 39_000
+    broken = _finding(calc=INCENTIVE_CALC | {"rate": "0.05"}, value_sources=stray)  # 계산이 실패하면 함께 알린다
+    assert "value_sources" in check_answer(s, _answer(broken), last=False)[1][0]
