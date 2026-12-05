@@ -84,6 +84,39 @@
   };
   // 줄바꿈을 살리는 글 칸(white-space: pre-line)은 코드 들여쓰기가 글에 섞이지 않게 문자열로 붙인다
   App.paragraph = (className, text) => '<p class="' + className + '">' + App.esc(text) + "</p>";
+  // 조항 본문 표시: 글자는 그대로 두고 [B9] 같은 문단 번호와 ⑴⑵ 같은 항목 앞에서만 줄을 나눈다
+  // 사례 제목이 비어 있으면(표시용 대체): 출처 파일명 -> 쟁점 앞 30자. DB 값은 그대로.
+  App.caseTitleMissing = (r) => !r.title || /^\s*\(제목 없음\)\s*$/.test(r.title);
+  App.caseTitle = (r) => {
+    if (!App.caseTitleMissing(r)) return r.title;
+    const f = String(r.출처_파일 || "").split(/[\/]/).pop().replace(/\.[A-Za-z0-9]+$/, "");
+    if (f) return "출처: " + f;
+    const q = String(r.쟁점 || "").trim();
+    return q ? (q.length > 30 ? q.slice(0, 30) + "…" : q) : r.id;
+  };
+  App.clauseBody = (text) => {
+    const paras = String(text || "")
+      .split(/\s+(?=\[[A-Z]{0,2}\d+[A-Z]?\])/)
+      .filter((t) => t.trim());
+    return (
+      '<div class="clause-body">' +
+      paras
+        .map((t) => {
+          const m = t.match(/^\[([^\]]+)\]\s*([\s\S]*)$/);
+          const parts = (m ? m[2] : t).split(/\s*(?=[⑴-⒇])/).filter((x) => x.trim());
+          const lead = parts.length && !/^[⑴-⒇]/.test(parts[0]) ? parts.shift() : "";
+          return (
+            '<div class="clause-para">' +
+            (m ? "<b>[" + App.esc(m[1]) + "]</b> " : "") +
+            App.esc(lead) +
+            parts.map((x) => '<div class="clause-item">' + App.esc(x) + "</div>").join("") +
+            "</div>"
+          );
+        })
+        .join("") +
+      "</div>"
+    );
+  };
 
   // 의견은 접지 않고 전부 보인다: 회계사 검토 칸이 바로 아래라 읽고 바로 결정 (docs/회계사-검토-흐름.md 5)
   App.opinionBlock = (text) => App.paragraph("detail-opinion", text);
@@ -357,7 +390,7 @@ ${App.esc(memo)}</textarea
                 ${r.본문
                   ? /* HTML */ `<details class="detail-disclosure">
                       <summary>기준서 본문</summary>
-                      ${App.paragraph("", r.본문)}
+                      ${App.clauseBody(r.본문)}
                     </details>`
                   : ""}
               </div>
@@ -365,23 +398,46 @@ ${App.esc(memo)}</textarea
         )
         .join("")}
       ${cases
-        .map(
-          (r) =>
-            /* HTML */ `<div class="detail-check standard-item">
-              ${badge(r.판정)}
-              <div>
-                <strong>${App.esc(r.title || r.id)}</strong>
-                <p>${App.esc([r.유형, r.id].filter(Boolean).join(" · "))}</p>
-                ${r.결론 || r.쟁점
-                  ? /* HTML */ `<details class="detail-disclosure">
-                      <summary>쟁점·결론</summary>
-                      ${r.쟁점 ? App.paragraph("", "쟁점: " + r.쟁점) : ""}
-                      ${r.결론 ? App.paragraph("", "결론: " + r.결론) : ""}
-                    </details>`
-                  : ""}
-              </div>
-            </div>`,
-        )
+        .map((r) => {
+          // 과거 사례 카드: 쟁점 → 상황 → 결정·지적 → (펼침) 이유·근거. DB에 있는 글만 그대로, 값이 없으면 그 칸은 숨김
+          const isHead = (x) => /표제부/.test(x.원문위치 || "") || /^\s*▣/.test(x.원문구절 || "");
+          const quote = (x) => /* HTML */ `<blockquote class="case-quote">
+            ${x.원문위치 ? `<span class="case-quote-loc">${App.esc(String(x.원문위치).replace(/^\s*PDF\s+/, ''))}</span>` : ""}
+            ${App.paragraph("", x.원문구절)}
+          </blockquote>`;
+          const quotes = r.근거_원문 || [],
+            body = quotes.filter((x) => !isHead(x)),
+            head = quotes.filter(isHead);
+          const section = (label, text) =>
+            text ? /* HTML */ `<div class="case-sec"><h4>${label}</h4>${App.paragraph("", text)}</div>` : "";
+          const why = r.판단_이유_전문 || "",
+            basis = r.관련기준서 || "";
+          return /* HTML */ `<div class="detail-check standard-item">
+            ${badge(r.판정)}
+            <div>
+              <strong>${App.esc(App.caseTitle(r))}</strong>${App.caseTitleMissing(r) ? '<small class="case-title-note"> 제목 미기재</small>' : ""}
+              <p>${App.esc([r.유형, r.id].filter(Boolean).join(" · "))}</p>
+              ${r.쟁점 ? /* HTML */ `<p class="case-issue">쟁점 · ${App.esc(r.쟁점)}</p>` : ""}
+              ${r.이유 ? App.paragraph("", "AI 판정 이유 · " + r.이유) : ""}
+              ${section("상황", r.사실관계_요약)} ${section("결정·지적", r.결론)}
+              ${why || basis || body.length || head.length
+                ? /* HTML */ `<details class="detail-disclosure">
+                    <summary>이유·근거</summary>
+                    ${section("이유", why)}
+                    ${basis || body.length
+                      ? /* HTML */ `<div class="case-sec">
+                          <h4>근거${basis ? ` <span class="case-basis">${App.esc(basis)}</span>` : ""}</h4>
+                          ${body.map(quote).join("")}
+                        </div>`
+                      : ""}
+                    ${head.length
+                      ? `<details class="detail-disclosure case-quote-head"><summary>문서 표제</summary>${head.map(quote).join("")}</details>`
+                      : ""}
+                  </details>`
+                : ""}
+            </div>
+          </div>`;
+        })
         .join("")}
     </section>`;
   };

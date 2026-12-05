@@ -482,3 +482,70 @@
   padding-left: 18px;
   line-height: 1.8;
 }
+
+/* 사례 카드: 쟁점 · 상황 · 결정·지적 · 이유·근거 */
+.case-issue {
+  margin-top: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.6;
+}
+.case-sec h4 {
+  margin: 12px 0 2px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.case-sec p {
+  font-size: 13px;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+}
+.case-basis {
+  margin-left: 6px;
+  font-weight: 400;
+  color: #9aa0a8;
+}
+.case-quote {
+  margin: 8px 0;
+  padding: 2px 0 2px 14px;
+  border-left: 2px solid #d8dce2;
+}
+.case-quote .case-quote-loc {
+  display: block;
+  margin-top: 6px;
+  font-size: 11px;
+  color: #9aa0a8;
+}
+.case-quote p {
+  padding: 4px 0 8px;
+  font-size: 13px;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.case-quote-head {
+  margin-top: 14px;
+  font-size: 11px;
+  opacity: 0.75;
+}
+
+/* 조항 본문: 문단·항목 줄 나눔 */
+.clause-body {
+  padding: 8px 0;
+  font-size: 13px;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+}
+.clause-para {
+  margin: 0 0 10px;
+}
+.clause-para b {
+  font-weight: 700;
+  color: var(--ink);
+}
+.clause-item {
+  margin: 2px 0 2px 18px;
+}
+
+.case-title-note { color: #8a8f98; font-weight: 400; font-size: 12px; }
