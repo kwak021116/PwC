@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import unicodedata
 from typing import Any
@@ -20,6 +21,51 @@ from ..graph.handoff import HOLD
 from ..graph.notes import human_note
 
 ACTIONS = ["Approve", "Reject", "CreateRequest"]
+
+
+_CASE_VIEW: dict[str, dict] = {}
+
+
+def _case_views(ids: list[str]) -> dict[str, dict]:
+    """표시용: 사례 DB에서 쟁점('회계 쟁점:' 첫 줄)·판단 이유 전문·근거 원문. 저장된 결과에는 없어서 화면에 보일 때 읽는다
+    (검색·판정과 무관, 실패하면 빈 값)."""
+    todo = [i for i in ids if i not in _CASE_VIEW]
+    if todo:
+        try:
+            import chromadb
+
+            from ..graph.rag import CASE_COLLECTIONS, chroma_dir
+
+            col = chromadb.PersistentClient(path=str(chroma_dir())).get_collection(CASE_COLLECTIONS[0])
+            g = col.get(ids=todo, include=["documents", "metadatas"])
+            facts = {}
+            fg = chromadb.PersistentClient(path=str(chroma_dir())).get_collection(CASE_COLLECTIONS[1]).get(
+                ids=todo, include=["documents"])
+            for fi, fd in zip(fg["ids"], fg["documents"]):
+                _, mark, rest = (fd or "").partition("사실관계와 전제 요약:")
+                facts[fi] = rest.strip() if mark else ""
+            for i, d, m in zip(g["ids"], g["documents"], g["metadatas"]):
+                first = (d or "").split("\n", 1)[0]
+                try:
+                    p = json.loads((m or {}).get("payload_json") or "{}")
+                except ValueError:
+                    p = {}
+                _CASE_VIEW[i] = {
+                    "출처_파일": str((p.get("원문 위치") or {}).get("파일") or "") if isinstance(p.get("원문 위치"), dict) else "",
+                    "쟁점": first.removeprefix("회계 쟁점:").strip() if first.startswith("회계 쟁점:") else "",
+                    "사실관계_요약": facts.get(i, ""),
+                    "판단_이유_전문": p.get("판단 이유") or "",
+                    "근거_원문": [{"원문구절": q.get("원문구절") or "", "원문위치": q.get("원문 위치") or ""}
+                                 for q in p.get("근거 원문") or [] if isinstance(q, dict) and q.get("원문구절")],
+                }
+        except Exception:
+            pass
+    return {i: _CASE_VIEW[i] for i in ids if i in _CASE_VIEW}
+
+
+def _with_issues(refs: list[dict]) -> list[dict]:
+    views = _case_views([r["id"] for r in refs if r.get("type") == "case" and r.get("id")])
+    return [{**views[r["id"]], **r} if r.get("type") == "case" and r.get("id") in views else r for r in refs]
 
 
 def _nfc(text: str) -> str:
@@ -247,7 +293,7 @@ def case_dto(item: dict, state: dict, run: dict, files: list[dict], decisions: d
         "control_review": agent.get("control_review"),
         "finding_assessments": accounting.get("finding_assessments", []),
         # RAG 회계기준·공개 사례 근거와 4번의 기준 피드백 (판단 근거 탭)
-        "rag_references": agent.get("references") or [],
+        "rag_references": _with_issues(agent.get("references") or []),
         "standards_feedback": control.get("standards_feedback", []),
         "revisions": agent.get("revisions", 0),
         # 다시 쓴 이유 (수정 요청 / 기준 피드백). 회차별 초안·4번 결과는 revision_history에 그대로 남는다
