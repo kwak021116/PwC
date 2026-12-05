@@ -5,7 +5,7 @@
     검색   K-IFRS 조항 935개(본문·적용지침) / 공개 사례 1,522건(질의회신·감리지적 등, 4가지 임베딩)
     판정   후보 조항·사례를 3번 초안 쟁점과 함께 LLM에 한 번 보여 주고 직접·참고·무관을 받는다(llm_runtime)
 
-- 벡터DB는 팀원이 만든 Chroma DB를 그대로 쓴다(~/rag_chroma/chroma_db, 또는 RAG_CHROMA_ROOT). 한글 경로 불가.
+- 벡터DB는 팀원이 만든 Chroma DB를 그대로 쓴다(RAG_CHROMA_ROOT, 프로젝트 안 rag_chroma, ~/rag_chroma 순). 한글 경로면 영문 경로로 복사해 쓴다.
   사례의 제목·결론·판단 이유는 DB 메타데이터에 함께 들어 있어 다른 파일이 필요 없다.
 - 같은 입력이면 같은 후보(정확 코사인 거리, 동점은 ID 순). 흔들림은 판정 한 번에서만 생긴다.
 - 실패하면(벡터DB 없음, 키·예산 문제) 빈 결과로 계속하고 이유를 summary에 남긴다. 판정만 실패하면 검색 순위로 넘긴다.
@@ -46,7 +46,39 @@ def enabled() -> bool:
 
 
 def chroma_dir() -> Path:
-    return Path(os.environ.get("RAG_CHROMA_ROOT") or (Path.home() / "rag_chroma")) / "chroma_db"
+    """벡터DB 위치. RAG_CHROMA_ROOT > 프로젝트 안 rag_chroma > ~/rag_chroma 순서로 찾는다.
+
+    Chroma는 한글 경로를 못 읽으므로, 프로젝트 경로에 한글이 있으면 영문 경로
+    (%PUBLIC%\\atech_rag, 없으면 임시 폴더)로 처음 한 번 복사해 쓴다. start_web.bat 없이 켜도 동작한다.
+    """
+    env = os.environ.get("RAG_CHROMA_ROOT")
+    if env:
+        return Path(env) / "chroma_db"
+    local = PROJECT_ROOT / "rag_chroma" / "chroma_db"
+    if (local / "chroma.sqlite3").exists():
+        if str(local).isascii():
+            return local
+        return _ascii_copy(local)
+    return Path.home() / "rag_chroma" / "chroma_db"
+
+
+def _ascii_copy(local: Path) -> Path:
+    import shutil
+    import tempfile
+
+    base = Path(os.environ.get("PUBLIC") or tempfile.gettempdir())
+    if not str(base).isascii():
+        base = Path(tempfile.gettempdir())
+    target = base / "atech_rag" / "chroma_db"
+    src_db, dst_db = local / "chroma.sqlite3", target / "chroma.sqlite3"
+    if dst_db.exists() and dst_db.stat().st_size == src_db.stat().st_size:
+        return target
+    tmp = target.with_name("chroma_db_copying")
+    shutil.rmtree(tmp, ignore_errors=True)
+    shutil.copytree(local, tmp)
+    shutil.rmtree(target, ignore_errors=True)
+    tmp.rename(target)
+    return target
 
 
 def spent() -> dict:

@@ -342,12 +342,73 @@ ${App.esc(memo)}</textarea
       summary = refs.find((r) => r.type === "summary") || {},
       feedback = c.standards_feedback || [];
     if (!clauses.length && !cases.length && !feedback.length && !summary.error) return "";
-    const badge = (v) =>
-      /* HTML */ `<span class="standard-badge ${v === "직접" || v === "근거" ? "direct" : ""}"
-        >${App.esc(v || "참고")}</span
+    // 배지: 판정 + 종류 (예: "직접 · 사례"). 판정이 실패하면 "검색"
+    const isDirect = (v) => v === "직접" || v === "근거";
+    const badge = (v, kind) =>
+      /* HTML */ `<span class="standard-badge ${isDirect(v) ? "direct" : ""}"
+        >${App.esc((v || "참고") + " · " + (kind === "case" ? "사례" : "조항"))}</span
       >`;
     const clauseName = (r) =>
       r.기준서 === "개념체계" ? `개념체계 문단 ${r.문단범위}` : `K-IFRS 제${r.기준서}호 문단 ${r.문단범위}`;
+    const clauseCard = (r) =>
+      /* HTML */ `<div class="detail-check standard-item">
+              ${badge(r.판정, "clause")}
+              <div>
+                <strong>${App.esc(clauseName(r))}${r.소제목 ? " · " + App.esc(r.소제목) : ""}</strong>
+                ${r.이유 ? App.paragraph("", r.이유) : ""}
+                ${r.본문
+                  ? /* HTML */ `<details class="detail-disclosure">
+                      <summary>기준서 본문</summary>
+                      ${App.clauseBody(r.본문)}
+                    </details>`
+                  : ""}
+              </div>
+            </div>`;
+    const caseCard = (r) => {
+          // 과거 사례 카드: 쟁점 → 상황 → 결정·지적 → (펼침) 이유·근거. DB에 있는 글만 그대로, 값이 없으면 그 칸은 숨김
+          const isHead = (x) => /표제부/.test(x.원문위치 || "") || /^\s*▣/.test(x.원문구절 || "");
+          const quote = (x) => /* HTML */ `<blockquote class="case-quote">
+            ${x.원문위치 ? `<span class="case-quote-loc">${App.esc(String(x.원문위치).replace(/^\s*PDF\s+/, ''))}</span>` : ""}
+            ${App.paragraph("", x.원문구절)}
+          </blockquote>`;
+          const quotes = r.근거_원문 || [],
+            body = quotes.filter((x) => !isHead(x)),
+            head = quotes.filter(isHead);
+          const section = (label, text) =>
+            text ? /* HTML */ `<div class="case-sec"><h4>${label}</h4>${App.paragraph("", text)}</div>` : "";
+          const why = r.판단_이유_전문 || "",
+            basis = r.관련기준서 || "";
+          return /* HTML */ `<div class="detail-check standard-item">
+            ${badge(r.판정, "case")}
+            <div>
+              <strong>${App.esc(App.caseTitle(r))}</strong>${App.caseTitleMissing(r) ? '<small class="case-title-note"> 제목 미기재</small>' : ""}
+              <p>${App.esc([r.유형, r.id].filter(Boolean).join(" · "))}</p>
+              ${r.쟁점 ? /* HTML */ `<p class="case-issue">쟁점 · ${App.esc(r.쟁점)}</p>` : ""}
+              ${r.이유 ? App.paragraph("", "AI 판정 이유 · " + r.이유) : ""}
+              ${section("상황", r.사실관계_요약)} ${section("결정·지적", r.결론)}
+              ${why || basis || body.length || head.length
+                ? /* HTML */ `<details class="detail-disclosure">
+                    <summary>이유·근거</summary>
+                    ${section("이유", why)}
+                    ${basis || body.length
+                      ? /* HTML */ `<div class="case-sec">
+                          <h4>근거${basis ? ` <span class="case-basis">${App.esc(basis)}</span>` : ""}</h4>
+                          ${body.map(quote).join("")}
+                        </div>`
+                      : ""}
+                    ${head.length
+                      ? `<details class="detail-disclosure case-quote-head"><summary>문서 표제</summary>${head.map(quote).join("")}</details>`
+                      : ""}
+                  </details>`
+                : ""}
+            </div>
+          </div>`;
+    };
+    // 정렬: 직접 사례 → 직접 조항 → 참고 사례 → 참고 조항 (판정 실패 시 "검색"은 맨 뒤). 같은 묶음 안은 검색 순위대로
+    const rank = (v) => (isDirect(v) ? 0 : v === "참고" ? 1 : 2);
+    const ordered = [...cases.map((r) => ({ r, kind: "case" })), ...clauses.map((r) => ({ r, kind: "clause" }))]
+      .map((x, i) => ({ ...x, i }))
+      .sort((x, y) => rank(x.r.판정) - rank(y.r.판정) || (x.kind === y.kind ? 0 : x.kind === "case" ? -1 : 1) || x.i - y.i);
     return /* HTML */ `<section class="detail-section standards-block">
       <div class="detail-section-title">
         <h2>회계기준·사례 근거</h2>
@@ -379,64 +440,16 @@ ${App.esc(memo)}</textarea
             </ul>
           </div>`
         : ""}
-      ${clauses
-        .map(
-          (r) =>
-            /* HTML */ `<div class="detail-check standard-item">
-              ${badge(r.판정)}
-              <div>
-                <strong>${App.esc(clauseName(r))}${r.소제목 ? " · " + App.esc(r.소제목) : ""}</strong>
-                ${r.이유 ? App.paragraph("", r.이유) : ""}
-                ${r.본문
-                  ? /* HTML */ `<details class="detail-disclosure">
-                      <summary>기준서 본문</summary>
-                      ${App.clauseBody(r.본문)}
-                    </details>`
-                  : ""}
-              </div>
-            </div>`,
-        )
-        .join("")}
-      ${cases
-        .map((r) => {
-          // 과거 사례 카드: 쟁점 → 상황 → 결정·지적 → (펼침) 이유·근거. DB에 있는 글만 그대로, 값이 없으면 그 칸은 숨김
-          const isHead = (x) => /표제부/.test(x.원문위치 || "") || /^\s*▣/.test(x.원문구절 || "");
-          const quote = (x) => /* HTML */ `<blockquote class="case-quote">
-            ${x.원문위치 ? `<span class="case-quote-loc">${App.esc(String(x.원문위치).replace(/^\s*PDF\s+/, ''))}</span>` : ""}
-            ${App.paragraph("", x.원문구절)}
-          </blockquote>`;
-          const quotes = r.근거_원문 || [],
-            body = quotes.filter((x) => !isHead(x)),
-            head = quotes.filter(isHead);
-          const section = (label, text) =>
-            text ? /* HTML */ `<div class="case-sec"><h4>${label}</h4>${App.paragraph("", text)}</div>` : "";
-          const why = r.판단_이유_전문 || "",
-            basis = r.관련기준서 || "";
-          return /* HTML */ `<div class="detail-check standard-item">
-            ${badge(r.판정)}
-            <div>
-              <strong>${App.esc(App.caseTitle(r))}</strong>${App.caseTitleMissing(r) ? '<small class="case-title-note"> 제목 미기재</small>' : ""}
-              <p>${App.esc([r.유형, r.id].filter(Boolean).join(" · "))}</p>
-              ${r.쟁점 ? /* HTML */ `<p class="case-issue">쟁점 · ${App.esc(r.쟁점)}</p>` : ""}
-              ${r.이유 ? App.paragraph("", "AI 판정 이유 · " + r.이유) : ""}
-              ${section("상황", r.사실관계_요약)} ${section("결정·지적", r.결론)}
-              ${why || basis || body.length || head.length
-                ? /* HTML */ `<details class="detail-disclosure">
-                    <summary>이유·근거</summary>
-                    ${section("이유", why)}
-                    ${basis || body.length
-                      ? /* HTML */ `<div class="case-sec">
-                          <h4>근거${basis ? ` <span class="case-basis">${App.esc(basis)}</span>` : ""}</h4>
-                          ${body.map(quote).join("")}
-                        </div>`
-                      : ""}
-                    ${head.length
-                      ? `<details class="detail-disclosure case-quote-head"><summary>문서 표제</summary>${head.map(quote).join("")}</details>`
-                      : ""}
-                  </details>`
-                : ""}
-            </div>
-          </div>`;
+      ${ordered
+        .map((x, k) => {
+          // 묶음이 바뀌는 자리마다 소제목 한 줄: "직접 근거 · 사례 (2)"
+          const key = (y) => rank(y.r.판정) + y.kind,
+            head = k === 0 || key(ordered[k - 1]) !== key(x);
+          const n = ordered.filter((y) => key(y) === key(x)).length,
+            grade = ["직접 근거", "참고", "검색 결과"][rank(x.r.판정)],
+            label = `${grade} · ${x.kind === "case" ? "사례" : "기준서 조항"} (${n})`;
+          return (head ? `<p class="standards-group">${App.esc(label)}</p>` : "") +
+            (x.kind === "case" ? caseCard(x.r) : clauseCard(x.r));
         })
         .join("")}
     </section>`;
